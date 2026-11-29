@@ -1624,7 +1624,13 @@ function classerAvisPassage(id,scope){
     showToast('Cet avis de passage est déjà classé.','info');
     return;
   }
-  confirmModal('Classer cet avis de passage ? Il disparaîtra de la liste des avis en attente, mais restera conservé dans la fiche, le rapport et la traçabilité de l’intervention.',function(){
+  confirmModal('Classer cet avis de passage ? Il disparaîtra de la liste des avis en attente, mais restera conservé dans la fiche, le rapport et la traçabilité de l’intervention.',async function(){
+    // Une action sur un ancien avis ne doit pas envoyer en même temps les autres
+    // fiches restées dans la file locale (un rapport tardif peut les faire refuser).
+    if(typeof USE_RECORDS!=='undefined'&&USE_RECORDS&&typeof PERSONNEL_ONLINE_GATE!=='undefined'&&PERSONNEL_ONLINE_GATE&&iv.s==='terminee'){
+      await classerAvisPassageCible(id,isPilp);
+      return;
+    }
     const h=getH(N());
     const heure=getAvisPassageHour(iv);
     iv._avisEnAttente=false;
@@ -1656,6 +1662,79 @@ function classerAvisPassage(id,scope){
     saveData(true);
     showToast('Avis de passage classé.','success');
   });
+}
+async function classerAvisPassageCible(id,isPilp){
+  const actor=CU&&CU.l,station=CURRENT_CASERNE_ID,type=isPilp?'pilp':'iv';
+  if(!actor||!station||!isAdminModeActive()||typeof isSessionValid==='function'&&!isSessionValid()){
+    showToast('Session ou droits administrateur indisponibles. Avis inchangé.','warn');return false;
+  }
+  const recordId=_rcId(station,type,id);
+  const inProgress=classerAvisPassageCible.enCours||(classerAvisPassageCible.enCours=new Set());
+  if(inProgress.has(recordId)){showToast('Classement déjà en cours.','info');return false;}
+  inProgress.add(recordId);
+  let response,remote;
+  try{
+    response=await _agaiFetchWithTimeout(RC_REST+'?id=eq.'+encodeURIComponent(recordId)+'&select=id,caserne,type,data,deleted&limit=1',{headers:_sbHeaders},45000);
+    if(!response.ok)throw new Error('Lecture serveur HTTP '+response.status);
+    const rows=await response.json();remote=Array.isArray(rows)?rows[0]:null;
+    if(!remote||remote.deleted||remote.caserne!==station||remote.type!==type||!remote.data||remote.data.id!==id)
+      throw new Error('Avis introuvable sur le serveur');
+    if(remote.data._avisPassageClasse===true&&!remote.data._avisEnAttente){
+      if(_rcPendingDirty.has(recordId)){
+        const local=(isPilp?PILP_IVS:IVS).find(function(item){return item&&item.id===id;});
+        if(local){local._avisEnAttente=false;local._avisPassageClasse=true;
+          local._avisPassageClasseAt=remote.data._avisPassageClasseAt;
+          local._avisPassageClassePar=remote.data._avisPassageClassePar;
+          const event=(remote.data.tl||[]).find(function(entry){return entry&&entry.s==='avis-classe'&&entry.h===remote.data._avisPassageClasseAt;});
+          if(event){if(!Array.isArray(local.tl))local.tl=[];
+            if(!local.tl.some(function(entry){return entry&&entry.s==='avis-classe'&&entry.h===event.h;}))local.tl.push(event);}
+        }
+      }else _rcReplaceLocalOperationalRecord(station,type,remote.data);
+      _writeLocalCache(_buildDataObject());
+      cM();rI();rPilp();rAccueil();rStatsHeader();
+      showToast('Cet avis est déjà classé sur le serveur.','info');return true;
+    }
+    if(remote.data.s!=='terminee'||!remote.data._avisPassage||remote.data._avisEnAttente!==true)
+      throw new Error('L’avis a changé sur le serveur ; actualisez sa fiche');
+    if(CURRENT_CASERNE_ID!==station||!CU||CU.l!==actor||!isAdminModeActive())
+      throw new Error('Session ou caserne modifiée ; avis inchangé');
+    response=await _agaiFetchWithTimeout(RC_NOTICE_CLASSIFY_RPC,{
+      method:'POST',headers:_sbHeaders,body:JSON.stringify({
+        p_record_id:recordId,
+        p_expected_record_revision:Number(remote.data._serverRevision)||0,
+        p_action_id:'avis-classe:'+Date.now()+':'+String(agaiDeviceId()).slice(0,40)
+      })
+    },45000);
+    if(!response.ok)throw new Error('Enregistrement serveur HTTP '+response.status);
+    const result=await response.json();
+    if(!result||!result.data||result.data._avisPassageClasse!==true||result.data._avisEnAttente!==false)
+      throw new Error('Classement non confirmé par le serveur');
+    if(CURRENT_CASERNE_ID!==station||!CU||CU.l!==actor)return true;
+    // Une éventuelle autre saisie locale de cette fiche reste dans la file ;
+    // la confirmation du classement ne l'efface pas silencieusement.
+    if(_rcPendingDirty.has(recordId)){
+      const local=(isPilp?PILP_IVS:IVS).find(function(item){return item&&item.id===id;});
+      if(local){
+        local._avisEnAttente=false;local._avisPassageClasse=true;
+        local._avisPassageClasseAt=result.data._avisPassageClasseAt;
+        local._avisPassageClassePar=result.data._avisPassageClassePar;
+        if(!Array.isArray(local.tl))local.tl=[];
+        const event=(result.data.tl||[]).find(function(entry){return entry&&entry.s==='avis-classe'&&entry.h===result.data._avisPassageClasseAt;});
+        if(event&&!local.tl.some(function(entry){return entry&&entry.s==='avis-classe'&&entry.h===event.h;}))
+          local.tl.push(event);
+      }
+    }else _rcReplaceLocalOperationalRecord(station,type,result.data);
+    if(typeof _jbEditLock!=='undefined')_jbEditLock=Date.now();
+    _writeLocalCache(_buildDataObject());
+    cM();rI();rPilp();rAccueil();rStatsHeader();
+    showToast('Avis de passage classé et confirmé par le serveur.','success');
+    return true;
+  }catch(error){
+    showToast('Avis non classé : '+String(error&&error.message||error||'réponse serveur indisponible')+'.','warn');
+    return false;
+  }finally{
+    inProgress.delete(recordId);
+  }
 }
 function autorisationDocumentsHTML(iv){
   if(!iv)return'';

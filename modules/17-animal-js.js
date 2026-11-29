@@ -1996,6 +1996,7 @@ const RC_SEP = '__'; // séparateur d'id : CIS02__iv__APL_2026_000009
 const RC_REST = SB_URL + '/rest/v1/records';
 const RC_ATOMIC_RPC = SB_URL + '/rest/v1/rpc/'
   + (PERSONNEL_ONLINE_GATE?'agai_atomic_upsert_record_auth':'agai_atomic_upsert_record');
+const RC_NOTICE_CLASSIFY_RPC = SB_URL + '/rest/v1/rpc/agai_classify_completed_notice';
 const RC_ATOMIC_HEALTH_RPC = SB_URL + '/rest/v1/rpc/agai_atomic_health';
 const RC_TEAM_PIQUET_RPC = SB_URL + '/rest/v1/rpc/agai_save_unvalidated_piquet_week';
 const RC_TEAM_PIQUET_VALIDATE_RPC = SB_URL + '/rest/v1/rpc/agai_validate_piquet_week';

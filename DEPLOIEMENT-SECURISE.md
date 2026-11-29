@@ -1,5 +1,22 @@
 # AGAI — déploiement sécurisé
 
+## V202611_0049 — classement des avis de passage
+
+Le bouton « Classer » sur une intervention déjà terminée lit d'abord sa fiche
+sur le serveur, puis appelle `agai_classify_completed_notice` avec contrôle de
+révision. Cette fonction fait un UPDATE ciblé : l'ancien UPSERT déclenchait
+à tort le contrôle de validation tardive du rapport au stade BEFORE INSERT.
+Les autres fiches de la file locale ne partent plus avec l'avis. L'avis ne
+disparaît de l'écran qu'après confirmation du serveur ; un refus le conserve
+en attente. Le rapport, les horaires et le numéro restent inchangés ; la trace
+« avis classé » est ajoutée une fois par le serveur.
+Le parcours ancien des avis encore au statut « avis-passage » est conservé.
+Cette version ne classe aucun avis existant automatiquement. Installer d'abord
+la migration `20261129165000_classify_completed_notices.sql`, vérifier la
+fonction et son droit d'exécution, puis publier l'interface. Attendre l'absence
+d'intervention et de saisie, ainsi que « Sync OK », avant ces opérations ;
+contrôler ensuite un classement réel.
+
 ## V202611_0041 — piquets du jour et demandes de disponibilité
 
 Le volet « Piquets du jour » ne nomme plus VTU-01 / VTU-02 : il présente
