@@ -21143,7 +21143,7 @@ function exportAdminMonthlyExcel(){
 //   2. Si oui → un bandeau invite l'utilisateur à recharger (il garde la main).
 //   3. Le rechargement reste toujours manuel afin de ne jamais interrompre
 //      un départ, une intervention ou une consultation opérationnelle.
-const APP_VERSION='V202611_0049';
+const APP_VERSION='V202611_0050';
 const _VER_CHECK_MS=2*60*1000;      // contrôle toutes les 2 minutes
 let _verNouvelle=null;              // version détectée en ligne
 let _verReloading=false;
@@ -26600,6 +26600,11 @@ async function _rcProtectSensitiveGlobalRow(rows){
 
 async function _rcSendAtomicOperationalRow(row,currentUser){
   if(_rcAtomicServerState==='missing'&&Date.now()-_rcAtomicServerCheckedAt<5*60*1000)return {ok:false,fallback:true,status:404,detail:'Protection v238 non installée'};
+  // Le RPC renvoie les données AVANT le déclencheur qui horodate la validation.
+  // Une fiche non-SDIS fraîchement validée doit relire son reçu serveur pour
+  // afficher immédiatement la fin après rapport, sans déduire l'heure du mobile.
+  const needsReportReceipt=row.type==='iv'&&row.data&&row.data._sdis!==true
+    &&row.data._crValide===true&&!!row.data._crClientValideAt&&!row.data._crValideAt;
   const payload={
     p_id:row.id,p_caserne:row.caserne,p_type:row.type,p_data:row.data,
     p_deleted:!!row.deleted,p_updated_by:currentUser||'',
@@ -26629,6 +26634,24 @@ async function _rcSendAtomicOperationalRow(row,currentUser){
         _rcReplaceLocalOperationalRecord(row.caserne,row.type,result.data);
       }
     }catch(error){}
+    if(needsReportReceipt){
+      if(!confirmedData||!confirmedData._crValideAt||!confirmedData._crValidePar){
+        try{
+          const receipt=await _agaiFetchWithTimeout(RC_REST+'?id=eq.'+encodeURIComponent(row.id)+'&select=id,caserne,type,data,deleted&limit=1',{headers:_sbHeaders},8000);
+          if(receipt.ok){
+            const records=await receipt.json(),record=records&&records[0],data=record&&record.data;
+            if(record&&record.id===row.id&&record.caserne===row.caserne&&record.type===row.type&&!record.deleted
+              &&data&&data.id===row.data.id&&data._crValide===true
+              &&data._crClientValideAt===row.data._crClientValideAt&&data._crValideAt&&data._crValidePar){
+              confirmedData=data;row.data=data;
+              _rcReplaceLocalOperationalRecord(row.caserne,row.type,data);
+            }
+          }
+        }catch(error){console.warn('[AGAI][RC] Reçu de validation du rapport indisponible :',error);}
+      }
+      if(confirmedData&&confirmedData._crValideAt&&confirmedData._crValidePar)row._reportReceiptRefreshed=true;
+      else _rcRequestRealtimePull(0);
+    }
     if(row.data&&row.data._numberingScheme==='dual-v1'&&row.data.s==='terminee'&&row.data._isRenfort!==true&&!row.data._lienPilpSourceId
        &&(!confirmedData||confirmedData._numberFinalized!==true)){
       // Si le SQL V0014 n'est pas encore installé, l'ancienne fonction peut
@@ -26918,6 +26941,10 @@ async function _rcPush(fullPush){
     await _rcOutboxDelete(acknowledgedIds);
     _rcClearDeferred(acknowledgedIds);
     _rcPersistPendingDirty();
+    if(pushedRows.some(function(row){return row._reportReceiptRefreshed;})){
+      try{rI();}catch(error){}
+      try{rHist();}catch(error){}
+    }
     if(sendResult.failures.length){
       const first=sendResult.failures[0];
       throw new Error('HTTP '+first.status+' — type '+String(first.row&&first.row.type||'action')+(first.detail?' — '+first.detail:''));

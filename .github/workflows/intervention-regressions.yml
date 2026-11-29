@@ -19,6 +19,7 @@ on:
       - 'version.json'
       - 'tests/test-route-confirmation-persistence.cjs'
       - 'tests/test-classify-avis-isolated.cjs'
+      - 'tests/test-report-validation-receipt.cjs'
       - 'tests/test-personnel-arret-extension.cjs'
       - 'tests/test-version-consistency.cjs'
       - 'tests/test-boot-health.cjs'
@@ -47,6 +48,7 @@ on:
       - 'version.json'
       - 'tests/test-route-confirmation-persistence.cjs'
       - 'tests/test-classify-avis-isolated.cjs'
+      - 'tests/test-report-validation-receipt.cjs'
       - 'tests/test-personnel-arret-extension.cjs'
       - 'tests/test-boot-health.cjs'
       - 'tests/test-browser-boot.cjs'
@@ -78,10 +80,10 @@ jobs:
           node --check modules/26-piquet-weekly-js.js
           node --check app.js
       - name: Test modules and release versions
-        run: node --test tests/test-route-confirmation-persistence.cjs tests/test-classify-avis-isolated.cjs tests/test-personnel-arret-extension.cjs tests/test-version-consistency.cjs tests/test-boot-health.cjs tests/test-home-agenda-compact.cjs tests/test-piquet-recovery-and-validation.cjs tests/test-piquet-weekly-draft.cjs tests/test-superadmin-piquet-power.cjs
+        run: node --test tests/test-route-confirmation-persistence.cjs tests/test-classify-avis-isolated.cjs tests/test-report-validation-receipt.cjs tests/test-personnel-arret-extension.cjs tests/test-version-consistency.cjs tests/test-boot-health.cjs tests/test-home-agenda-compact.cjs tests/test-piquet-recovery-and-validation.cjs tests/test-piquet-weekly-draft.cjs tests/test-superadmin-piquet-power.cjs
       - name: Smoke test Astreintes, A/SA and call intake in Chrome
         run: node --test tests/test-browser-boot.cjs
       - name: Test published bundle
-        run: node --test tests/test-route-confirmation-persistence.cjs tests/test-classify-avis-isolated.cjs
+        run: node --test tests/test-route-confirmation-persistence.cjs tests/test-classify-avis-isolated.cjs tests/test-report-validation-receipt.cjs
         env:
           AGAI_TEST_BUNDLE: '1'
