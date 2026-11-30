@@ -29,6 +29,7 @@ function harness(){
     setTimeout:()=>1,clearTimeout(){},isDispoValidated:()=>false,isRespEqForte:()=>true,isRespEquipe:()=>false,
     isSuperAdmin:()=>true,isAdminModeActive:()=>true,hasRight:()=>true,getDeadlineDate:()=>new Date(2026,9,28),getWeekOffset:()=>1,
     getMondayOfWeek:()=>new Date(2026,9,19),weekLabel:()=> 'Semaine',getEquipeById:()=>eq,getEquipeOfUser:()=>eq,
+    equipeCompositionForWeek:team=>({membres:team.membres,resp:team.resp||''}),
     sortEquipes:x=>x,sortByGradeThenName:x=>x,gradeAbbr:String,fullName:u=>u.nom+' '+u.prenom,
     getDS:d=>d.getFullYear()+String(d.getMonth()+1).padStart(2,'0')+String(d.getDate()).padStart(2,'0'),
     pad:x=>String(x).padStart(2,'0'),escHtml:s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;'),

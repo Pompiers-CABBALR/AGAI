@@ -1349,7 +1349,7 @@ function isPilpReadOnlyForCurrentUser(iv){return !!(iv&&isPilpIntervention(iv)&&
 function isRespEquipe(){
   if(!CU)return false;
   // Uniquement le responsable d'une équipe peut modifier les piquets
-  return EQUIPES.some(function(e){return e.resp===CU.l;});
+  return EQUIPES.some(function(e){return equipeBelongsToCurrentCaserne(e)&&equipeCompositionForWeek(e).resp===CU.l;});
 }
 function isDispoValidated(wk){return DISPOS_VALIDATED[wk]===true;}
 function isRespEqForte(wk){
@@ -1357,7 +1357,7 @@ function isRespEqForte(wk){
   const v=PLANNING_ROTATIONS[wk];
   const eqId=Array.isArray(v)?v[0]:(typeof v==='string'?v:null);
   if(!eqId)return isRespEquipe(); // fallback
-  const eq=getEquipeById(eqId);
+  const eq=getEquipeById(eqId,wk);
   return CU&&eq&&eq.resp===CU.l;
 }
 function validerDispos(wk){
@@ -4885,6 +4885,21 @@ function editAdminCaserne(cid,adminLogin){
   };
   document.getElementById('mo').style.display='flex';
 }
+function renameEquipeLoginAlias(eq,oldLogin,login){
+  if(!eq||!oldLogin||!login||oldLogin===login)return;
+  const members=Array.isArray(eq.membres)?eq.membres:[];
+  const aliases=eq.loginAliases&&typeof eq.loginAliases==='object'&&!Array.isArray(eq.loginAliases)
+    ?Object.assign({},eq.loginAliases):{};
+  Object.keys(aliases).forEach(function(source){if(aliases[source]===oldLogin)aliases[source]=login;});
+  if(eq.resp===oldLogin||members.includes(oldLogin)
+    ||Array.isArray(eq.compositionHistory)&&eq.compositionHistory.some(function(entry){
+      return entry.resp===oldLogin||(entry.membres||[]).includes(oldLogin);
+    })){
+    aliases[oldLogin]=login;eq.loginAliases=aliases;
+  }
+  if(eq.resp===oldLogin)eq.resp=login;
+  eq.membres=members.map(member=>member===oldLogin?login:member);
+}
 async function saveAdminCaserne(cid,adminLogin){
   const d=CASERNE_DATA[cid]||{users:[]};
   const admin=(adminLogin&&d.users.find(function(user){return user&&user.l===adminLogin&&!user._isSA;}))||getCaserneAdmin(cid);
@@ -4913,10 +4928,7 @@ async function saveAdminCaserne(cid,adminLogin){
   if(mdp){admin.p=await hashPassword(mdp);} // P1
   cas.couleur=couleur;
   if(oldLogin!==login){
-    CASERNE_DATA[cid].equipes?.forEach(eq=>{
-      if(eq.resp===oldLogin)eq.resp=login;
-      eq.membres=eq.membres.map(m=>m===oldLogin?login:m);
-    });
+    CASERNE_DATA[cid].equipes?.forEach(eq=>renameEquipeLoginAlias(eq,oldLogin,login));
   }
   saveData();cM();renderSuperAdmin();
 }
@@ -12545,15 +12557,22 @@ async function loadPersonnelAudit(){
   try{
     const url=SB_REST+'/agai_personnel_audit?caserne_id=eq.'+encodeURIComponent(caserne)
       +'&select=occurred_at,actor_login,target_login,action,changes&order=occurred_at.desc,id.desc&limit=150';
-    const response=await _agaiAuthFetchWithTimeout(url,{headers:{apikey:SB_KEY,Authorization:'Bearer '+token}},10000);
+    const headers={apikey:SB_KEY,Authorization:'Bearer '+token};
+    if(typeof CU!=='undefined'&&CU&&CU.appRole==='administrateur_caserne'&&caserne!==CU.caserneId)
+      headers['x-agai-admin-caserne']=caserne;
+    const response=await _agaiAuthFetchWithTimeout(url,{headers:headers},10000);
     if(!response.ok)throw new Error('HTTP '+response.status);
     const entries=await response.json();
     if(request!==_personnelAuditRequest||!canManageUsersNow()||CURRENT_CASERNE_ID!==caserne)return;
     state.textContent=entries.length?entries.length+' action'+(entries.length>1?'s':'')+' récente'+(entries.length>1?'s':'')+' (maximum 150).':'Aucune action enregistrée depuis l’activation du journal.';
     list.innerHTML=entries.map(function(entry){
-      const action={create:'Compte ajouté',update:'Fiche modifiée',delete:'Compte retiré',status:'Situation modifiée',admin_grant:'Pouvoir administrateur accordé',admin_revoke:'Pouvoir administrateur retiré'}[entry.action]||entry.action;
+      const action={create:'Compte ajouté',update:'Fiche modifiée',delete:'Compte retiré',status:'Situation modifiée',admin_grant:'Pouvoir administrateur accordé',admin_revoke:'Pouvoir administrateur retiré',
+        team_composition:'Composition d’équipe programmée',team_identity_alias:'Identifiant d’équipe mis à jour'}[entry.action]||entry.action;
       const changes=entry.changes&&typeof entry.changes==='object'?entry.changes:{};
-      const details=Object.entries(changes).map(function(pair){
+      const details=String(entry.action||'').startsWith('team_')
+        ?'Équipe : '+String(changes.equipe_nom||changes.equipe_id||'—')
+          +(entry.action==='team_lead'?' · responsable : '+String(changes.avant||'—')+' → '+String(changes.apres||'—'):'')
+        :Object.entries(changes).map(function(pair){
         const label=PERSONNEL_AUDIT_FIELDS[pair[0]]||pair[0],delta=pair[1];
         if(pair[0]==='p')return 'mot de passe réinitialisé';
         if(delta&&typeof delta==='object'&&Object.prototype.hasOwnProperty.call(delta,'avant'))
@@ -12609,8 +12628,23 @@ function rAdm(){
   const RIGHTS_SHORT=['Prise d\'appel','Interventions','Historique complet','Chef d\'agrès','Tireur PILP','Administration','Formation'];
   // USERS contient déjà le superadmin via syncCaserneContext
   const cc=CURRENT_CASERNE_ID==='EMAJ'?getChefCorpsAccount():null;
-  const sorted=sortByName((PERSONNEL_ONLINE_GATE?USERS.filter(personnelIsOnActiveRoster):USERS)
+  const sorted=sortByName((PERSONNEL_ONLINE_GATE?USERS.filter(function(user){
+    return ['actif','arret'].includes(personnelStatusAt(user));
+  }):USERS)
     .filter(function(user){return !cc||user.l!==cc.l;}));
+  const summary=document.getElementById('admin-personnel-summary');
+  if(summary){
+    const counts={actif:0,arret:0,disponibilite:0,suspension:0,sortis:0};
+    USERS.filter(function(user){return user&&(!cc||user.l!==cc.l);}).forEach(function(user){
+      const status=personnelStatusAt(user);
+      if(Object.prototype.hasOwnProperty.call(counts,status))counts[status]++;
+      else counts.sortis++;
+    });
+    summary.style.display=PERSONNEL_ONLINE_GATE?'':'none';
+    summary.innerHTML=[['Actifs',counts.actif],['Arrêt de travail',counts.arret],
+      ['Mise en disponibilité',counts.disponibilite],['Suspension',counts.suspension],['Sortis',counts.sortis]]
+      .map(function(item){return '<div class="admin-personnel-count"><strong>'+item[1]+'</strong><span>'+item[0]+'</span></div>';}).join('');
+  }
   const caserneAdminLogins=new Set(getCaserneAdmins(CURRENT_CASERNE_ID).map(function(admin){return admin.l;}));
   tbody.innerHTML=sorted.map(u=>{
     const isSA=u._isSA===true;
@@ -12646,7 +12680,7 @@ function rAdm(){
         }
         return `<td style="text-align:center;"><input type="checkbox" ${u.rights.includes(r)?'checked':''} onchange="updateRight('${u.l}','${r.replace(/'/g,"\\'")}',this.checked)" ${isSA?'disabled':''}></td>`;
       }).join('');
-    const followButton=PERSONNEL_ONLINE_GATE&&!isSA&&hasRight('Administration')&&u.l!==CU.l
+    const followButton=PERSONNEL_ONLINE_GATE&&!isSA&&canManageUsersNow()&&u.l!==CU.l
       ?'<button type="button" class="btn sm" onclick="openPersonnelLifecycle(\''+encodeURIComponent(u.l)+'\')">Suivi</button>':'';
     const deleteButton=isSuperAdmin()&&!isSA?`<button class="del-btn" onclick="delUser('${u.l}')" ${u.l===CU.l?'disabled':''} title="Retirer une fiche créée par erreur — superadministrateur uniquement">✕</button>`:'';
     const delCell='<td style="white-space:nowrap;">'+followButton+deleteButton+'</td>';
@@ -12671,15 +12705,22 @@ function rAdm(){
   if(cc)tbody.innerHTML=renderChefCorpsPersonnelRow(cc,RIGHTS_SHORT,isSuperAdmin())+tbody.innerHTML;
   const archiveBox=document.getElementById('admin-personnel-archives');
   if(archiveBox){
-    const archived=PERSONNEL_ONLINE_GATE?sortByName(USERS.filter(function(user){return user&&(!cc||user.l!==cc.l)&&!personnelIsOnActiveRoster(user);})):[];
+    const outside=PERSONNEL_ONLINE_GATE?sortByName(USERS.filter(function(user){
+      return user&&(!cc||user.l!==cc.l)&&['disponibilite','suspension'].includes(personnelStatusAt(user));
+    })):[];
+    const archived=PERSONNEL_ONLINE_GATE?sortByName(USERS.filter(function(user){
+      return user&&(!cc||user.l!==cc.l)&&['demission','licenciement','retraite','mutation'].includes(personnelStatusAt(user));
+    })):[];
+    const outsideRows=function(users){return users.map(function(user){
+      const status=personnelStatusAt(user),label=PERSONNEL_STATUS_LABELS[status]||status;
+      return '<div class="admin-personnel-outside-row"><span>'+escHtml(fullName(user))+' — '+escHtml(label)+'</span>'
+        +'<button type="button" class="btn sm" onclick="openPersonnelLifecycle(\''+encodeURIComponent(user.l)+'\')">Voir le suivi</button></div>';
+    }).join('');};
     archiveBox.style.display=PERSONNEL_ONLINE_GATE?'':'none';
-    archiveBox.innerHTML='<div style="font-size:13px;font-weight:700;margin-bottom:8px;">Historique du personnel sorti ('+archived.length+')</div>'
-      +(archived.length?archived.map(function(user){
-        const status=personnelStatusAt(user),label=PERSONNEL_STATUS_LABELS[status]||status;
-        return '<div style="padding:8px 10px;border:1px solid var(--brd);border-radius:8px;margin-bottom:5px;display:flex;justify-content:space-between;align-items:center;gap:8px;">'
-          +'<span>'+escHtml(fullName(user))+' — '+escHtml(label)+'</span>'
-          +'<button type="button" class="btn sm" onclick="openPersonnelLifecycle(\''+encodeURIComponent(user.l)+'\')">Voir le suivi</button></div>';
-      }).join(''):'<div style="font-size:12px;color:var(--t2);">Aucune sortie enregistrée.</div>');
+    archiveBox.innerHTML='<div class="admin-personnel-section-title">Hors effectif actif temporairement ('+outside.length+')</div>'
+      +(outside.length?outsideRows(outside):'<div class="admin-personnel-empty">Aucune mise en disponibilité ni suspension.</div>')
+      +'<div class="admin-personnel-section-title">Personnel sorti ('+archived.length+')</div>'
+      +(archived.length?outsideRows(archived):'<div class="admin-personnel-empty">Aucune sortie enregistrée.</div>');
   }
 }
 function personnelLifecycleHistoryRows(user){
@@ -12708,7 +12749,7 @@ function personnelLifecycleSyncFields(){
     :'Le dossier reste dans l’historique, mais quitte la liste active et perd son accès.';
 }
 function openPersonnelLifecycle(encodedLogin){
-  if(!PERSONNEL_ONLINE_GATE||!CU||!hasRight('Administration'))return;
+  if(!PERSONNEL_ONLINE_GATE||!CU||!canManageUsersNow())return;
   const login=decodeURIComponent(encodedLogin||'');
   const user=USERS.find(function(item){return item&&item.l===login;});
   if(!user||user._isSA)return;
@@ -12735,7 +12776,7 @@ function openPersonnelLifecycle(encodedLogin){
   if(editable)personnelLifecycleSyncFields();
 }
 function savePersonnelLifecycle(encodedLogin){
-  if(!PERSONNEL_ONLINE_GATE||!CU||!hasRight('Administration'))return;
+  if(!PERSONNEL_ONLINE_GATE||!CU||!canManageUsersNow())return;
   const login=decodeURIComponent(encodedLogin||'');
   const user=USERS.find(function(item){return item&&item.l===login;});
   if(!user||user._isSA||user.l===CU.l)return;
@@ -13144,8 +13185,8 @@ function validDispoGranularity(value){
   const minutes=Number(value);
   return Number.isInteger(minutes)&&minutes>0&&1440%minutes===0?minutes:60;
 }
-function dispoGranularityFor(login){
-  const eq=getEquipeOfUser(login);
+function dispoGranularityFor(login,wk){
+  const eq=getEquipeOfUser(login,wk);
   return validDispoGranularity(eq&&eq.granularity||ASTR_CONFIG&&ASTR_CONFIG.granularity);
 }
 function getSlotsPerDay(granularity){return Math.floor(1440/validDispoGranularity(granularity));}
@@ -13167,8 +13208,74 @@ function getSlotsForDay(dayIdx,granularity){
   return getSlotsPerDay(granularity);
 }
 function equipeBelongsToCurrentCaserne(e){return !!(e&&(!e.caserneId||e.caserneId===CURRENT_CASERNE_ID));}
-function getEquipeOfUser(login){return EQUIPES.find(e=>equipeBelongsToCurrentCaserne(e)&&Array.isArray(e.membres)&&e.membres.includes(login));}
-function getEquipeById(id){return EQUIPES.find(e=>equipeBelongsToCurrentCaserne(e)&&e.id===id);}
+function getEquipeRecordById(id){return EQUIPES.find(e=>equipeBelongsToCurrentCaserne(e)&&e.id===id);}
+function equipeCompositionForWeek(eq,wk){
+  if(!eq)return {membres:[],resp:''};
+  const key=wk||weekKey(getMondayOfWeek(0));
+  const history=Array.isArray(eq.compositionHistory)?eq.compositionHistory:[];
+  const entry=history.filter(item=>item&&/^\d{8}$/.test(item.effectiveWeek||'')&&item.effectiveWeek<=key)
+    .sort((a,b)=>a.effectiveWeek.localeCompare(b.effectiveWeek)).at(-1);
+  const aliases=eq.loginAliases&&typeof eq.loginAliases==='object'&&!Array.isArray(eq.loginAliases)?eq.loginAliases:{};
+  function currentLogin(login){
+    let value=login||'';const seen=new Set();
+    while(value&&typeof aliases[value]==='string'&&aliases[value]&&!seen.has(value)){
+      seen.add(value);value=aliases[value];
+    }
+    return value;
+  }
+  const members=Array.isArray(entry?.membres)?entry.membres:Array.isArray(eq.membres)?eq.membres:[];
+  return {membres:[...new Set(members.map(currentLogin).filter(Boolean))],
+    resp:currentLogin(entry?.resp!==undefined?entry.resp:eq.resp||'')};
+}
+function equipeForWeek(eq,wk){return eq?Object.assign({},eq,equipeCompositionForWeek(eq,wk)):null;}
+function getEquipeOfUser(login,wk){
+  const eq=EQUIPES.find(e=>equipeBelongsToCurrentCaserne(e)&&equipeCompositionForWeek(e,wk).membres.includes(login));
+  return equipeForWeek(eq,wk);
+}
+function getEquipeById(id,wk){return equipeForWeek(getEquipeRecordById(id),wk);}
+function teamEarliestEditableWeek(){
+  const today=N(),startDay=ASTR_CONFIG.weekStartDay??1;
+  if(today.getDay()===startDay)return weekKey(today);
+  return weekKey(getMondayOfWeek(1));
+}
+let teamEditorWeek='';
+let teamEditorCaserne='';
+function teamSetEditorWeek(value){
+  const date=/^\d{4}-\d{2}-\d{2}$/.test(value||'')?new Date(value+'T12:00:00'):new Date(NaN);
+  const key=Number.isNaN(date.getTime())?'':weekKey(date);
+  if(!key||key!==value.replaceAll('-','')||date.getDay()!==(ASTR_CONFIG.weekStartDay??1)||key<teamEarliestEditableWeek()){
+    showToast('Choisissez un début de semaine autorisé pour cette caserne.','warn');
+    const input=document.getElementById('eq-effective-week');if(input)input.value=teamEditorWeek.slice(0,4)+'-'+teamEditorWeek.slice(4,6)+'-'+teamEditorWeek.slice(6,8);
+    return;
+  }
+  teamEditorWeek=key;teamEditorCaserne=CURRENT_CASERNE_ID;rAstrEquipes();
+}
+function teamCompositionChange(eqId,mutate){
+  if(!isAdminModeActive()){showToast('Seuls les administrateurs peuvent modifier la composition.','warn');return false;}
+  const eq=getEquipeRecordById(eqId),key=teamEditorWeek||teamEarliestEditableWeek();if(!eq)return false;
+  const targetDate=new Date(key.slice(0,4)+'-'+key.slice(4,6)+'-'+key.slice(6,8)+'T12:00:00');
+  if(key<teamEarliestEditableWeek()||Number.isNaN(targetDate.getTime())||targetDate.getDay()!==(ASTR_CONFIG.weekStartDay??1)){
+    showToast('Les compositions des semaines passées sont conservées sans modification.','warn');return false;
+  }
+  const before=equipeCompositionForWeek(eq,key),next={membres:before.membres.slice(),resp:before.resp};
+  if(mutate(next)===false)return false;
+  if(!Array.isArray(eq.compositionHistory)||!eq.compositionHistory.length){
+    eq.compositionHistory=[{effectiveWeek:'00000000',membres:(eq.membres||[]).slice(),resp:eq.resp||'',
+      createdAt:'',createdBy:'Composition connue avant activation de l’historique'}];
+  }
+  const changed=JSON.stringify(before.membres.slice().sort())!==JSON.stringify(next.membres.slice().sort())||before.resp!==next.resp;
+  if(!changed)return false;
+  const previousEntry=eq.compositionHistory.find(entry=>entry.effectiveWeek===key);
+  const nextHistory=eq.compositionHistory.filter(entry=>entry.effectiveWeek!==key);
+  nextHistory.push({effectiveWeek:key,membres:[...new Set(next.membres)],resp:next.resp,
+    revision:Number(previousEntry?.revision||0)+1,
+    createdAt:new Date().toISOString(),createdBy:CU?.l||''});
+  eq.compositionHistory=nextHistory.sort((a,b)=>a.effectiveWeek.localeCompare(b.effectiveWeek));
+  // Les anciens lecteurs utilisent ces champs pour la semaine courante. Une
+  // programmation future ne doit jamais y changer prématurément l'effectif.
+  if(key<=weekKey(getMondayOfWeek(0))){eq.membres=next.membres.slice();eq.resp=next.resp;}
+  saveData(true);rAstrEquipes();return true;
+}
 function sortEquipes(list){
   return [...(list||[])].filter(equipeBelongsToCurrentCaserne).sort(function(a,b){
     return String(a&&a.nom||a&&a.id||'').localeCompare(String(b&&b.nom||b&&b.id||''),'fr',{numeric:true,sensitivity:'base'});
@@ -13179,7 +13286,7 @@ function planningEquipeGroups(wKey){
   const slots=typeof rotation==='string'?[rotation]:Array.isArray(rotation)?rotation:[];
   const groups=[],seen=new Set();
   function add(id,tone){
-    const eq=id&&getEquipeById(id);
+    const eq=id&&getEquipeById(id,wKey);
     if(eq&&!seen.has(eq.id)){seen.add(eq.id);groups.push({eq,tone});}
   }
   add(slots[0],'forte');
@@ -13190,12 +13297,12 @@ function planningEquipeGroups(wKey){
 
 // ── Planning rotation : assigner équipe par semaine ──
 function getEquipeSemaine(wKey){
-  if(PLANNING_ROTATIONS[wKey])return getEquipeById(PLANNING_ROTATIONS[wKey]);
+  if(PLANNING_ROTATIONS[wKey])return getEquipeById(PLANNING_ROTATIONS[wKey],wKey);
   // Auto-rotation basée sur numéro de semaine
   const d=new Date(wKey.slice(0,4)+'-'+wKey.slice(4,6)+'-'+wKey.slice(6,8));
   const wn=getWeekNumber(d);
   const idx=wn%EQUIPES.length;
-  return EQUIPES[idx]||EQUIPES[0];
+  return equipeForWeek(EQUIPES[idx]||EQUIPES[0],wKey);
 }
 
 // ══════════════════════════════════════════════════════
@@ -13243,7 +13350,7 @@ function showAstrTab(sub,btn){
   if(sub==='planning')rAstrPlanning();
   if(sub==='dispo')rAstrDispo();
   if(sub==='piquets'){astrPiquetWeek=0;rAstrPiquets();}
-  if(sub==='equipes')rAstrEquipes();
+  if(sub==='equipes'){rAstrEquipes();loadTeamAudit();}
   if(sub==='garde')rAstrGarde();
   if(sub==='tel')rAstrTel();
 }
@@ -13286,7 +13393,7 @@ function rAstrPlanning(){
   const eq2=equipeGroups.find(group=>group.tone==='faible')?.eq||null;
 
   // Filtres équipes
-  const sansEqAll=USERS.filter(u=>!EQUIPES.some(e=>e.membres.includes(u.l)));
+  const sansEqAll=USERS.filter(u=>!getEquipeOfUser(u.l,wk));
   const filterDiv=document.getElementById('astr-planning-filter');
   if(filterDiv){
     filterDiv.innerHTML=`<button class="fb${astrPlanningFilter.has('all')?' active':''}" onclick="setAstrFilter('all',this)">Toutes</button>`
@@ -13306,7 +13413,7 @@ function rAstrPlanning(){
   equipeGroups.forEach(function(group){
     const eq=group.eq;
     if(showAll||astrPlanningFilter.has(eq.id)){
-      const members=sortByGradeThenName(eq.membres.map(l=>USERS.find(x=>x.l===l)).filter(Boolean));
+      const members=sortByGradeThenName(equipeCompositionForWeek(eq,wk).membres.map(l=>USERS.find(x=>x.l===l)).filter(Boolean));
       members.forEach(u=>allRows.push({u,eqColor:eq.color,groupKey:eq.id,
         groupTone:group.tone,groupLabel:eq.nom,groupCount:members.length}));
     }
@@ -13630,7 +13737,7 @@ function rAstrPlanning(){
   },Math.max(1000,granMs-elapsedInSlot+100));
 
   // Légende
-  const sansEqLeg=USERS.filter(u=>!EQUIPES.some(e=>e.membres.includes(u.l)));
+  const sansEqLeg=USERS.filter(u=>!getEquipeOfUser(u.l,wk));
   document.getElementById('astr-legende').innerHTML=
     '<div style="display:flex;align-items:center;gap:5px;font-size:11px;"><div style="width:20px;height:12px;border-radius:2px;background:#22C55E;border:1px solid #16A34A;"></div>Disponible</div>'
     +'<div style="display:flex;align-items:center;gap:5px;font-size:11px;"><div style="width:20px;height:12px;border-radius:2px;background:#DCFCE7;border:1px solid #16A34A;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:10px;color:#166534;">X</div>Dispo + piquet</div>'
@@ -13647,7 +13754,7 @@ function rAstrPlanning(){
 
 
 function oAstrCellDetailSansEq(wk,dayIdx,slotIdx){
-  const sansEq=USERS.filter(u=>!EQUIPES.some(e=>e.membres.includes(u.l)));
+  const sansEq=USERS.filter(u=>!getEquipeOfUser(u.l,wk));
   const mon=new Date(wk.slice(0,4)+'-'+wk.slice(4,6)+'-'+wk.slice(6,8));
   const dd=new Date(mon);dd.setDate(dd.getDate()+dayIdx);
   const gran=validDispoGranularity(ASTR_CONFIG.granularity);
@@ -13694,12 +13801,12 @@ function confirmerChangerEq(wk){
 }
 
 function oAstrCellDetail(wk,dayIdx,slotIdx,eqId){
-  const eq=eqId?getEquipeById(eqId):getEquipeSemaine(wk);
+  const eq=eqId?getEquipeById(eqId,wk):getEquipeSemaine(wk);
   if(!eq)return;
   const mon=new Date(wk.slice(0,4)+'-'+wk.slice(4,6)+'-'+wk.slice(6,8));
   const dd=new Date(mon);dd.setDate(dd.getDate()+dayIdx);
   const label=`${jourLabel(dayIdx,true)} ${dd.getDate()}/${dd.getMonth()+1} — ${slotToLabelDay(dayIdx,slotIdx,eq.granularity,wk)}`;
-  const agents=eq.membres.map(login=>{
+  const agents=equipeCompositionForWeek(eq,wk).membres.map(login=>{
     const u=USERS.find(x=>x.l===login);
     const dispo=personnelDispoSlotAllowed(wk,login,dayIdx,slotIdx,eq.granularity)&&DISPOS[wk]?.[login]?.[`${dayIdx}_${slotIdx}`]===true;
     return `<div style="display:flex;align-items:center;gap:8px;padding:5px 0;border-bottom:1px solid var(--brd);font-size:12px;">
@@ -14145,11 +14252,11 @@ function envoyerDispoRequest(wk,login){
     return r&&r.login===login&&dispoRequestIsPending(r);
   }).flatMap(function(r){return (r.slots||[]).map(function(slot){return slot.key;});}));
   if(slots.some(function(slot){return pendingKeys.has(slot.key);})){showToast('Un de ces créneaux fait déjà l’objet d’une demande en attente. Choisissez seulement les créneaux à ajouter.','warn');return;}
-  const requesterTeam=getEquipeOfUser(login);
+  const requesterTeam=getEquipeOfUser(login,wk);
   const rotation=PLANNING_ROTATIONS[wk];
   const strongTeamId=Array.isArray(rotation)?rotation[0]:typeof rotation==='string'?rotation:'';
-  const strongTeam=strongTeamId?getEquipeById(strongTeamId):null;
-  const replacementTeam=replacementLogin?getEquipeOfUser(replacementLogin):null;
+  const strongTeam=strongTeamId?getEquipeById(strongTeamId,wk):null;
+  const replacementTeam=replacementLogin?getEquipeOfUser(replacementLogin,wk):null;
   const notifiedLogins=[...new Set([requesterTeam?.resp,strongTeam?.resp,replacementTeam?.resp].filter(Boolean))];
   DISPO_REQUESTS[wk].push({
     id:'dr_'+Date.now()+'_'+Math.random().toString(36).slice(2,8),
@@ -14171,11 +14278,11 @@ function dispoRequestVisibleTo(request,wk,viewerLogin){
   if(request.kind==='remplacement'&&request.replacementLogin===viewerLogin)return true;
   if(isAdminModeActive())return true;
   if(!isRespEquipe())return false;
-  const requesterTeam=getEquipeOfUser(request.login);
+  const requesterTeam=getEquipeOfUser(request.login,wk);
   const rotation=PLANNING_ROTATIONS[wk];
   const strongTeamId=Array.isArray(rotation)?rotation[0]:typeof rotation==='string'?rotation:'';
-  const strongTeam=strongTeamId?getEquipeById(strongTeamId):null;
-  const replacementTeam=request.replacementLogin?getEquipeOfUser(request.replacementLogin):null;
+  const strongTeam=strongTeamId?getEquipeById(strongTeamId,wk):null;
+  const replacementTeam=request.replacementLogin?getEquipeOfUser(request.replacementLogin,wk):null;
   return (Array.isArray(request.notifiedLogins)&&request.notifiedLogins.includes(viewerLogin))
     ||requesterTeam?.resp===viewerLogin||strongTeam?.resp===viewerLogin||replacementTeam?.resp===viewerLogin;
 }
@@ -14196,7 +14303,7 @@ function getDispoRequestsBadge(wk){
 function astrReplacementStrongLead(wk){
   const rotation=PLANNING_ROTATIONS[wk];
   const teamId=Array.isArray(rotation)?rotation[0]:typeof rotation==='string'?rotation:'';
-  return teamId?getEquipeById(teamId)?.resp||'':'';
+  return teamId?getEquipeById(teamId,wk)?.resp||'':'';
 }
 async function astrRespondReplacementRequest(wk,req,reponse){
   if(!ASTR_REPLACEMENT_ENABLED||!USE_RECORDS||!CU||!CURRENT_CASERNE_ID
@@ -14434,8 +14541,8 @@ function personnelPiquetMemberAllowed(wk,login,jour,debut,fin){
 function renderDispoAgentBlock(login,wk,isResp,isAdmin,pastDeadline,astrDispoWeek,myEq,availabilityContext){
   const availability=availabilityContext||personnelPlanningWeekContext(wk);
   const u=USERS.find(x=>x.l===login)||{prenom:login,nom:''};
-  const eq=getEquipeOfUser(login)||(myEq&&myEq.membres&&myEq.membres.includes(login)?myEq:null);
-  const agGran=dispoGranularityFor(login);
+  const eq=getEquipeOfUser(login,wk)||(myEq&&myEq.membres&&myEq.membres.includes(login)?myEq:null);
+  const agGran=dispoGranularityFor(login,wk);
   const isMe=login===CU.l;
   const isFuture=astrDispoWeek>=1;
   const isCurrent=astrDispoWeek===0;
@@ -14563,7 +14670,7 @@ function rAstrDispo(){
   const mon=getMondayOfWeek(astrDispoWeek);
   const wk=weekKey(mon);
   document.getElementById('astr-dispo-week-label').textContent=weekLabel(mon);
-  const myEq=getEquipeOfUser(CU.l);
+  const myEq=getEquipeOfUser(CU.l,wk);
   const isResp=isRespEquipe();
   const isAdmin=hasRight('Administration');
 
@@ -14678,8 +14785,8 @@ function rAstrDispo(){
   } else if(dispoSubMode==='autres'){
     // Rendu direct avec séparateurs : sans équipe puis autres équipes
     const myEqId=myEq?myEq.id:null;
-    const autresEqs=EQUIPES.filter(e=>e.id!==myEqId);
-    const sansEqLogins=sortByGradeThenName(USERS.filter(u=>!EQUIPES.some(e=>e.membres.includes(u.l))&&u.l!==CU.l)).map(u=>u.l);
+    const autresEqs=EQUIPES.filter(e=>e.id!==myEqId).map(e=>equipeForWeek(e,wk));
+    const sansEqLogins=sortByGradeThenName(USERS.filter(u=>!getEquipeOfUser(u.l,wk)&&u.l!==CU.l)).map(u=>u.l);
 
     let html='';
     if(sansEqLogins.length){
@@ -14944,7 +15051,7 @@ function clearAllDispoFor(wk,login,eqColor){
 function clearDispo(){
   const mon=getMondayOfWeek(astrDispoWeek);
   const wk=weekKey(mon);
-  const eq=getEquipeOfUser(CU.l);
+  const eq=getEquipeOfUser(CU.l,wk);
   clearAllDispoFor(wk,CU.l,eq?eq.color:'#888');
 }
 function saveDispo(){
@@ -14957,7 +15064,7 @@ function saveDispo(){
 function setAllDispo(val){
   const mon=getMondayOfWeek(astrDispoWeek);
   const wk=weekKey(mon);
-  const eq=getEquipeOfUser(CU.l);
+  const eq=getEquipeOfUser(CU.l,wk);
   setAllDispoFor(wk,CU.l,val,eq?eq.color:'#22C55E');
 }
 
@@ -15086,8 +15193,8 @@ function rAstrPiquets(){
 
   const _pv=PLANNING_ROTATIONS[wk];
   const planSlots=!_pv?[]:(typeof _pv==='string'?[_pv]:(Array.isArray(_pv)?_pv:[]));
-  const eq1=planSlots[0]?getEquipeById(planSlots[0]):null;
-  const eq2=planSlots[1]?getEquipeById(planSlots[1]):null;
+  const eq1=planSlots[0]?getEquipeById(planSlots[0],wk):null;
+  const eq2=planSlots[1]?getEquipeById(planSlots[1],wk):null;
   const badge1=eq1?'<span class="eq-badge" style="background:'+eq1.color+';font-size:11px;">'+eq1.nom+'</span>':'<span style="color:var(--t2);font-size:11px;">&mdash;</span>';
   const badge2=eq2?'<span class="eq-badge" style="background:'+eq2.color+';font-size:11px;">'+eq2.nom+'</span>':'<span style="color:var(--t2);font-size:11px;">&mdash;</span>';
 
@@ -15252,7 +15359,7 @@ function rAstrPiquets(){
   });
 
   // Synthese dispos - toutes les équipes
-  const sansEqPiquet=USERS.filter(function(u){return !EQUIPES.some(function(e){return e.membres.includes(u.l);});});
+  const sansEqPiquet=USERS.filter(function(u){return !getEquipeOfUser(u.l,wk);});
   html+='<div style="font-size:12px;font-weight:600;margin-top:12px;margin-bottom:6px;">Disponibilit&eacute;s</div>';
   html+='<div style="background:var(--bg);border:1px solid var(--brd);border-radius:8px;padding:8px 10px;margin-bottom:8px;font-size:10.5px;color:var(--t2);line-height:1.5;">'
     +'<div style="font-weight:600;color:var(--t1);margin-bottom:3px;">L&eacute;gende des indicateurs</div>'
@@ -15261,7 +15368,7 @@ function rAstrPiquets(){
     +'<div style="display:flex;align-items:center;gap:5px;"><span style="display:inline-block;width:11px;height:8px;border-radius:3px;background:#7F77DD;flex-shrink:0;"></span><b>Occupation</b>&nbsp;: part des heures de piquet de l\'agent sur les 168&nbsp;h de la semaine.</div>'
     +'</div>';
   const dispoPlanSlots=!PLANNING_ROTATIONS[wk]?[]:(typeof PLANNING_ROTATIONS[wk]==='string'?[PLANNING_ROTATIONS[wk]]:(Array.isArray(PLANNING_ROTATIONS[wk])?PLANNING_ROTATIONS[wk]:[]));
-  sortEquipes(EQUIPES).forEach(function(eq){
+  sortEquipes(EQUIPES).map(eq=>equipeForWeek(eq,wk)).forEach(function(eq){
     if(!eq.membres.length)return;
     const isEq1=dispoPlanSlots[0]===eq.id,isEq2=dispoPlanSlots[1]===eq.id;
     const labelSuffix=isEq1?' <span style="background:#FDF2F8;color:#9D174D;border:1px solid #F9A8D4;border-radius:4px;padding:1px 5px;font-size:9px;">◆ Forte</span>':isEq2?' <span style="background:#FEF9C3;color:#713F12;border:1px solid #FCD34D;border-radius:4px;padding:1px 5px;font-size:9px;">● Faible</span>':'';
@@ -15872,6 +15979,58 @@ function saveWeekStart(){
   setTimeout(()=>saved.style.display='none',2000);
   rAstrEquipes();rAstrPlanning();rAstrDispo();
 }
+let _teamAuditRequest=0;
+async function loadTeamAudit(){
+  const panel=document.getElementById('astr-team-audit-panel');
+  const state=document.getElementById('astr-team-audit-state');
+  const list=document.getElementById('astr-team-audit-list');
+  if(!panel||!state||!list||!isAdminModeActive())return;
+  const caserne=CURRENT_CASERNE_ID,token=_agaiAuthAccessToken();
+  if(!caserne||!token){state.textContent='Historique indisponible : connexion serveur nécessaire.';list.innerHTML='';return;}
+  const request=++_teamAuditRequest;
+  state.textContent='Chargement des changements confirmés par le serveur…';
+  try{
+    const headers={apikey:SB_KEY,Authorization:'Bearer '+token};
+    if(CU&&CU.appRole==='administrateur_caserne'&&caserne!==CU.caserneId)
+      headers['x-agai-admin-caserne']=caserne;
+    const url=SB_REST+'/agai_personnel_audit?caserne_id=eq.'+encodeURIComponent(caserne)
+      +'&action=in.(team_composition,team_identity_alias)'
+      +'&select=occurred_at,actor_login,target_login,action,changes&order=occurred_at.desc,id.desc&limit=150';
+    const response=await _agaiAuthFetchWithTimeout(url,{headers:headers},10000);
+    if(!response.ok)throw new Error('HTTP '+response.status);
+    const entries=await response.json();
+    if(request!==_teamAuditRequest||!isAdminModeActive()||CURRENT_CASERNE_ID!==caserne)return;
+    state.textContent=entries.length?entries.length+' changement'+(entries.length>1?'s':'')+' récent'+(entries.length>1?'s':'')+' (maximum 150).'
+      :'Aucun changement d’équipe enregistré depuis l’activation du journal.';
+    list.innerHTML=entries.map(function(entry){
+      const changes=entry.changes||{};
+      const after=changes.after||{};
+      const aliasChange=entry.action==='team_identity_alias';
+      const memberNames=(Array.isArray(after.membres)?after.membres:[]).map(function(login){
+        const user=USERS.find(function(candidate){return candidate&&candidate.l===login;});
+        return user?fullName(user):login;
+      });
+      const lead=USERS.find(function(user){return user&&user.l===after.resp;});
+      const effective=String(changes.effectiveWeek||'');
+      const effectiveLabel=/^\d{8}$/.test(effective)?effective.slice(6,8)+'/'+effective.slice(4,6)+'/'+effective.slice(0,4):'date inconnue';
+      const date=new Date(entry.occurred_at);
+      const when=Number.isNaN(date.getTime())?'Date inconnue':new Intl.DateTimeFormat('fr-FR',
+        {dateStyle:'short',timeStyle:'short',timeZone:'Europe/Paris'}).format(date);
+      const aliasDetail=aliasChange?Object.entries(after).filter(function(pair){
+        return !changes.before||changes.before[pair[0]]!==pair[1];
+      }).map(function(pair){return escHtml(pair[0])+' → '+escHtml(pair[1]);}).join(', '):'';
+      return '<div class="admin-audit-entry"><strong>'+escHtml(changes.equipe_nom||changes.equipe_id||'équipe inconnue')+'</strong>'
+        +(aliasChange?' · identifiant modifié': ' · applicable semaine du '+escHtml(effectiveLabel))
+        +(aliasChange?'<div>'+aliasDetail+'</div>':'<div>Responsable : '+escHtml(lead?fullName(lead):after.resp||'—')
+          +' · Membres : '+escHtml(memberNames.join(', ')||'aucun')+'</div>')
+        +'<div class="admin-audit-meta">Saisi '+escHtml(when)+' · par '+escHtml(entry.actor_login||'système')+'</div></div>';
+    }).join('');
+  }catch(error){
+    if(request!==_teamAuditRequest)return;
+    state.textContent='Historique indisponible pour le moment ; aucune équipe n’a été modifiée.';
+    list.innerHTML='';
+  }
+}
 function rAstrEquipes(){
   // Défense d'affichage : une ancienne configuration avec engins=null ne doit
   // jamais interrompre le rendu des équipes et des types de véhicules.
@@ -15931,7 +16090,26 @@ function rAstrEquipes(){
   // Liste équipes
   const list=document.getElementById('astr-equipes-list');
   if(!list)return;
-  list.innerHTML=sortEquipes(EQUIPES).map(eq=>`
+  const selectedDate=/^\d{8}$/.test(teamEditorWeek)
+    ?new Date(teamEditorWeek.slice(0,4)+'-'+teamEditorWeek.slice(4,6)+'-'+teamEditorWeek.slice(6,8)+'T12:00:00'):new Date(NaN);
+  if(teamEditorCaserne!==CURRENT_CASERNE_ID||teamEditorWeek<teamEarliestEditableWeek()
+    ||Number.isNaN(selectedDate.getTime())||selectedDate.getDay()!==(ASTR_CONFIG.weekStartDay??1)){
+    teamEditorWeek=teamEarliestEditableWeek();teamEditorCaserne=CURRENT_CASERNE_ID;
+  }
+  const effectiveInput=document.getElementById('eq-effective-week');
+  const effectivePanel=document.getElementById('eq-effective-week-panel');
+  if(effectivePanel)effectivePanel.style.display=isAdminModeActive()?'':'none';
+  if(effectiveInput){
+    effectiveInput.value=teamEditorWeek.slice(0,4)+'-'+teamEditorWeek.slice(4,6)+'-'+teamEditorWeek.slice(6,8);
+    const earliest=teamEarliestEditableWeek();
+    effectiveInput.min=earliest.slice(0,4)+'-'+earliest.slice(4,6)+'-'+earliest.slice(6,8);
+  }
+  const teamAuditPanel=document.getElementById('astr-team-audit-panel');
+  if(teamAuditPanel)teamAuditPanel.style.display=isAdminModeActive()?'':'none';
+  list.innerHTML=sortEquipes(EQUIPES).map(raw=>{
+    const eq=equipeForWeek(raw,teamEditorWeek);
+    const localHistory=(raw.compositionHistory||[]).filter(entry=>entry.effectiveWeek!=='00000000').slice().reverse();
+    return `
     <div style="background:${eq.color}18;border:1.5px solid ${eq.color}44;border-radius:12px;padding:12px;margin-bottom:10px;">
       <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;">
         <span class="eq-badge" style="background:${eq.color};">${eq.nom}</span>
@@ -15950,11 +16128,19 @@ function rAstrEquipes(){
       </div>
       <div style="display:flex;gap:6px;margin-top:8px;">
         <select class="fi" id="add-membre-sel-${eq.id}" style="flex:1;font-size:12px;padding:5px 8px;">
-          ${(()=>{const libres=USERS.filter(u=>{if(eq.membres.includes(u.l))return false;return !EQUIPES.some(e=>e.id!==eq.id&&e.membres.includes(u.l));});return libres.length?sortByGradeThenName(libres).map(u=>`<option value="${u.l}">${fullName(u)}</option>`).join(''):'<option disabled value="">Tous les agents sont dans une équipe</option>';})()}
+          ${(()=>{const libres=USERS.filter(u=>{if(eq.membres.includes(u.l))return false;return !EQUIPES.some(e=>e.id!==eq.id&&equipeCompositionForWeek(e,teamEditorWeek).membres.includes(u.l));});return libres.length?sortByGradeThenName(libres).map(u=>`<option value="${u.l}">${fullName(u)}</option>`).join(''):'<option disabled value="">Tous les agents sont dans une équipe</option>';})()}
         </select>
         <button class="btn pr sm" onclick="addMembre('${eq.id}')">+ Ajouter</button>
       </div>
-    </div>`).join('');
+      ${isAdminModeActive()&&localHistory.length?'<details style="margin-top:8px;font-size:11px;"><summary>Compositions programmées et passées ('+localHistory.length+')</summary>'
+        +localHistory.map(entry=>'<div style="padding:6px 0;border-top:1px solid var(--brd);">'
+          +'Semaine du '+escHtml(entry.effectiveWeek.slice(6,8)+'/'+entry.effectiveWeek.slice(4,6)+'/'+entry.effectiveWeek.slice(0,4))
+          +' · responsable : '+escHtml(USERS.find(u=>u.l===entry.resp)?fullName(USERS.find(u=>u.l===entry.resp)):entry.resp||'—')
+          +' · membres : '+escHtml((entry.membres||[]).map(login=>{const user=USERS.find(u=>u.l===login);return user?fullName(user):login;}).join(', ')||'aucun')
+          +'<br>Programmé '+escHtml(entry.createdAt?new Date(entry.createdAt).toLocaleString('fr-FR'):'date antérieure inconnue')
+          +' par '+escHtml(entry.createdBy||'inconnu')+'</div>').join('')+'</details>':''}
+    </div>`;
+  }).join('');
 }
 function showAddEquipe(){
   document.getElementById('astr-equipe-add').style.display=document.getElementById('astr-equipe-add').style.display==='none'?'block':'none';
@@ -15966,6 +16152,7 @@ function selEqColor(el,color){
   el.style.borderColor='#333';
 }
 function addEquipe(){
+  if(!isAdminModeActive())return;
   const nom=document.getElementById('eq-nom').value.trim();
   const err=document.getElementById('eq-err');
   if(!nom){err.style.display='block';err.textContent='Nom obligatoire.';return;}
@@ -15974,13 +16161,26 @@ function addEquipe(){
   const granularity=parseInt(document.getElementById('eq-granularity').value);
   const resp=document.getElementById('eq-resp').value;
   if(resp&&!USERS.some(function(user){return user.l===resp;})){err.style.display='block';err.textContent='Le responsable doit appartenir à cette caserne.';return;}
-  EQUIPES.push({id,caserneId:CURRENT_CASERNE_ID,nom,color:selEqColorVal,granularity,resp,membres:resp?[resp]:[]});
+  const initial=resp?[resp]:[];
+  const key=teamEditorWeek||teamEarliestEditableWeek();
+  const active=key<=weekKey(getMondayOfWeek(0));
+  EQUIPES.push({id,caserneId:CURRENT_CASERNE_ID,nom,color:selEqColorVal,granularity,
+    resp:active?resp:'',membres:active?initial:[],compositionHistory:[
+      {effectiveWeek:'00000000',membres:[],resp:'',createdAt:'',createdBy:'Nouvelle équipe'},
+      {effectiveWeek:key,membres:initial,resp,revision:1,createdAt:new Date().toISOString(),createdBy:CU?.l||''}]});
   if(CD())CD().equipes=EQUIPES;
   document.getElementById('eq-nom').value='';
   document.getElementById('astr-equipe-add').style.display='none';
   saveData();rAstrEquipes();applyNavRights();
 }
 function delEquipe(id){
+  if(!isAdminModeActive())return;
+  const record=getEquipeRecordById(id);
+  const used=Object.values(PLANNING_ROTATIONS||{}).some(rotation=>
+    (Array.isArray(rotation)?rotation:[rotation]).includes(id));
+  if(record&&(used||Array.isArray(record.compositionHistory)&&record.compositionHistory.length)){
+    showToast('Équipe conservée pour l’historique. Programmez plutôt une composition sans membre.','warn');return;
+  }
   confirmModal('Supprimer cette équipe ?',async function(){
     const index=EQUIPES.findIndex(function(eq){return equipeBelongsToCurrentCaserne(eq)&&eq.id===id;});
     if(index<0)return;
@@ -15993,7 +16193,7 @@ function delEquipe(id){
   });
 }
 function editEquipe(id){
-  const eq=getEquipeById(id);if(!eq)return;
+  const eq=getEquipeById(id,teamEditorWeek);if(!eq)return;
   const respOpts=sortByName(USERS).map(u=>`<option value="${u.l}"${u.l===eq.resp?' selected':''}>${fullNameAff(u)}</option>`).join('');
   const currentColor=/^#[0-9a-fA-F]{6}$/.test(eq.color||'')?eq.color:'#3498DB';
   document.getElementById('mt').textContent='Modifier '+eq.nom;
@@ -16023,7 +16223,8 @@ function editEquipe(id){
   document.getElementById('mo').style.display='flex';
 }
 function saveEditEquipe(id){
-  const eq=getEquipeById(id);if(!eq)return;
+  if(!isAdminModeActive())return;
+  const eq=getEquipeRecordById(id);if(!eq)return;
   const nom=document.getElementById('edit-eq-nom').value.trim()||eq.nom;
   const granularity=parseInt(document.getElementById('edit-eq-gran').value);
   const color=document.getElementById('edit-eq-color').value;
@@ -16031,24 +16232,26 @@ function saveEditEquipe(id){
   if(resp&&!USERS.some(function(user){return user.l===resp;})){showToast('Le responsable doit appartenir à cette caserne.','warn');return;}
   if(!/^#[0-9a-fA-F]{6}$/.test(color)){showToast('Choisissez une couleur valide.','warn');return;}
   eq.nom=nom;eq.granularity=granularity;eq.color=color;
-  eq.resp=resp;eq.caserneId=CURRENT_CASERNE_ID;
-  cM();saveData();rAstrEquipes();applyNavRights();
+  eq.caserneId=CURRENT_CASERNE_ID;
+  const current=equipeCompositionForWeek(eq,teamEditorWeek);
+  cM();
+  if(current.resp!==resp)teamCompositionChange(id,next=>{next.resp=resp;});
+  else{saveData();rAstrEquipes();}
+  applyNavRights();
 }
 function addMembre(eqId){
-  const eq=getEquipeById(eqId);if(!eq)return;
+  const eq=getEquipeRecordById(eqId);if(!eq)return;
   const sel=document.getElementById('add-membre-sel-'+eqId);
   if(!sel||!sel.value)return;
   const login=sel.value;
   if(!USERS.some(function(user){return user.l===login;})){showToast('Cet agent n’appartient pas à cette caserne.','warn');return;}
-  const autreEq=EQUIPES.find(e=>e.id!==eqId&&e.membres.includes(login));
+  const autreEq=EQUIPES.find(e=>e.id!==eqId&&equipeCompositionForWeek(e,teamEditorWeek).membres.includes(login));
   if(autreEq){showToast((USERS.find(u=>u.l===login)?.prenom||login)+' est déjà dans '+autreEq.nom+'.','warn');return;}
-  if(!eq.membres.includes(login))eq.membres.push(login);
-  saveData();rAstrEquipes();
+  teamCompositionChange(eqId,next=>{if(!next.membres.includes(login))next.membres.push(login);});
 }
 function removeMembre(eqId,login){
-  const eq=getEquipeById(eqId);if(!eq)return;
-  eq.membres=eq.membres.filter(l=>l!==login);
-  saveData();rAstrEquipes();
+  const eq=getEquipeRecordById(eqId);if(!eq)return;
+  teamCompositionChange(eqId,next=>{next.membres=next.membres.filter(l=>l!==login);});
 }
 function addEngin(){
   const inp=document.getElementById('new-engin');
@@ -21143,7 +21346,7 @@ function exportAdminMonthlyExcel(){
 //   2. Si oui → un bandeau invite l'utilisateur à recharger (il garde la main).
 //   3. Le rechargement reste toujours manuel afin de ne jamais interrompre
 //      un départ, une intervention ou une consultation opérationnelle.
-const APP_VERSION='V202611_0050';
+const APP_VERSION='V202611_0051';
 const _VER_CHECK_MS=2*60*1000;      // contrôle toutes les 2 minutes
 let _verNouvelle=null;              // version détectée en ligne
 let _verReloading=false;
@@ -26941,6 +27144,10 @@ async function _rcPush(fullPush){
     await _rcOutboxDelete(acknowledgedIds);
     _rcClearDeferred(acknowledgedIds);
     _rcPersistPendingDirty();
+    if(pushedRows.some(function(row){return row.type==='equipe';})&&typeof loadTeamAudit==='function'){
+      const panel=document.getElementById('astr-team-audit-panel');
+      if(panel&&panel.style.display!=='none')loadTeamAudit();
+    }
     if(pushedRows.some(function(row){return row._reportReceiptRefreshed;})){
       try{rI();}catch(error){}
       try{rHist();}catch(error){}
@@ -28016,7 +28223,7 @@ function agentsAvecDispos(wk){
   return USERS.filter(u=>{
     const d=DISPOS[wk]?.[u.l];
     if(!d)return false;
-    const eq=getEquipeOfUser(u.l),gran=eq?eq.granularity:ASTR_CONFIG.granularity;
+    const eq=getEquipeOfUser(u.l,wk),gran=eq?eq.granularity:ASTR_CONFIG.granularity;
     return Object.entries(d).some(function(entry){return entry[1]===true&&personnelDispoKeyAllowed(wk,u.l,entry[0],gran);});
   });
 }
@@ -28147,7 +28354,7 @@ function piquetAgentOpts(agents,exclude,includeNone){
   }
 
   const label=function(u){
-    const eq=getEquipeOfUser(u.l);
+    const eq=getEquipeOfUser(u.l,wk);
     const dispo=isDispoSurCreneau(u.l)?'\u2705 ':'';
     const sol=getSollicitation(u.l);
     const solBadge=sol>0?' \uD83D\uDD04'+sol:'';
@@ -28167,11 +28374,11 @@ function piquetAgentOpts(agents,exclude,includeNone){
       // Par équipe dans l'ordre, puis sans équipe
       sortEquipes(EQUIPES).forEach(function(eq){
         const m=sortByGradeThenName(grpList.filter(function(u){
-          const ueq=getEquipeOfUser(u.l);return ueq&&ueq.id===eq.id;
+          const ueq=getEquipeOfUser(u.l,wk);return ueq&&ueq.id===eq.id;
         }));
         if(m.length)result.push({sep:prefix+eq.nom, users:m});
       });
-      const sansEq=sortByGradeThenName(grpList.filter(function(u){return !getEquipeOfUser(u.l);}));
+      const sansEq=sortByGradeThenName(grpList.filter(function(u){return !getEquipeOfUser(u.l,wk);}));
       if(sansEq.length)result.push({sep:prefix+'Sans \u00e9quipe', users:sansEq});
     }
 
@@ -28197,7 +28404,7 @@ function piquetAgentOpts(agents,exclude,includeNone){
     planningEquipeGroups(wk).forEach(function(group){
       const eq=group.eq;
       const m=sortByGradeThenName(list.filter(function(u){
-        const ueq=getEquipeOfUser(u.l);return ueq&&ueq.id===eq.id;
+        const ueq=getEquipeOfUser(u.l,wk);return ueq&&ueq.id===eq.id;
       }));
       if(!m.length)return;
       const type=group.tone==='forte'?'Astreinte forte':group.tone==='faible'?'Astreinte faible':'Autre équipe';
@@ -28205,7 +28412,7 @@ function piquetAgentOpts(agents,exclude,includeNone){
       m.forEach(function(u){opts+='<option value="'+u.l+'">'+label(u)+'</option>';});
       opts+='</optgroup>';
     });
-    const sansEq=sortByGradeThenName(list.filter(function(u){return !getEquipeOfUser(u.l);}));
+    const sansEq=sortByGradeThenName(list.filter(function(u){return !getEquipeOfUser(u.l,wk);}));
     if(sansEq.length){
       opts+='<optgroup label="'+sectionLabel+' \u2014 Sans \u00e9quipe">';
       sansEq.forEach(function(u){opts+='<option value="'+u.l+'">'+label(u)+'</option>';});
@@ -28251,11 +28458,11 @@ function pqBuildMiniGrille(wk){
   if(!agents.length)return '<div style="font-size:11px;color:var(--t2);padding:8px;background:#FEF3C7;border-radius:6px;">⚠️ Aucun agent disponible le '+escHtml(jour)+'.</div>';
   const equipeGroups=planningEquipeGroups(wk).map(function(group){
     return {eq:group.eq,tone:group.tone,membres:agents.filter(function(u){
-      const equipe=getEquipeOfUser(u.l);
+      const equipe=getEquipeOfUser(u.l,wk);
       return equipe&&equipe.id===group.eq.id;
     })};
   }).filter(function(group){return group.membres.length>0;});
-  const sansEquipe=agents.filter(function(u){return !getEquipeOfUser(u.l);});
+  const sansEquipe=agents.filter(function(u){return !getEquipeOfUser(u.l,wk);});
   if(sansEquipe.length)equipeGroups.push({eq:null,tone:'sans-equipe',membres:sansEquipe});
   const dMin=debut?timeToMin(debut):null;
   const fMin=fin?timeToMin(fin):null;
@@ -28465,8 +28672,8 @@ function suggestCreneaux(wk){
   const slotsPerDay=getSlotsPerDay(gran);
   const _pv=PLANNING_ROTATIONS[wk];
   const planSlots=!_pv?[]:(typeof _pv==='string'?[_pv]:(Array.isArray(_pv)?_pv:[]));
-  const eq1=planSlots[0]?getEquipeById(planSlots[0]):null;
-  const eq2=planSlots[1]?getEquipeById(planSlots[1]):null;
+  const eq1=planSlots[0]?getEquipeById(planSlots[0],wk):null;
+  const eq2=planSlots[1]?getEquipeById(planSlots[1],wk):null;
 
   // Priorité agents : eq1 → eq2 → reste
   function getPriorite(login){
@@ -28566,8 +28773,8 @@ function autoFillPiquet(wk){
   // Récupérer le planning de rotation pour la semaine
   const _pv=PLANNING_ROTATIONS[wk];
   const planSlots=!_pv?[]:(typeof _pv==='string'?[_pv]:(Array.isArray(_pv)?_pv:[]));
-  const eq1=planSlots[0]?getEquipeById(planSlots[0]):null; // Astr. forte
-  const eq2=planSlots[1]?getEquipeById(planSlots[1]):null; // 2ème astreinte
+  const eq1=planSlots[0]?getEquipeById(planSlots[0],wk):null; // Astr. forte
+  const eq2=planSlots[1]?getEquipeById(planSlots[1],wk):null; // 2ème astreinte
 
   // Construire la liste des agents disponibles sur le créneau, par priorité
   function getDisposEnPriorite(excludeLogins){
@@ -32335,7 +32542,7 @@ function pqDraftPlan(wk,engin,options={}){
     });
   });
   function tier(u){
-    const eq=getEquipeOfUser(u.l);
+    const eq=getEquipeOfUser(u.l,wk);
     return eq&&tiers.has(eq.id)?tiers.get(eq.id):groups.length;
   }
   function pick(list,night,driver,strictTeamPriority,remaining,previous,reserved){

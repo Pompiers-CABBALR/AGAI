@@ -348,7 +348,7 @@ function agentsAvecDispos(wk){
   return USERS.filter(u=>{
     const d=DISPOS[wk]?.[u.l];
     if(!d)return false;
-    const eq=getEquipeOfUser(u.l),gran=eq?eq.granularity:ASTR_CONFIG.granularity;
+    const eq=getEquipeOfUser(u.l,wk),gran=eq?eq.granularity:ASTR_CONFIG.granularity;
     return Object.entries(d).some(function(entry){return entry[1]===true&&personnelDispoKeyAllowed(wk,u.l,entry[0],gran);});
   });
 }
@@ -479,7 +479,7 @@ function piquetAgentOpts(agents,exclude,includeNone){
   }
 
   const label=function(u){
-    const eq=getEquipeOfUser(u.l);
+    const eq=getEquipeOfUser(u.l,wk);
     const dispo=isDispoSurCreneau(u.l)?'\u2705 ':'';
     const sol=getSollicitation(u.l);
     const solBadge=sol>0?' \uD83D\uDD04'+sol:'';
@@ -499,11 +499,11 @@ function piquetAgentOpts(agents,exclude,includeNone){
       // Par équipe dans l'ordre, puis sans équipe
       sortEquipes(EQUIPES).forEach(function(eq){
         const m=sortByGradeThenName(grpList.filter(function(u){
-          const ueq=getEquipeOfUser(u.l);return ueq&&ueq.id===eq.id;
+          const ueq=getEquipeOfUser(u.l,wk);return ueq&&ueq.id===eq.id;
         }));
         if(m.length)result.push({sep:prefix+eq.nom, users:m});
       });
-      const sansEq=sortByGradeThenName(grpList.filter(function(u){return !getEquipeOfUser(u.l);}));
+      const sansEq=sortByGradeThenName(grpList.filter(function(u){return !getEquipeOfUser(u.l,wk);}));
       if(sansEq.length)result.push({sep:prefix+'Sans \u00e9quipe', users:sansEq});
     }
 
@@ -529,7 +529,7 @@ function piquetAgentOpts(agents,exclude,includeNone){
     planningEquipeGroups(wk).forEach(function(group){
       const eq=group.eq;
       const m=sortByGradeThenName(list.filter(function(u){
-        const ueq=getEquipeOfUser(u.l);return ueq&&ueq.id===eq.id;
+        const ueq=getEquipeOfUser(u.l,wk);return ueq&&ueq.id===eq.id;
       }));
       if(!m.length)return;
       const type=group.tone==='forte'?'Astreinte forte':group.tone==='faible'?'Astreinte faible':'Autre équipe';
@@ -537,7 +537,7 @@ function piquetAgentOpts(agents,exclude,includeNone){
       m.forEach(function(u){opts+='<option value="'+u.l+'">'+label(u)+'</option>';});
       opts+='</optgroup>';
     });
-    const sansEq=sortByGradeThenName(list.filter(function(u){return !getEquipeOfUser(u.l);}));
+    const sansEq=sortByGradeThenName(list.filter(function(u){return !getEquipeOfUser(u.l,wk);}));
     if(sansEq.length){
       opts+='<optgroup label="'+sectionLabel+' \u2014 Sans \u00e9quipe">';
       sansEq.forEach(function(u){opts+='<option value="'+u.l+'">'+label(u)+'</option>';});
@@ -583,11 +583,11 @@ function pqBuildMiniGrille(wk){
   if(!agents.length)return '<div style="font-size:11px;color:var(--t2);padding:8px;background:#FEF3C7;border-radius:6px;">⚠️ Aucun agent disponible le '+escHtml(jour)+'.</div>';
   const equipeGroups=planningEquipeGroups(wk).map(function(group){
     return {eq:group.eq,tone:group.tone,membres:agents.filter(function(u){
-      const equipe=getEquipeOfUser(u.l);
+      const equipe=getEquipeOfUser(u.l,wk);
       return equipe&&equipe.id===group.eq.id;
     })};
   }).filter(function(group){return group.membres.length>0;});
-  const sansEquipe=agents.filter(function(u){return !getEquipeOfUser(u.l);});
+  const sansEquipe=agents.filter(function(u){return !getEquipeOfUser(u.l,wk);});
   if(sansEquipe.length)equipeGroups.push({eq:null,tone:'sans-equipe',membres:sansEquipe});
   const dMin=debut?timeToMin(debut):null;
   const fMin=fin?timeToMin(fin):null;
@@ -797,8 +797,8 @@ function suggestCreneaux(wk){
   const slotsPerDay=getSlotsPerDay(gran);
   const _pv=PLANNING_ROTATIONS[wk];
   const planSlots=!_pv?[]:(typeof _pv==='string'?[_pv]:(Array.isArray(_pv)?_pv:[]));
-  const eq1=planSlots[0]?getEquipeById(planSlots[0]):null;
-  const eq2=planSlots[1]?getEquipeById(planSlots[1]):null;
+  const eq1=planSlots[0]?getEquipeById(planSlots[0],wk):null;
+  const eq2=planSlots[1]?getEquipeById(planSlots[1],wk):null;
 
   // Priorité agents : eq1 → eq2 → reste
   function getPriorite(login){
@@ -898,8 +898,8 @@ function autoFillPiquet(wk){
   // Récupérer le planning de rotation pour la semaine
   const _pv=PLANNING_ROTATIONS[wk];
   const planSlots=!_pv?[]:(typeof _pv==='string'?[_pv]:(Array.isArray(_pv)?_pv:[]));
-  const eq1=planSlots[0]?getEquipeById(planSlots[0]):null; // Astr. forte
-  const eq2=planSlots[1]?getEquipeById(planSlots[1]):null; // 2ème astreinte
+  const eq1=planSlots[0]?getEquipeById(planSlots[0],wk):null; // Astr. forte
+  const eq2=planSlots[1]?getEquipeById(planSlots[1],wk):null; // 2ème astreinte
 
   // Construire la liste des agents disponibles sur le créneau, par priorité
   function getDisposEnPriorite(excludeLogins){

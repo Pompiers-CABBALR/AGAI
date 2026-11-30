@@ -50,6 +50,9 @@ for(const file of ['modules/12-astreintes-js.js','app.js']){
     const context={
       CURRENT_CASERNE_ID:'CIS05',USERS:[{l:'agent'}],
       getEquipeById:id=>id==='A'?original:null,
+      getEquipeRecordById:id=>id==='A'?original:null,
+      equipeCompositionForWeek:eq=>({membres:eq.membres||[],resp:eq.resp}),teamEditorWeek:'20261207',
+      isAdminModeActive:()=>true,
       document:{getElementById:id=>({value:values[id]})},
       showToast:()=>assert.fail('validation inattendue'),
       cM:()=>closes++,saveData:()=>saves++,rAstrEquipes:()=>renders++,applyNavRights:()=>{}

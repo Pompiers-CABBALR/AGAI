@@ -2002,6 +2002,21 @@ function editAdminCaserne(cid,adminLogin){
   };
   document.getElementById('mo').style.display='flex';
 }
+function renameEquipeLoginAlias(eq,oldLogin,login){
+  if(!eq||!oldLogin||!login||oldLogin===login)return;
+  const members=Array.isArray(eq.membres)?eq.membres:[];
+  const aliases=eq.loginAliases&&typeof eq.loginAliases==='object'&&!Array.isArray(eq.loginAliases)
+    ?Object.assign({},eq.loginAliases):{};
+  Object.keys(aliases).forEach(function(source){if(aliases[source]===oldLogin)aliases[source]=login;});
+  if(eq.resp===oldLogin||members.includes(oldLogin)
+    ||Array.isArray(eq.compositionHistory)&&eq.compositionHistory.some(function(entry){
+      return entry.resp===oldLogin||(entry.membres||[]).includes(oldLogin);
+    })){
+    aliases[oldLogin]=login;eq.loginAliases=aliases;
+  }
+  if(eq.resp===oldLogin)eq.resp=login;
+  eq.membres=members.map(member=>member===oldLogin?login:member);
+}
 async function saveAdminCaserne(cid,adminLogin){
   const d=CASERNE_DATA[cid]||{users:[]};
   const admin=(adminLogin&&d.users.find(function(user){return user&&user.l===adminLogin&&!user._isSA;}))||getCaserneAdmin(cid);
@@ -2030,10 +2045,7 @@ async function saveAdminCaserne(cid,adminLogin){
   if(mdp){admin.p=await hashPassword(mdp);} // P1
   cas.couleur=couleur;
   if(oldLogin!==login){
-    CASERNE_DATA[cid].equipes?.forEach(eq=>{
-      if(eq.resp===oldLogin)eq.resp=login;
-      eq.membres=eq.membres.map(m=>m===oldLogin?login:m);
-    });
+    CASERNE_DATA[cid].equipes?.forEach(eq=>renameEquipeLoginAlias(eq,oldLogin,login));
   }
   saveData();cM();renderSuperAdmin();
 }

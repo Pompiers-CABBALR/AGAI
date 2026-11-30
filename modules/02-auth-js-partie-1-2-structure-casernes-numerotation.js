@@ -1190,7 +1190,7 @@ function isPilpReadOnlyForCurrentUser(iv){return !!(iv&&isPilpIntervention(iv)&&
 function isRespEquipe(){
   if(!CU)return false;
   // Uniquement le responsable d'une équipe peut modifier les piquets
-  return EQUIPES.some(function(e){return e.resp===CU.l;});
+  return EQUIPES.some(function(e){return equipeBelongsToCurrentCaserne(e)&&equipeCompositionForWeek(e).resp===CU.l;});
 }
 function isDispoValidated(wk){return DISPOS_VALIDATED[wk]===true;}
 function isRespEqForte(wk){
@@ -1198,7 +1198,7 @@ function isRespEqForte(wk){
   const v=PLANNING_ROTATIONS[wk];
   const eqId=Array.isArray(v)?v[0]:(typeof v==='string'?v:null);
   if(!eqId)return isRespEquipe(); // fallback
-  const eq=getEquipeById(eqId);
+  const eq=getEquipeById(eqId,wk);
   return CU&&eq&&eq.resp===CU.l;
 }
 function validerDispos(wk){

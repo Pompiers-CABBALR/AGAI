@@ -68,7 +68,7 @@ function pqDraftPlan(wk,engin,options={}){
     });
   });
   function tier(u){
-    const eq=getEquipeOfUser(u.l);
+    const eq=getEquipeOfUser(u.l,wk);
     return eq&&tiers.has(eq.id)?tiers.get(eq.id):groups.length;
   }
   function pick(list,night,driver,strictTeamPriority,remaining,previous,reserved){
