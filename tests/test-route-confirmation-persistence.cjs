@@ -12,7 +12,7 @@ function harness(storage=new Map(),records){
   const c=vm.createContext({CU:{l:'chef.test',caserneId:'CIS05'},CURRENT_CASERNE_ID:'CIS05',IVS:records||[iv('iv1'),iv('iv2')],PILP_IVS:[],parcConfirmed:new Set(),
 
     interventionAddressLabel:record=>record.addr,interventionDisplayUTNumber:record=>String(record._numCaserne),
-    interventionRainSummary:()=>'',interventionRouteBadgeHTML:()=>'',hasAdministrativeAccount:()=>true,operationalStartOffsiteConfirmed:()=>false,
+    interventionRainSummary:()=>'',interventionRouteBadgeHTML:()=>'',reqAvailabilityBadgeHTML:()=>'',hasAdministrativeAccount:()=>true,operationalStartOffsiteConfirmed:()=>false,
     reportWritingCreditWindow:()=>null,
     USERS:[],USE_RECORDS:true,_rcPendingDirty:new Set(),_rcDirtyGeneration:0,
     _rcId:(station,type,id)=>station+':'+type+':'+id,_rcPersistPendingDirty(){},
@@ -45,6 +45,13 @@ test('la première sélection doit être validée puis survit au rechargement du
   const h=harness();assert.deepEqual(h.pending(),['iv1','iv2']);h.confirm();assert.deepEqual(h.pending(),[]);
   const reloaded=harness(h.storage,JSON.parse(JSON.stringify(h.c.IVS)));
   assert.equal(reloaded.c.parcConfirmed.size,0);assert.deepEqual(reloaded.pending(),[]);assert.equal(reloaded.c.parcConfirmed.size,2);
+});
+test('un nouvel appel reste signalé dans la liste tant que le serveur ne l’a pas confirmé',()=>{
+  const h=harness();const record=h.iv('appel3',{s:'en-attente',_aplReservationKey:'reservation'});
+  h.c._rcPendingDirty.add('CIS05:iv:appel3');
+  assert.match(h.c.renderInterventionRow(record,false,false),/Appel non confirmé par le serveur/);
+  h.c._rcPendingDirty.delete('CIS05:iv:appel3');
+  assert.doesNotMatch(h.c.renderInterventionRow(record,false,false),/Appel non confirmé par le serveur/);
 });
 for(const status of ['en-attente','annulee','terminee','en-cours'])test(status+' ne demande aucune nouvelle validation des interventions restantes',()=>{
   const h=harness();h.confirm();h.c.IVS[0].s=status;if(status==='en-attente')h.c.IVS[0].agr=null;

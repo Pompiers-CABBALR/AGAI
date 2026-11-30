@@ -16,17 +16,27 @@ function _loadEmailJS(cb) {
   document.head.appendChild(s);
 }
 
+const _scriptLoads = new Map();
 function _loadScript(src, cb) {
-  if (document.querySelector('script[src="'+src+'"]')) { cb(); return; }
+  const isReady = function(){return src.includes('html2canvas') ? typeof window.html2canvas === 'function'
+    : src.includes('jspdf') ? !!(window.jspdf && window.jspdf.jsPDF) : false;};
+  const ready = isReady();
+  if (ready) { cb(true); return; }
+  const pending = _scriptLoads.get(src);
+  if (pending) { pending.push(cb); return; }
+  const waiters = [cb];
+  _scriptLoads.set(src, waiters);
   const s = document.createElement('script');
-  s.src = src; s.onload = cb;
-  document.head.appendChild(s);
-}
-
-function _loadScript(src, cb) {
-  if (document.querySelector('script[src="'+src+'"]')) { cb(); return; }
-  const s = document.createElement('script');
-  s.src = src; s.onload = cb; s.onerror = function(){ cb(null); };
+  s.src = src;
+  function finish(ok) {
+    _scriptLoads.delete(src);
+    if (!ok) s.remove(); // Un essai suivant doit pouvoir recharger la bibliothèque.
+    waiters.forEach(function(waiter){
+      try { waiter(ok); } catch(error) { console.error('[AGAI] PDF callback:', error); }
+    });
+  }
+  s.onload = function(){ finish(isReady()); };
+  s.onerror = function(){ finish(false); };
   document.head.appendChild(s);
 }
 
@@ -54,8 +64,10 @@ function _genPdfHaute(html, callback) {
   document.body.appendChild(iframe);
 
   iframe.onload = function() {
-    _loadScript('https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js', function() {
-      _loadScript('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js', function() {
+    _loadScript('https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js', function(canvasReady) {
+      if(!canvasReady){document.body.removeChild(iframe);callback(null);return;}
+      _loadScript('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js', function(pdfReady) {
+        if(!pdfReady){document.body.removeChild(iframe);callback(null);return;}
         setTimeout(function() {
           const body = iframe.contentDocument.body;
           // Utiliser .page si disponible, sinon body entier

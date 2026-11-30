@@ -693,7 +693,7 @@ async function agaiSwitchAdminStation(target){
   if(target===previous)return;
   const ownerLogin=CU.l;
   const sessionToken=SESSION_TOKEN;
-  if(_rcSaving||_rcPulling||_rcHasActivePending()||document.getElementById('mo')?.style.display==='flex'){
+  if(_rcSaving||_rcPulling||_rcHasActivePending()||(typeof _appelEnrInFlight!=='undefined'&&_appelEnrInFlight)||document.getElementById('mo')?.style.display==='flex'){
     showToast('Attendez la fin de la synchronisation et fermez la fiche ouverte avant de changer de caserne.','warn');return;
   }
   _agaiAdminStationSwitching=true;

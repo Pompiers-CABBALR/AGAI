@@ -1,5 +1,5 @@
 const assert=require('node:assert/strict');
-const fs=require('node:fs');
+const fs=require('./helpers/normalized-fs.cjs');
 const path=require('node:path');
 const vm=require('node:vm');
 const test=require('node:test');

@@ -31,7 +31,7 @@ function harness(source){
   };
   const functions=between(source,'function _rcPersistDeferredDirty(){','function _rcPersistPendingDirty(){')
     +between(source,'function _rcScheduleRetry(delay){','// Les photos originales et les aperçus PDF');
-  vm.runInNewContext(functions+'\nglobalThis.api={defer:_rcDeferFailedRow,summary:_rcRejectedSummary,retry:_rcScheduleRetry,clear:_rcClearDeferred};',c);
+  vm.runInNewContext(functions+'\nglobalThis.api={defer:_rcDeferFailedRow,summary:_rcRejectedSummary,retry:_rcScheduleRetry,clear:_rcClearDeferred,isDeferred:_rcIsDeferred};',c);
   return {c,pending,deferred,timers,values};
 }
 
@@ -84,5 +84,36 @@ for(const [label,source] of [['module',moduleSource],['bundle',bundleSource]]){
     badge.onclick();
     assert.match(alerts[0],/Type\(s\) : dispo/);
     assert.doesNotMatch(alerts[0],/CIS05__dispo__/);
+  });
+  test(label+' : un conflit entre appareils reste visible et ne part pas au simple clic',async()=>{
+    const h=harness(source),id='CIS05__dispo__2026-44__alice';
+    h.deferred[id]={kind:'local-conflict',type:'intervention',until:Date.now()+24*60*60*1000};
+    assert.equal(h.c.api.summary().conflicts,1);
+    const badge={style:{},textContent:'',title:'',onclick:null},alerts=[];
+    h.c.document={getElementById:()=>badge};
+    h.c.window._agaiSyncHealth={lastOkAt:null,lastErrorAt:null,lastError:'',state:'loading'};
+    h.c._rcPendingCountInScope=()=>1;
+    h.c._rcLastSyncError='';h.c.APP_VERSION='test';
+    h.c.alert=message=>alerts.push(message);
+    h.c._jbSetStatus=()=>{};h.c._rcRequestRealtimePull=()=>{};h.c.showToast=()=>{};h.c.jbSyncNow=()=>{};
+    vm.runInNewContext(between(source,'function _jbSetStatus(state){','function saveData(immediate){')
+      +'\nglobalThis.render=_jbSetStatus;',h.c);
+    h.c.render('ok');
+    assert.match(badge.textContent,/Sync KO.*1 en conflit/);
+    badge.onclick();
+    assert.match(alerts[0],/saisie locale est conservée/);
+    assert.match(badge.title,/ne videz pas les données/);
+    vm.runInNewContext(between(source,'function jbSyncNow(){','function _agaiCanManageBackups(){')
+      +'\nglobalThis.retryManually=jbSyncNow;',h.c);
+    h.c.retryManually();
+    await Promise.resolve();
+    assert.equal(h.deferred[id].kind,'local-conflict');
+  });
+  test(label+' : un arbitrage non résolu reste protégé après 24 heures',()=>{
+    const h=harness(source),id='CIS05__dispo__2026-44__alice';
+    h.deferred[id]={kind:'local-conflict',type:'intervention',until:Date.now()-1};
+    assert.equal(h.c.api.isDeferred(id),true);
+    assert.equal(h.c.api.summary().conflicts,1);
+    assert.equal(h.deferred[id].kind,'local-conflict');
   });
 }
