@@ -73,7 +73,7 @@ test('une coupure de décembre reporte le reliquat sur janvier de l’année sui
 });
 
 test('la migration interdit les écritures directes et verrouille les montants validés',()=>{
-  const migration=fs.readFileSync(path.join(root,'supabase/migrations/20261130230725_indemnity_period_cutoffs.sql'),'utf8');
+  const migration=fs.readFileSync(path.join(root,'supabase/migrations/20261130231717_indemnity_period_cutoffs.sql'),'utf8');
   assert.match(migration,/revoke all on public\.agai_indemnity_periods from anon, authenticated/i);
   assert.match(migration,/saved\.status <> 'planned'/i);
   assert.match(migration,/p\.status = 'validated'/i);
