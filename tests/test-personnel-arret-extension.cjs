@@ -41,7 +41,7 @@ test('le formulaire transmet la prolongation et conserve les deux décisions',as
   let serverCalls=0,saveCalls=0,confirmed;
   Object.assign(ctx,{
     PERSONNEL_ONLINE_GATE:true,CU:{l:'admin.test'},USERS:[user],Date,
-    hasRight:()=>true,isSuperAdmin:()=>false,
+    hasRight:()=>true,canManageUsersNow:()=>true,isSuperAdmin:()=>false,
     document:{getElementById:id=>fields[id]},
     personnelLocalDate:()=> '2026-11-21',
     PERSONNEL_STATUS_LABELS:{arret:'Arrêt de travail'},

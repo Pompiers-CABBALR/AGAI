@@ -63,15 +63,22 @@ async function loadPersonnelAudit(){
   try{
     const url=SB_REST+'/agai_personnel_audit?caserne_id=eq.'+encodeURIComponent(caserne)
       +'&select=occurred_at,actor_login,target_login,action,changes&order=occurred_at.desc,id.desc&limit=150';
-    const response=await _agaiAuthFetchWithTimeout(url,{headers:{apikey:SB_KEY,Authorization:'Bearer '+token}},10000);
+    const headers={apikey:SB_KEY,Authorization:'Bearer '+token};
+    if(typeof CU!=='undefined'&&CU&&CU.appRole==='administrateur_caserne'&&caserne!==CU.caserneId)
+      headers['x-agai-admin-caserne']=caserne;
+    const response=await _agaiAuthFetchWithTimeout(url,{headers:headers},10000);
     if(!response.ok)throw new Error('HTTP '+response.status);
     const entries=await response.json();
     if(request!==_personnelAuditRequest||!canManageUsersNow()||CURRENT_CASERNE_ID!==caserne)return;
     state.textContent=entries.length?entries.length+' action'+(entries.length>1?'s':'')+' récente'+(entries.length>1?'s':'')+' (maximum 150).':'Aucune action enregistrée depuis l’activation du journal.';
     list.innerHTML=entries.map(function(entry){
-      const action={create:'Compte ajouté',update:'Fiche modifiée',delete:'Compte retiré',status:'Situation modifiée',admin_grant:'Pouvoir administrateur accordé',admin_revoke:'Pouvoir administrateur retiré'}[entry.action]||entry.action;
+      const action={create:'Compte ajouté',update:'Fiche modifiée',delete:'Compte retiré',status:'Situation modifiée',admin_grant:'Pouvoir administrateur accordé',admin_revoke:'Pouvoir administrateur retiré',
+        team_composition:'Composition d’équipe programmée',team_identity_alias:'Identifiant d’équipe mis à jour'}[entry.action]||entry.action;
       const changes=entry.changes&&typeof entry.changes==='object'?entry.changes:{};
-      const details=Object.entries(changes).map(function(pair){
+      const details=String(entry.action||'').startsWith('team_')
+        ?'Équipe : '+String(changes.equipe_nom||changes.equipe_id||'—')
+          +(entry.action==='team_lead'?' · responsable : '+String(changes.avant||'—')+' → '+String(changes.apres||'—'):'')
+        :Object.entries(changes).map(function(pair){
         const label=PERSONNEL_AUDIT_FIELDS[pair[0]]||pair[0],delta=pair[1];
         if(pair[0]==='p')return 'mot de passe réinitialisé';
         if(delta&&typeof delta==='object'&&Object.prototype.hasOwnProperty.call(delta,'avant'))
@@ -127,8 +134,23 @@ function rAdm(){
   const RIGHTS_SHORT=['Prise d\'appel','Interventions','Historique complet','Chef d\'agrès','Tireur PILP','Administration','Formation'];
   // USERS contient déjà le superadmin via syncCaserneContext
   const cc=CURRENT_CASERNE_ID==='EMAJ'?getChefCorpsAccount():null;
-  const sorted=sortByName((PERSONNEL_ONLINE_GATE?USERS.filter(personnelIsOnActiveRoster):USERS)
+  const sorted=sortByName((PERSONNEL_ONLINE_GATE?USERS.filter(function(user){
+    return ['actif','arret'].includes(personnelStatusAt(user));
+  }):USERS)
     .filter(function(user){return !cc||user.l!==cc.l;}));
+  const summary=document.getElementById('admin-personnel-summary');
+  if(summary){
+    const counts={actif:0,arret:0,disponibilite:0,suspension:0,sortis:0};
+    USERS.filter(function(user){return user&&(!cc||user.l!==cc.l);}).forEach(function(user){
+      const status=personnelStatusAt(user);
+      if(Object.prototype.hasOwnProperty.call(counts,status))counts[status]++;
+      else counts.sortis++;
+    });
+    summary.style.display=PERSONNEL_ONLINE_GATE?'':'none';
+    summary.innerHTML=[['Actifs',counts.actif],['Arrêt de travail',counts.arret],
+      ['Mise en disponibilité',counts.disponibilite],['Suspension',counts.suspension],['Sortis',counts.sortis]]
+      .map(function(item){return '<div class="admin-personnel-count"><strong>'+item[1]+'</strong><span>'+item[0]+'</span></div>';}).join('');
+  }
   const caserneAdminLogins=new Set(getCaserneAdmins(CURRENT_CASERNE_ID).map(function(admin){return admin.l;}));
   tbody.innerHTML=sorted.map(u=>{
     const isSA=u._isSA===true;
@@ -164,7 +186,7 @@ function rAdm(){
         }
         return `<td style="text-align:center;"><input type="checkbox" ${u.rights.includes(r)?'checked':''} onchange="updateRight('${u.l}','${r.replace(/'/g,"\\'")}',this.checked)" ${isSA?'disabled':''}></td>`;
       }).join('');
-    const followButton=PERSONNEL_ONLINE_GATE&&!isSA&&hasRight('Administration')&&u.l!==CU.l
+    const followButton=PERSONNEL_ONLINE_GATE&&!isSA&&canManageUsersNow()&&u.l!==CU.l
       ?'<button type="button" class="btn sm" onclick="openPersonnelLifecycle(\''+encodeURIComponent(u.l)+'\')">Suivi</button>':'';
     const deleteButton=isSuperAdmin()&&!isSA?`<button class="del-btn" onclick="delUser('${u.l}')" ${u.l===CU.l?'disabled':''} title="Retirer une fiche créée par erreur — superadministrateur uniquement">✕</button>`:'';
     const delCell='<td style="white-space:nowrap;">'+followButton+deleteButton+'</td>';
@@ -189,15 +211,22 @@ function rAdm(){
   if(cc)tbody.innerHTML=renderChefCorpsPersonnelRow(cc,RIGHTS_SHORT,isSuperAdmin())+tbody.innerHTML;
   const archiveBox=document.getElementById('admin-personnel-archives');
   if(archiveBox){
-    const archived=PERSONNEL_ONLINE_GATE?sortByName(USERS.filter(function(user){return user&&(!cc||user.l!==cc.l)&&!personnelIsOnActiveRoster(user);})):[];
+    const outside=PERSONNEL_ONLINE_GATE?sortByName(USERS.filter(function(user){
+      return user&&(!cc||user.l!==cc.l)&&['disponibilite','suspension'].includes(personnelStatusAt(user));
+    })):[];
+    const archived=PERSONNEL_ONLINE_GATE?sortByName(USERS.filter(function(user){
+      return user&&(!cc||user.l!==cc.l)&&['demission','licenciement','retraite','mutation'].includes(personnelStatusAt(user));
+    })):[];
+    const outsideRows=function(users){return users.map(function(user){
+      const status=personnelStatusAt(user),label=PERSONNEL_STATUS_LABELS[status]||status;
+      return '<div class="admin-personnel-outside-row"><span>'+escHtml(fullName(user))+' — '+escHtml(label)+'</span>'
+        +'<button type="button" class="btn sm" onclick="openPersonnelLifecycle(\''+encodeURIComponent(user.l)+'\')">Voir le suivi</button></div>';
+    }).join('');};
     archiveBox.style.display=PERSONNEL_ONLINE_GATE?'':'none';
-    archiveBox.innerHTML='<div style="font-size:13px;font-weight:700;margin-bottom:8px;">Historique du personnel sorti ('+archived.length+')</div>'
-      +(archived.length?archived.map(function(user){
-        const status=personnelStatusAt(user),label=PERSONNEL_STATUS_LABELS[status]||status;
-        return '<div style="padding:8px 10px;border:1px solid var(--brd);border-radius:8px;margin-bottom:5px;display:flex;justify-content:space-between;align-items:center;gap:8px;">'
-          +'<span>'+escHtml(fullName(user))+' — '+escHtml(label)+'</span>'
-          +'<button type="button" class="btn sm" onclick="openPersonnelLifecycle(\''+encodeURIComponent(user.l)+'\')">Voir le suivi</button></div>';
-      }).join(''):'<div style="font-size:12px;color:var(--t2);">Aucune sortie enregistrée.</div>');
+    archiveBox.innerHTML='<div class="admin-personnel-section-title">Hors effectif actif temporairement ('+outside.length+')</div>'
+      +(outside.length?outsideRows(outside):'<div class="admin-personnel-empty">Aucune mise en disponibilité ni suspension.</div>')
+      +'<div class="admin-personnel-section-title">Personnel sorti ('+archived.length+')</div>'
+      +(archived.length?outsideRows(archived):'<div class="admin-personnel-empty">Aucune sortie enregistrée.</div>');
   }
 }
 function personnelLifecycleHistoryRows(user){
@@ -226,7 +255,7 @@ function personnelLifecycleSyncFields(){
     :'Le dossier reste dans l’historique, mais quitte la liste active et perd son accès.';
 }
 function openPersonnelLifecycle(encodedLogin){
-  if(!PERSONNEL_ONLINE_GATE||!CU||!hasRight('Administration'))return;
+  if(!PERSONNEL_ONLINE_GATE||!CU||!canManageUsersNow())return;
   const login=decodeURIComponent(encodedLogin||'');
   const user=USERS.find(function(item){return item&&item.l===login;});
   if(!user||user._isSA)return;
@@ -253,7 +282,7 @@ function openPersonnelLifecycle(encodedLogin){
   if(editable)personnelLifecycleSyncFields();
 }
 function savePersonnelLifecycle(encodedLogin){
-  if(!PERSONNEL_ONLINE_GATE||!CU||!hasRight('Administration'))return;
+  if(!PERSONNEL_ONLINE_GATE||!CU||!canManageUsersNow())return;
   const login=decodeURIComponent(encodedLogin||'');
   const user=USERS.find(function(item){return item&&item.l===login;});
   if(!user||user._isSA||user.l===CU.l)return;

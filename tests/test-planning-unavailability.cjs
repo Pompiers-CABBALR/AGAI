@@ -1,4 +1,7 @@
 const assert=require('node:assert/strict');
+// Les créneaux d'astreinte sont des heures civiles de la caserne (Europe/Paris),
+// y compris sur les agents CI dont le fuseau système est UTC.
+process.env.TZ='Europe/Paris';
 const fs=require('node:fs');
 const path=require('node:path');
 const test=require('node:test');
@@ -29,6 +32,7 @@ function harness(){
     setTimeout:()=>1,clearTimeout(){},isDispoValidated:()=>false,isRespEqForte:()=>true,isRespEquipe:()=>false,
     isSuperAdmin:()=>true,isAdminModeActive:()=>true,hasRight:()=>true,getDeadlineDate:()=>new Date(2026,9,28),getWeekOffset:()=>1,
     getMondayOfWeek:()=>new Date(2026,9,19),weekLabel:()=> 'Semaine',getEquipeById:()=>eq,getEquipeOfUser:()=>eq,
+    equipeCompositionForWeek:team=>({membres:team.membres,resp:team.resp||''}),
     sortEquipes:x=>x,sortByGradeThenName:x=>x,gradeAbbr:String,fullName:u=>u.nom+' '+u.prenom,
     getDS:d=>d.getFullYear()+String(d.getMonth()+1).padStart(2,'0')+String(d.getDate()).padStart(2,'0'),
     pad:x=>String(x).padStart(2,'0'),escHtml:s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;'),

@@ -1277,6 +1277,13 @@ html.appel-nature-fallback .app,html.appel-nature-fallback .cnt{height:auto;over
 /* Le rendu paysage ne doit jamais réafficher un menu retiré par les droits. */
 .nav .nb.hidden{display:none!important;}
 .admin-audit-list{display:grid;gap:8px;max-height:520px;overflow:auto;}
+.admin-personnel-summary{display:grid;grid-template-columns:repeat(5,minmax(100px,1fr));gap:7px;margin:4px 0 12px;}
+.admin-personnel-count{display:flex;align-items:center;gap:7px;padding:8px 10px;border:1px solid var(--brd);border-radius:9px;background:#f8fafc;font-size:11px;}
+.admin-personnel-count strong{font-size:18px;line-height:1;}
+.admin-personnel-section-title{font-size:13px;font-weight:700;margin:14px 0 8px;}
+.admin-personnel-outside-row{padding:8px 10px;border:1px solid var(--brd);border-radius:8px;margin-bottom:5px;display:flex;justify-content:space-between;align-items:center;gap:8px;}
+.admin-personnel-empty{font-size:12px;color:var(--t2);}
+@media(max-width:700px){.admin-personnel-summary{grid-template-columns:repeat(2,minmax(0,1fr));}}
 .admin-audit-entry{border:1px solid var(--brd);border-radius:8px;padding:9px 11px;font-size:12px;background:#fff;overflow-wrap:anywhere;}
 .admin-audit-meta{margin-top:3px;color:var(--t2);font-size:11px;}
 .admin-audit-details{margin-top:5px;color:var(--t);font-size:11px;}

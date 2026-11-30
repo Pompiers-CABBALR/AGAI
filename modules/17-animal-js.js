@@ -3790,6 +3790,10 @@ async function _rcPush(fullPush){
     await _rcOutboxDelete(acknowledgedIds);
     _rcClearDeferred(acknowledgedIds);
     _rcPersistPendingDirty();
+    if(pushedRows.some(function(row){return row.type==='equipe';})&&typeof loadTeamAudit==='function'){
+      const panel=document.getElementById('astr-team-audit-panel');
+      if(panel&&panel.style.display!=='none')loadTeamAudit();
+    }
     if(pushedRows.some(function(row){return row._reportReceiptRefreshed;})){
       try{rI();}catch(error){}
       try{rHist();}catch(error){}
