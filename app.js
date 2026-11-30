@@ -19771,6 +19771,81 @@ function rStatsAppels(){
 
 let statsIndemnitySelectedLogin='';
 let statsIndemnityDailyDetails={};
+const indemnityPeriodsByStation={};
+let indemnityCurrentSnapshot=null;
+function indemnityPeriodCacheKey(caserneId,year){return caserneId+'|'+year;}
+function indemnityMonthKey(year,month){return String(year)+'-'+String(month).padStart(2,'0');}
+function indemnityMonthEnd(year,month){return new Date(Date.UTC(year,month,0)).toISOString().slice(0,10);}
+function indemnityPreviousMonth(year,month){return month===1?{year:year-1,month:12}:{year:year,month:month-1};}
+function indemnityPeriodBounds(year,month,records){
+  const previous=indemnityPreviousMonth(year,month);
+  const previousKey=indemnityMonthKey(previous.year,previous.month);
+  const key=indemnityMonthKey(year,month);
+  const previousClose=records[previousKey]?.close_on||indemnityMonthEnd(previous.year,previous.month);
+  const close=records[key]?.close_on||indemnityMonthEnd(year,month);
+  const start=new Date(Date.parse(previousClose+'T00:00:00Z')+86400000).toISOString().slice(0,10);
+  return {key:key,start:start,end:close,record:records[key]||null};
+}
+function indemnityPeriodRows(caserneId){
+  if(!caserneId)return null;
+  const cacheKey=indemnityPeriodCacheKey(caserneId,stAnnee);
+  const cached=indemnityPeriodsByStation[cacheKey];
+  if(cached&&!(cached.status==='ready'&&Date.now()-cached.loadedAt>120000))return cached;
+  const state={status:'loading',rows:{},error:''};indemnityPeriodsByStation[cacheKey]=state;
+  const token=_agaiAuthAccessToken();
+  if(!token){state.status='error';state.error='Session expirée : reconnectez-vous pour consulter les indemnités.';return state;}
+  const first=(stAnnee-1)+'-12-01',last=stAnnee+'-12-01';
+  const url=SB_REST+'/agai_indemnity_periods?caserne_id=eq.'+encodeURIComponent(caserneId)
+    +'&period_month=gte.'+first+'&period_month=lte.'+last
+    +'&select=caserne_id,period_month,close_on,status,snapshot,validated_at,validated_by&order=period_month.asc';
+  _agaiAuthFetchWithTimeout(url,{headers:_agaiAdminStationEdgeHeaders({apikey:SB_KEY,Authorization:'Bearer '+token}),cache:'no-store'},10000)
+    .then(async function(response){if(!response.ok)throw new Error('HTTP '+response.status);return response.json();})
+    .then(function(rows){if(!Array.isArray(rows))throw new Error('Réponse invalide');
+      state.rows={};rows.forEach(function(row){state.rows[String(row.period_month).slice(0,7)]=row;});
+      state.status='ready';state.loadedAt=Date.now();if(stVue==='indemnites'&&CURRENT_CASERNE_ID===caserneId)rStatsContent();
+    }).catch(function(error){state.status='error';state.error='Périodes indisponibles ('+String(error.message||'réseau')+').';
+      if(stVue==='indemnites'&&CURRENT_CASERNE_ID===caserneId)rStatsContent();});
+  return state;
+}
+async function indemnityPeriodRpc(name,payload){
+  const token=_agaiAuthAccessToken();if(!token)throw new Error('Session expirée');
+  const response=await _agaiAuthFetchWithTimeout(SB_REST+'/rpc/'+name,{
+    method:'POST',headers:{apikey:SB_KEY,Authorization:'Bearer '+token,'Content-Type':'application/json'},
+    body:JSON.stringify(payload)
+  },15000);
+  if(!response.ok){let detail='HTTP '+response.status;try{const data=await response.json();detail=data.message||detail;}catch(error){}throw new Error(detail);}
+  return response.json();
+}
+async function saveIndemnityPeriodClose(){
+  if(!isSuperAdmin()||!CURRENT_CASERNE_ID||stMois<1)return;
+  const input=document.getElementById('indem-close-on'),close=input&&input.value;
+  const month=indemnityMonthKey(stAnnee,stMois),last=indemnityMonthEnd(stAnnee,stMois);
+  if(!close||close.slice(0,7)!==month||close>last){showToast('Choisissez une date dans le mois sélectionné.','warn');return;}
+  try{
+    const saved=await indemnityPeriodRpc('agai_plan_indemnity_period',{
+      p_caserne_id:CURRENT_CASERNE_ID,p_period_month:month+'-01',p_close_on:close
+    });
+    const state=indemnityPeriodsByStation[indemnityPeriodCacheKey(CURRENT_CASERNE_ID,stAnnee)];state.rows[month]=saved;
+    if(stMois===12)delete indemnityPeriodsByStation[indemnityPeriodCacheKey(CURRENT_CASERNE_ID,stAnnee+1)];
+    indemnityCurrentSnapshot=null;showToast('Date de clôture enregistrée. Montants non encore figés.','success');rStatsContent();
+  }catch(error){showToast('Clôture non enregistrée : '+error.message,'warn');}
+}
+async function validateIndemnityPeriod(){
+  if(!isSuperAdmin()||!CURRENT_CASERNE_ID||stMois<1)return;
+  const state=indemnityPeriodsByStation[indemnityPeriodCacheKey(CURRENT_CASERNE_ID,stAnnee)];
+  const month=indemnityMonthKey(stAnnee,stMois),record=state&&state.rows[month],snapshot=indemnityCurrentSnapshot;
+  if(!record||record.status!=='planned'||!snapshot||snapshot.month!==month||snapshot.end!==record.close_on){showToast('Enregistrez puis vérifiez la période avant validation.','warn');return;}
+  if(document.getElementById('indem-close-on')?.value!==record.close_on){showToast('Enregistrez d’abord la nouvelle date de clôture.','warn');return;}
+  if(typeof _rcPendingCountInScope==='function'&&_rcPendingCountInScope()>0){showToast('Synchronisation en attente : validation des indemnités différée.','warn');return;}
+  if(!window.confirm('Figer définitivement les montants des indemnités de '+month+' pour cette caserne ? Les corrections futures des fiches ne modifieront plus cette période.'))return;
+  try{
+    const saved=await indemnityPeriodRpc('agai_validate_indemnity_period',{
+      p_caserne_id:CURRENT_CASERNE_ID,p_period_month:month+'-01',p_close_on:record.close_on,p_snapshot:snapshot
+    });
+    state.rows[month]=saved;indemnityCurrentSnapshot=null;
+    showToast('Indemnités validées et montants figés.','success');rStatsContent();
+  }catch(error){showToast('Validation refusée : '+error.message,'warn');}
+}
 function selectIndemnityAgent(login){
   statsIndemnitySelectedLogin=String(login||'');
   document.querySelectorAll('.indem-row[data-agent-login]').forEach(function(row){
@@ -19792,6 +19867,14 @@ function indemnityAgentDailyDetailHTML(login){
 }
 
 function rStatsIndemnites(){
+  const periodState=indemnityPeriodRows(CURRENT_CASERNE_ID);
+  if(!periodState||periodState.status==='loading')return '<div style="padding:20px;">Chargement des périodes d’indemnités…</div>';
+  if(periodState.status==='error')return '<div style="padding:20px;color:#991B1B;">'+escHtml(periodState.error)+' <button class="btn" onclick="delete indemnityPeriodsByStation[indemnityPeriodCacheKey(CURRENT_CASERNE_ID,stAnnee)];rStatsContent()">Réessayer</button></div>';
+  const periodRecords=periodState.rows;
+  const selectedMonths=stMois>0?[stMois]:Array.from({length:12},function(_,i){return i+1;});
+  const periodBounds=selectedMonths.map(function(month){return indemnityPeriodBounds(stAnnee,month,periodRecords);});
+  const liveBounds=periodBounds.filter(function(bound){return !bound.record||bound.record.status!=='validated';});
+  const frozenBounds=periodBounds.filter(function(bound){return bound.record&&bound.record.status==='validated';});
   const categories=[
     {key:'ast',label:'Astreintes téléphoniques',short:'Astr. tél.'},
     {key:'ac',label:'Activités de service',short:'Act. serv.'},
@@ -19818,8 +19901,8 @@ function rStatsIndemnites(){
   function emptyRow(user){const values={};categories.forEach(function(c){values[c.key]=emptyValue();});return {user:user,values:values,daily:{},unknownGrade:false};}
   const rowsByLogin={};agents.forEach(function(user){rowsByLogin[user.l]=emptyRow(user);});
   function dateInPeriod(dateIso){
-    const prefix=String(stAnnee)+(stMois>0?'-'+String(stMois).padStart(2,'0'):'');
-    return String(dateIso||'').startsWith(prefix);
+    const date=String(dateIso||'');
+    return liveBounds.some(function(bound){return date>=bound.start&&date<=bound.end;});
   }
   function add(login,key,minutes,dateIso,percentage){
     const row=rowsByLogin[login],mins=Math.max(0,Number(minutes)||0);if(!row||!mins||!dateInPeriod(dateIso))return;
@@ -19884,14 +19967,39 @@ function rStatsIndemnites(){
   }
   addFormationDays(formStagGetData(),'formation',rates.formStag);
   addFormationDays(formFormGetData(),'formateur',rates.formRate);
-  const months=stMois>0?[stMois]:Array.from({length:12},function(_,i){return i+1;});
+  const months=(function(){
+    const previous=indemnityPreviousMonth(stAnnee,selectedMonths[0]);
+    return [{year:previous.year,month:previous.month}].concat(selectedMonths.map(function(month){return {year:stAnnee,month:month};}));
+  })();
   agents.forEach(function(user){
-    months.forEach(function(month){
-      const data=astrTelGetMonth(user.l,stAnnee,month-1)||{};
+    months.forEach(function(period){
+      const data=astrTelGetMonth(user.l,period.year,period.month-1)||{};
       Object.keys(data).forEach(function(day){
-        const date=String(stAnnee)+'-'+String(month).padStart(2,'0')+'-'+String(day).padStart(2,'0');
+        const date=String(period.year)+'-'+String(period.month).padStart(2,'0')+'-'+String(day).padStart(2,'0');
         add(user.l,'ast',(Number(data[day])||0)*60,date,rates.astrTel);
       });
+    });
+  });
+  frozenBounds.forEach(function(bound){
+    (bound.record.snapshot.rows||[]).forEach(function(saved){
+      if(!saved||!saved.user||!saved.user.l)return;
+      const login=String(saved.user.l);
+      const row=rowsByLogin[login]||(rowsByLogin[login]=emptyRow(saved.user));
+      categories.forEach(function(category){
+        const value=saved.values&&saved.values[category.key];if(!value)return;
+        row.values[category.key].minutes+=Number(value.minutes)||0;
+        row.values[category.key].amount+=Number(value.amount)||0;
+      });
+      Object.keys(saved.daily||{}).forEach(function(date){
+        const target=row.daily[date]||(row.daily[date]={});
+        Object.keys(saved.daily[date]||{}).forEach(function(key){
+          const value=saved.daily[date][key];if(!value)return;
+          const cell=target[key]||(target[key]={minutes:0,amount:0,grades:[]});
+          cell.minutes+=Number(value.minutes)||0;cell.amount+=Number(value.amount)||0;
+          (value.grades||[]).forEach(function(grade){if(!cell.grades.includes(grade))cell.grades.push(grade);});
+        });
+      });
+      row.unknownGrade=row.unknownGrade||!!saved.unknownGrade;
     });
   });
   function sumValues(row,keys){return keys.reduce(function(sum,key){const value=row.values[key]||emptyValue();sum.minutes+=value.minutes;sum.amount+=value.amount;return sum;},emptyValue());}
@@ -19903,7 +20011,13 @@ function rStatsIndemnites(){
     subtotalDefs.forEach(function(def){row.values[def.key]=sumValues(row,def.keys);});
     row.values.total=sumValues(row,categories.map(function(c){return c.key;}));
   }
-  const rows=Object.keys(rowsByLogin).map(function(login){const row=rowsByLogin[login];totalsForRow(row);return row;});
+  const rows=Object.keys(rowsByLogin).map(function(login){const row=rowsByLogin[login];totalsForRow(row);return row;})
+    .sort(function(a,b){return fullName(a.user).localeCompare(fullName(b.user),'fr');});
+  indemnityCurrentSnapshot=stMois>0&&liveBounds.length===1&&periodRecords[liveBounds[0].key]
+    ?{caserneId:CURRENT_CASERNE_ID,month:liveBounds[0].key,start:liveBounds[0].start,end:liveBounds[0].end,
+      rows:rows.map(function(row){return {user:{l:row.user.l,nom:row.user.nom,prenom:row.user.prenom,grade:row.user.grade},
+        values:row.values,daily:row.daily,unknownGrade:row.unknownGrade};})}
+    :null;
   statsIndemnityDailyDetails={};
   rows.forEach(function(row){
     const days=Object.keys(row.daily).sort().map(function(date){
@@ -19941,8 +20055,22 @@ function rStatsIndemnites(){
   }).join('');
   const footer='<tr style="background:#222;color:#fff;font-weight:700;"><td class="indem-agent-col" style="background:#222;">TOTAL</td>'+categories.map(function(c){return cell(grand.values[c.key],'#222',categoryCellClass(c));}).join('')+subtotalDefs.map(function(c,index){return cell(grand.values[c.key],'#222','indem-subtotal-col'+(index===0?' indem-total-group-start':''));}).join('')+cell(grand.values.total,'#222','indem-total-col')+'</tr>';
   const period=stMois>0?ST_MOIS[stMois-1]+' '+stAnnee:'Année '+stAnnee;
+  const selectedBound=stMois>0?periodBounds[0]:null;
+  const currentRecord=selectedBound&&selectedBound.record;
+  const periodStatus=selectedBound
+    ?'<div style="background:#F8FAFC;border:1px solid #CBD5E1;border-radius:9px;padding:10px;margin-bottom:12px;font-size:12px;">'
+      +'<strong>Période d’indemnités : '+escHtml(selectedBound.start)+' → '+escHtml(selectedBound.end)+'</strong> · '
+      +(currentRecord&&currentRecord.status==='validated'
+        ?'Montants figés le '+escHtml(String(currentRecord.validated_at||'').slice(0,10))+' par '+escHtml(currentRecord.validated_by||'—')
+        :currentRecord?'Date enregistrée · montants à valider':'Date par défaut (fin du mois) · non validée')
+      +(isSuperAdmin()&&(!currentRecord||currentRecord.status!=='validated')
+        ?'<div style="display:flex;gap:8px;align-items:end;flex-wrap:wrap;margin-top:8px;"><label>Clôture <input id="indem-close-on" class="fi" type="date" min="'+escHtml(selectedBound.key+'-01')+'" max="'+escHtml(indemnityMonthEnd(stAnnee,stMois))+'" value="'+escHtml(selectedBound.end)+'"></label>'
+          +'<button class="btn" onclick="saveIndemnityPeriodClose()">Enregistrer la date</button>'
+          +(currentRecord?'<button class="btn pr" onclick="validateIndemnityPeriod()">Valider et figer les montants</button>':'')+'</div>':'')
+      +'</div>'
+    :'<div style="background:#F8FAFC;border:1px solid #CBD5E1;border-radius:9px;padding:10px;margin-bottom:12px;font-size:12px;">Total des douze périodes d’indemnités de '+stAnnee+' ; les périodes validées gardent leurs montants figés.</div>';
   return '<div style="background:#fff;border-radius:12px;padding:14px;"><div style="display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px;"><div style="font-size:16px;font-weight:700;">💶 Indemnités par agent — '+period+'</div><div style="font-size:11px;background:#FFF7ED;border:1px solid #FDBA74;border-radius:9px;padding:7px 10px;">Calcul actif depuis le 01/12/2025</div></div>'
-    +'<div class="indem-table-container"><table class="indem-table"><thead>'+groupedHeaders+headers+'</thead><tbody>'+bodyRows+'</tbody><tfoot>'+footer+'</tfoot></table></div><div id="indem-agent-daily-detail">'+indemnityAgentDailyDetailHTML(statsIndemnitySelectedLogin)+'</div></div>';
+    +periodStatus+'<div class="indem-table-container"><table class="indem-table"><thead>'+groupedHeaders+headers+'</thead><tbody>'+bodyRows+'</tbody><tfoot>'+footer+'</tfoot></table></div><div id="indem-agent-daily-detail">'+indemnityAgentDailyDetailHTML(statsIndemnitySelectedLogin)+'</div></div>';
 }
 
 function rStatsContent(){
@@ -21453,7 +21581,7 @@ function exportAdminMonthlyExcel(){
 //   2. Si oui → un bandeau invite l'utilisateur à recharger (il garde la main).
 //   3. Le rechargement reste toujours manuel afin de ne jamais interrompre
 //      un départ, une intervention ou une consultation opérationnelle.
-const APP_VERSION='V202611_0053';
+const APP_VERSION='V202612_0001';
 const _VER_CHECK_MS=2*60*1000;      // contrôle toutes les 2 minutes
 let _verNouvelle=null;              // version détectée en ligne
 let _verReloading=false;
