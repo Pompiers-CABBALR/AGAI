@@ -2155,7 +2155,7 @@ async function agaiSwitchAdminStation(target){
   if(target===previous)return;
   const ownerLogin=CU.l;
   const sessionToken=SESSION_TOKEN;
-  if(_rcSaving||_rcPulling||_rcHasActivePending()||document.getElementById('mo')?.style.display==='flex'){
+  if(_rcSaving||_rcPulling||_rcHasActivePending()||(typeof _appelEnrInFlight!=='undefined'&&_appelEnrInFlight)||document.getElementById('mo')?.style.display==='flex'){
     showToast('Attendez la fin de la synchronisation et fermez la fiche ouverte avant de changer de caserne.','warn');return;
   }
   _agaiAdminStationSwitching=true;
@@ -7602,6 +7602,49 @@ function _appelFormSnapshot(){
     fields.map(function(field){return [field.id,field.value,field.checked];}),
     getAppelNids(),getAppelAnimals()]);
 }
+async function _appelQueueCreatedRecord(type,record,caserne){
+  if(!USE_RECORDS)return null;
+  const rowId=_rcId(caserne,type,record.id);
+  const saved=await _rcOutboxPutRows([{id:rowId,caserne:caserne,type:type,data:record,deleted:false}]);
+  if(!saved)throw new Error('Appel non enregistré : stockage local indisponible. Le formulaire est conservé ; réessayez sans le fermer.');
+  _rcServerReceipts.delete(rowId);
+  _rcPendingDirty.add(rowId);
+  _rcDirtyGeneration++;
+  _rcPersistPendingDirty();
+  return rowId;
+}
+function _appelWatchServerReceipt(banner,rowId,successHtml,pendingHtml,displayId){
+  banner.style.display='block';
+  banner.style.background=rowId?'#FFFBEB':'';
+  banner.style.color=rowId?'#92400E':'';
+  banner.innerHTML=rowId?pendingHtml:successHtml;
+  banner.dataset.agaiCallRecordId=rowId||'';
+  if(!rowId){setTimeout(function(){if(banner.dataset.agaiCallRecordId==='')banner.style.display='none';},5000);return;}
+  const started=Date.now();
+  const queueOwner=_rcQueueOwner,login=CU&&CU.l;
+  let warned=false;
+  function check(){
+    if(banner.dataset.agaiCallRecordId!==rowId)return;
+    if(_rcQueueOwner!==queueOwner||!CU||CU.l!==login){banner.style.display='none';banner.dataset.agaiCallRecordId='';return;}
+    if(_rcServerReceipts.has(rowId)){
+      _rcServerReceipts.delete(rowId);
+      banner.style.background='';banner.style.color='';
+      banner.innerHTML=successHtml;
+      showToast((displayId?'Appel '+escHtml(displayId)+' ':'Appel ')+'confirmé par le serveur.','success',5000);
+      if(typeof rI==='function')try{rI();}catch(error){console.warn('[AGAI] Rafraîchissement de la liste des appels impossible :',error);}
+      if(typeof rPilp==='function')try{rPilp();}catch(error){console.warn('[AGAI] Rafraîchissement PILP impossible :',error);}
+      setTimeout(function(){if(banner.dataset.agaiCallRecordId===rowId){banner.style.display='none';banner.dataset.agaiCallRecordId='';}},5000);
+      return;
+    }
+    if(!warned&&Date.now()-started>=10000){
+      warned=true;
+      banner.innerHTML='⚠️ Appel conservé sur cet appareil, non confirmé par le serveur. Ne le ressaisissez pas ; vérifiez le badge de synchronisation.';
+      showToast('Appel en attente de synchronisation — ne le ressaisissez pas.','warn');
+    }
+    setTimeout(check,Date.now()-started<120000?1000:10000);
+  }
+  setTimeout(check,1000);
+}
 async function enr(){
   if(_appelEnrInFlight){showToast('Enregistrement déjà en cours.','warn');return;}
   if(!vF())return;
@@ -7637,6 +7680,7 @@ async function enr(){
   _appelEnrInFlight=true;
   const aplContext='appel-'+CURRENT_CASERNE_ID;
   const sessionCaserne=CURRENT_CASERNE_ID,sessionLogin=CU&&CU.l;
+  let queuedCallId=null;
   try{
   const formSnapshot=_appelFormSnapshot();
   const allocation=await allocateNewApl('appel',aplContext);
@@ -7655,9 +7699,6 @@ async function enr(){
   const additionalRequesters=readAdditionalRequesterFields('appel-extra-req');
   const erp=!!document.getElementById('chk-erp')?.checked;
   const animauxAppel=getAppelAnimals();
-  // Incrémenter compteur appels
-  incCallCounter();
-
   if(pilpDirect&&natureAppel==='Nid de frelons asiatiques'){
     const primaryNid=nidsAppel[0]||{};
     const primaryHeight=pilpHeightNumber(primaryNid.hauteur);
@@ -7673,16 +7714,21 @@ async function enr(){
       s:'en-attente',agr:null,tireur:null,rappels:exIv.length+exPilp.length,
       avisIds:exIv.concat(exPilp).map(iv=>iv.id),tl:[mkTL('en-attente',h,CU.l)]
     };
+    const queuedId=queuedCallId=await _appelQueueCreatedRecord('pilp',newPilp,sessionCaserne);
+    if(CURRENT_CASERNE_ID!==sessionCaserne||!CU||CU.l!==sessionLogin)throw new Error('Session modifiée pendant la conservation de l’appel');
+    incCallCounter();
     PILP_IVS.unshift(newPilp);
     finaliserAvisRappeles(exIv.concat(exPilp),newPilp,h);
     if(CD())CD().pilpIvs=PILP_IVS;
     if(typeof _jbEditLock!=='undefined')_jbEditLock=Date.now();
-    const cm=document.getElementById('cm');cm.style.display='block';
-    cm.innerHTML='&#x1F3AF; PILP créée — <strong>'+escHtml(newPilp.id)+'</strong><br><span style="font-family:monospace;font-size:11px;">'+escHtml(numApl)+'</span>';
+    const cm=document.getElementById('cm');
+    _appelWatchServerReceipt(cm,queuedId,
+      '&#x1F3AF; PILP enregistrée — <strong>'+escHtml(newPilp.id)+'</strong><br><span style="font-family:monospace;font-size:11px;">'+escHtml(numApl)+'</span>',
+      '⏳ PILP conservée sur cet appareil — confirmation serveur en cours.',numApl);
     saveData(true);
     clearAplCreationActionKey('appel',aplContext);
     rF();rI();rAccueil();gS(1);
-    setTimeout(()=>{cm.style.display='none';},5000);
+    showToast('PILP '+escHtml(numApl)+' conservée localement ; confirmation serveur en cours.','info',5000);
     return;
   }
   // Enregistrement normal — id = numéro APL, numéro INT attribué à la clôture
@@ -7691,22 +7737,27 @@ async function enr(){
     req:document.getElementById('fr').value.trim(),tel:tels[0]||'',tels,_additionalRequesters:additionalRequesters,reqDispo,
     obs:'',agr:null,rappels:exIv.length+exPilp.length,avisIds:exIv.concat(exPilp).map(iv=>iv.id),_appelDetails:appelDetails,
     tl:[mkTL('en-attente',h,CU.l)]};
+  const queuedId=queuedCallId=await _appelQueueCreatedRecord('iv',newIv,sessionCaserne);
+  if(CURRENT_CASERNE_ID!==sessionCaserne||!CU||CU.l!==sessionLogin)throw new Error('Session modifiée pendant la conservation de l’appel');
+  incCallCounter();
   IVS.unshift(newIv);
   finaliserAvisRappeles(exIv.concat(exPilp),newIv,h);
   if(CD())CD().ivs=IVS;
   if(typeof _jbEditLock!=='undefined')_jbEditLock=Date.now();
   saveData(true); // push immédiat : sinon un pull peut écraser le nouvel appel avant sauvegarde
   clearAplCreationActionKey('appel',aplContext);
-  const cm=document.getElementById('cm');cm.style.display='block';
-  cm.innerHTML=`✅ Appel enregistré — <strong>${numApl}</strong>
+  const cm=document.getElementById('cm');
+  _appelWatchServerReceipt(cm,queuedId,`✅ Appel enregistré — <strong>${escHtml(numApl)}</strong>
     <br><span style="font-family:monospace;font-size:11px;">&#x1F4C5; ${h} | ${CU.l}</span>
-    <br><button class="btn sm" style="margin-top:6px;font-size:11px;color:#E24B4A;" onclick="annulerAppel('${newIv.id}')">✕ Annuler cet appel</button>`;
+    <br><button class="btn sm" style="margin-top:6px;font-size:11px;color:#E24B4A;" onclick="annulerAppel('${newIv.id}')">✕ Annuler cet appel</button>`,
+    '⏳ Appel conservé sur cet appareil — confirmation serveur en cours.',numApl);
   // Réinitialiser immédiatement le formulaire pour prendre un nouvel appel
   rF();rI();rAccueil();
   gS(1);
-  // Masquer le bandeau de confirmation après 5s
-  setTimeout(()=>{cm.style.display='none';},5000);
-  }catch(error){showToast(error&&error.message||'Appel non enregistré : numéro APL indisponible.','warn');}
+  showToast('Appel '+escHtml(numApl)+' conservé localement ; confirmation serveur en cours.','info',5000);
+  }catch(error){showToast(queuedCallId
+    ?'Appel conservé dans la file de synchronisation. Ne le ressaisissez pas ; vérifiez le badge Sync.'
+    :error&&error.message||'Appel non enregistré : numéro APL indisponible.','warn');}
   finally{_appelEnrInFlight=false;}
 }
 function annulerAppel(ivId){
@@ -7763,7 +7814,7 @@ function rF(){
   document.getElementById('rcb').style.display='none';
   document.getElementById('pilp-appel-chk').style.display='none';
   const pc=document.getElementById('chk-pilp-direct');if(pc)pc.checked=false;
-  const cm=document.getElementById('cm');if(cm)cm.style.display='none';
+  const cm=document.getElementById('cm');if(cm&&!cm.dataset.agaiCallRecordId)cm.style.display='none';
   const sdis=document.getElementById('chk-sdis');if(sdis)sdis.checked=false;
   const erp=document.getElementById('chk-erp');if(erp)erp.checked=false;
   toggleErpUrgence();
@@ -8963,6 +9014,9 @@ function renderInterventionRow(iv, ag, tireur) {
   };
   const [bc, bt] = STATUS_BADGE[iv.s] || ['bgr', '—'];
   const isPilp = isPilpIntervention(iv);
+  const callAwaitingServer=iv.s==='en-attente'&&iv._aplReservationKey
+    &&typeof _rcPendingDirty!=='undefined'&&typeof _rcId==='function'
+    &&_rcPendingDirty.has(_rcId(CURRENT_CASERNE_ID,isPilp?'pilp':'iv',iv.id));
   const isRenfortInternal = iv._isRenfortInterneMission === true;
   const isRenfortUT = iv._isRenfort === true && !isRenfortInternal;
   const writingCredit=reportWritingCreditWindow(iv);
@@ -9004,6 +9058,7 @@ function renderInterventionRow(iv, ag, tireur) {
     <div class="ivrr" onclick="${onclick}">
       ${interventionRouteBadgeHTML(iv)}
       <span class="bdg ${bc}">${bt}</span>
+      ${callAwaitingServer?'<span class="bdg" style="background:#FEF3C7;color:#92400E;font-size:10px;">⏳ Appel non confirmé par le serveur</span>':''}
       ${iv._departGeoControle&&iv._departGeoControle.degrade===true?'<span class="bdg" style="background:#FFF7ED;color:#92400E;font-size:10px;">⚠️ Position à contrôler</span>':''}
       ${hasAdministrativeAccount()&&operationalStartOffsiteConfirmed(iv._departGeoControle)?'<span class="bdg" style="background:#FFF7ED;color:#92400E;font-size:10px;">'+(typeof offsiteReviewFor==='function'&&offsiteReviewFor(iv)?'✓ Départ contrôlé':'⚠️ Départ hors caserne')+'</span>':''}
       ${isPilp ? '<span class="bdg bpilp" style="font-size:10px;">PILP</span>' : ''}
@@ -9118,6 +9173,7 @@ function rI(){
   // volontaire, mais ne sont plus déclenchées en ouvrant Interventions.
   updateRenfortBadge();
   renderRainModeZone();
+  if(typeof agaiRenderConflictReviewEntry==='function')agaiRenderConflictReviewEntry();
   const retroZone=document.getElementById('retroactive-intervention-zone');
   if(retroZone)retroZone.innerHTML=canAdministrativelyClosePastIntervention()
     ?'<div style="margin:0 0 10px;"><button type="button" class="btn sm" onclick="showHistoricalSdisInterventionModal()">🛡️ Saisir une intervention SDIS passée</button></div>':'';
@@ -21346,7 +21402,7 @@ function exportAdminMonthlyExcel(){
 //   2. Si oui → un bandeau invite l'utilisateur à recharger (il garde la main).
 //   3. Le rechargement reste toujours manuel afin de ne jamais interrompre
 //      un départ, une intervention ou une consultation opérationnelle.
-const APP_VERSION='V202611_0051';
+const APP_VERSION='V202611_0052';
 const _VER_CHECK_MS=2*60*1000;      // contrôle toutes les 2 minutes
 let _verNouvelle=null;              // version détectée en ligne
 let _verReloading=false;
@@ -21828,17 +21884,27 @@ function _loadEmailJS(cb) {
   document.head.appendChild(s);
 }
 
+const _scriptLoads = new Map();
 function _loadScript(src, cb) {
-  if (document.querySelector('script[src="'+src+'"]')) { cb(); return; }
+  const isReady = function(){return src.includes('html2canvas') ? typeof window.html2canvas === 'function'
+    : src.includes('jspdf') ? !!(window.jspdf && window.jspdf.jsPDF) : false;};
+  const ready = isReady();
+  if (ready) { cb(true); return; }
+  const pending = _scriptLoads.get(src);
+  if (pending) { pending.push(cb); return; }
+  const waiters = [cb];
+  _scriptLoads.set(src, waiters);
   const s = document.createElement('script');
-  s.src = src; s.onload = cb;
-  document.head.appendChild(s);
-}
-
-function _loadScript(src, cb) {
-  if (document.querySelector('script[src="'+src+'"]')) { cb(); return; }
-  const s = document.createElement('script');
-  s.src = src; s.onload = cb; s.onerror = function(){ cb(null); };
+  s.src = src;
+  function finish(ok) {
+    _scriptLoads.delete(src);
+    if (!ok) s.remove(); // Un essai suivant doit pouvoir recharger la bibliothèque.
+    waiters.forEach(function(waiter){
+      try { waiter(ok); } catch(error) { console.error('[AGAI] PDF callback:', error); }
+    });
+  }
+  s.onload = function(){ finish(isReady()); };
+  s.onerror = function(){ finish(false); };
   document.head.appendChild(s);
 }
 
@@ -21866,8 +21932,10 @@ function _genPdfHaute(html, callback) {
   document.body.appendChild(iframe);
 
   iframe.onload = function() {
-    _loadScript('https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js', function() {
-      _loadScript('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js', function() {
+    _loadScript('https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js', function(canvasReady) {
+      if(!canvasReady){document.body.removeChild(iframe);callback(null);return;}
+      _loadScript('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js', function(pdfReady) {
+        if(!pdfReady){document.body.removeChild(iframe);callback(null);return;}
         setTimeout(function() {
           const body = iframe.contentDocument.body;
           // Utiliser .page si disponible, sinon body entier
@@ -24475,7 +24543,8 @@ function _jbSetStatus(state){
   if(!el){el=document.createElement('div');el.id='jb-status';document.body.appendChild(el);}
   const queued=typeof _rcPendingCountInScope==='function'?_rcPendingCountInScope():0;
   const queuedElsewhere=typeof _rcPendingDirty!=='undefined'?Math.max(0,_rcPendingDirty.size-queued):0;
-  const rejected=typeof _rcRejectedSummary==='function'?_rcRejectedSummary():{count:0,types:[]};
+  const rejected=typeof _rcRejectedSummary==='function'?_rcRejectedSummary():{count:0,conflicts:0,types:[]};
+  const conflictCount=Number(rejected.conflicts)||0;
   // Une file différée de la caserne active reste non synchronisée. Une ligne
   // d'une autre caserne est signalée, mais ne bloque pas la session courante.
   if(state==='ok'&&queued)state='pending';
@@ -24487,17 +24556,21 @@ function _jbSetStatus(state){
   if(state==='ok'&&!queued){window._agaiSyncHealth.lastOkAt=Date.now();window._agaiSyncHealth.lastError='';}
   if(state==='error'){window._agaiSyncHealth.lastErrorAt=Date.now();window._agaiSyncHealth.lastError=syncError||'Erreur de synchronisation';}
   const lastOkLabel=state==='ok'&&window._agaiSyncHealth.lastOkAt?' · '+new Date(window._agaiSyncHealth.lastOkAt).toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'}):'';
-  el.textContent=c.txt+lastOkLabel+((state==='pending'||state==='error')&&queued?' ('+queued+' en attente)':'')+(rejected.count?' · '+rejected.count+' refusée(s)':'')+(queuedElsewhere?' · '+queuedElsewhere+' autre caserne en attente':'');
+  el.textContent=c.txt+lastOkLabel+((state==='pending'||state==='error')&&queued?' ('+queued+' en attente)':'')+(conflictCount?' · '+conflictCount+' en conflit':'')+(rejected.count-conflictCount?' · '+(rejected.count-conflictCount)+' refusée(s)':'')+(queuedElsewhere?' · '+queuedElsewhere+' autre caserne en attente':'');
   if(typeof agaiScheduleLegacyCheck==='function')agaiScheduleLegacyCheck();
   const legacyLabel=typeof agaiLegacyPendingLabel==='function'?agaiLegacyPendingLabel():'';
   const legacyPending=!!legacyLabel;
   if(legacyPending)el.textContent+=' · '+legacyLabel;
   // Rester visible sur l'application, mais sous les fenêtres de saisie (z-index 200).
   el.style.cssText='position:fixed;bottom:8px;right:8px;z-index:150;padding:4px 10px;border-radius:20px;font-size:11px;font-weight:600;background:'+c.bg+';color:'+c.color+';box-shadow:0 1px 4px rgba(0,0,0,.15);cursor:pointer;';
-  el.title=(rejected.count?'Action refusée par le serveur, conservée sur cet appareil ('+rejected.types.join(', ')+'). Touchez pour une nouvelle tentative ; si le refus persiste, contactez un administrateur.':state==='error'&&syncError?syncError:(state==='pending'?'Des actions de cette caserne restent à transmettre — cliquer pour les relancer maintenant':state==='ok'&&window._agaiLocalCacheLimited?'Supabase synchronisé — cache hors ligne limité sur cet appareil':'Dernière synchronisation réussie : '+(window._agaiSyncHealth.lastOkAt?new Date(window._agaiSyncHealth.lastOkAt).toLocaleString('fr-FR'):'—')+' — cliquer pour synchroniser maintenant'))+(queuedElsewhere?' Une action d’une autre caserne reste conservée sur cet appareil ; revenir à cette caserne pour la transmettre.':'');
+  el.title=(conflictCount?'Conflit entre appareils : saisie locale conservée, sans écrasement du serveur. Contactez un administrateur ; ne videz pas les données de cet appareil.':rejected.count?'Action refusée par le serveur, conservée sur cet appareil ('+rejected.types.join(', ')+'). Touchez pour une nouvelle tentative ; si le refus persiste, contactez un administrateur.':state==='error'&&syncError?syncError:(state==='pending'?'Des actions de cette caserne restent à transmettre — cliquer pour les relancer maintenant':state==='ok'&&window._agaiLocalCacheLimited?'Supabase synchronisé — cache hors ligne limité sur cet appareil':'Dernière synchronisation réussie : '+(window._agaiSyncHealth.lastOkAt?new Date(window._agaiSyncHealth.lastOkAt).toLocaleString('fr-FR'):'—')+' — cliquer pour synchroniser maintenant'))+(queuedElsewhere?' Une action d’une autre caserne reste conservée sur cet appareil ; revenir à cette caserne pour la transmettre.':'');
   el.onclick=function(){
     if(legacyPending&&state==='ok'&&typeof agaiShowLegacyPending==='function'){agaiShowLegacyPending();return;}
-    if(rejected.count)alert('Diagnostic de synchronisation\n\n'+rejected.count+' action(s) refusée(s) par le serveur et conservée(s) sur cet appareil. Type(s) : '+rejected.types.join(', ')+'.\nUne nouvelle tentative va être lancée. Si le refus persiste, contactez un administrateur.\n\nVersion : '+APP_VERSION);
+    if(conflictCount&&typeof agaiShowLocalConflictResolution==='function'){
+      agaiShowLocalConflictResolution();return;
+    }
+    if(conflictCount)alert('Conflit de synchronisation\n\n'+conflictCount+' intervention(s) modifiée(s) sur deux appareils. La saisie locale est conservée et ne remplacera pas automatiquement la version du serveur. Contactez un administrateur ; ne videz pas les données de cet appareil.\n\nVersion : '+APP_VERSION);
+    else if(rejected.count)alert('Diagnostic de synchronisation\n\n'+rejected.count+' action(s) refusée(s) par le serveur et conservée(s) sur cet appareil. Type(s) : '+rejected.types.join(', ')+'.\nUne nouvelle tentative va être lancée. Si le refus persiste, contactez un administrateur.\n\nVersion : '+APP_VERSION);
     else if(state==='error'&&syncError)alert('Diagnostic de synchronisation\n\n'+syncError+'\n\nVersion : '+APP_VERSION);
     jbSyncNow();
   };
@@ -24513,30 +24586,38 @@ function saveData(immediate){
       _rcRepairDuplicateLocalRecordIds();
     }
     const data=_buildDataObject();
+    let queued=Promise.resolve(true);
     if(typeof USE_RECORDS!=='undefined'&&USE_RECORDS&&typeof _rcTrackChangedRecords==='function'){
       let previous=_agaiLastDataSnapshot;
       if(!previous)try{const raw=localStorage.getItem(JB_CACHE_KEY);if(raw)previous=JSON.parse(raw);}catch(e){}
       // Sans référence fiable, ne jamais classer toute la base comme modifiée.
       // Les actions critiques sont déjà inscrites explicitement dans la file.
-      if(previous)_rcTrackChangedRecords(previous,data);
+      if(previous)queued=_rcTrackChangedRecords(previous,data);
     }
     _writeLocalCache(data);
     if(_jbSaveTimer)clearTimeout(_jbSaveTimer);
     // Push immédiat pour les opérations critiques (changements de statut, etc.)
     if(immediate===true){
       _jbSaveTimer=null;
-      if(USE_RECORDS){_rcPush(false);}else if(USE_SUPABASE){_sbPush(data);}else{_jbPush(data);}
-      return;
+      // Ne pas acquitter puis supprimer une ligne avant la fin de son écriture IndexedDB.
+      if(USE_RECORDS)return Promise.resolve(queued)
+        .catch(function(error){console.warn('[AGAI] File locale indisponible :',error);return false;})
+        .then(function(){return _rcPush(false);});
+      return USE_SUPABASE?_sbPush(data):_jbPush(data);
     }
     _jbSaveTimer=window.setTimeout(function(){
       _jbSaveTimer=null;
-      // Reconstruire les données fraîches au moment du push (évite d'écraser avec une version périmée si d'autres actions ont eu lieu depuis)
-      if(CURRENT_CASERNE_ID&&typeof syncCaserneContext==='function')syncCaserneContext();
-      const freshData=_buildDataObject();
-      _writeLocalCache(freshData);
-      if(USE_RECORDS){_rcPush(false);}else if(USE_SUPABASE){_sbPush(freshData);}else{_jbPush(freshData);}
+      Promise.resolve(queued).catch(function(error){
+        console.warn('[AGAI] File locale indisponible :',error);
+      }).then(function(){
+        // Reconstruire les données fraîches au moment du push.
+        if(CURRENT_CASERNE_ID&&typeof syncCaserneContext==='function')syncCaserneContext();
+        const freshData=_buildDataObject();
+        _writeLocalCache(freshData);
+        if(USE_RECORDS){_rcPush(false);}else if(USE_SUPABASE){_sbPush(freshData);}else{_jbPush(freshData);}
+      }).catch(function(error){console.warn('[AGAI] Envoi différé impossible :',error);});
     },2000);
-  }catch(e){console.warn('[AGAI] saveData error:',e);}
+  }catch(e){console.warn('[AGAI] saveData error:',e);return Promise.resolve(false);}
 }
 
 // ── PUSH : écrit uniquement la caserne active ──
@@ -24918,7 +24999,7 @@ function jbSyncNow(){
   if(USE_RECORDS&&typeof _rcPendingCountInScope==='function'&&_rcPendingCountInScope()){
     // Un clic utilisateur signifie « réessayer maintenant » : ne pas attendre
     // la fin du délai de cinq minutes des lignes temporairement isolées.
-    if(typeof _rcClearDeferred==='function')_rcClearDeferred(Array.from(_rcPendingDirty).filter(_rcPendingIdInScope));
+    if(typeof _rcClearDeferred==='function')_rcClearDeferred(Array.from(_rcPendingDirty).filter(function(id){return _rcPendingIdInScope(id)&&!(_rcDeferredDirty[id]&&_rcDeferredDirty[id].kind==='local-conflict');}));
     _jbSetStatus('pending');
     // Toujours recevoir et rapprocher avant le moindre renvoi. Une ancienne
     // file volumineuse ne doit jamais saturer le serveur ni les autres appareils.
@@ -25507,7 +25588,9 @@ async function _rcReconcileOutboxWithRemote(remoteRows,durableRows){
   (durableRows||[]).forEach(function(row){
     if(!row||!row.id||row.deleted)return;
     const remote=remoteById[row.id];
-    if(remote&&!remote.deleted&&_rcSyncSignature(remote)===_rcSyncSignature(row))acknowledged.push(row.id);
+    if(remote&&!remote.deleted&&_rcSyncSignature(remote)===_rcSyncSignature(row)){
+      acknowledged.push(row.id);_rcRememberCallReceipt(row);
+    }
   });
   if(acknowledged.length){
     acknowledged.forEach(function(id){_rcPendingDirty.delete(id);});
@@ -25599,6 +25682,13 @@ function _rcLoadPendingDirty(){
   }catch(e){return [];}
 }
 const _rcPendingDirty = new Set(_rcLoadPendingDirty());
+// Reçu mémoire distinct du marqueur « dirty » : un nettoyage local seul ne
+// doit jamais être pris pour un acquittement de prise d'appel par le serveur.
+const _rcServerReceipts=new Set();
+function _rcRememberCallReceipt(row){
+  if(row&&!row.deleted&&(row.type==='iv'||row.type==='pilp')&&row.data&&row.data._aplReservationKey)
+    _rcServerReceipts.add(row.id);
+}
 let _rcForeignLoginPendingIds=new Set();
 function _rcLoadPendingSince(){
   try{
@@ -25632,7 +25722,7 @@ async function _rcSelectAuthenticatedQueue(profile){
   if(!login||!station)throw new Error('Identité de synchronisation absente');
   const owner=encodeURIComponent(station+'__'+login);
   if(_rcQueueOwner===owner&&_rcQueueReady)return;
-  if(_rcQueueSelecting||_rcSaving||_rcPulling||_rcRecoveryPromise)
+  if(_rcQueueSelecting||_rcSaving||_rcPulling||_rcRecoveryPromise||(typeof _appelEnrInFlight!=='undefined'&&_appelEnrInFlight))
     throw new Error('Synchronisation en cours');
   _rcQueueSelecting=true;
   try{
@@ -25660,6 +25750,7 @@ async function _rcSelectAuthenticatedQueue(profile){
     RC_OUTBOX_DB_NAME='agai-sync-outbox-v2-'+owner;
     JB_CACHE_KEY='agai_jb_cache_v2:'+owner;
     _rcPendingDirty.clear();
+    _rcServerReceipts.clear();
     _rcLoadPendingDirty().forEach(function(id){_rcPendingDirty.add(id);});
     Object.keys(_rcPendingSince).forEach(function(id){delete _rcPendingSince[id];});
     Object.assign(_rcPendingSince,_rcLoadPendingSince());
@@ -25684,7 +25775,11 @@ function _rcPersistDeferredDirty(){
   try{localStorage.setItem(RC_DEFERRED_DIRTY_KEY,JSON.stringify(_rcDeferredDirty));}catch(e){}
 }
 function _rcIsDeferred(id){
-  const until=Number(_rcDeferredDirty[id]&&_rcDeferredDirty[id].until||0);
+  const entry=_rcDeferredDirty[id];
+  // Un conflit soumis à arbitrage n'expire jamais au bout de 24 heures :
+  // la reprise automatique ne doit pas rejouer le brouillon officiel.
+  if(entry&&entry.kind==='local-conflict')return true;
+  const until=Number(entry&&entry.until||0);
   if(!until)return false;
   if(until>Date.now())return true;
   delete _rcDeferredDirty[id];_rcPersistDeferredDirty();
@@ -25697,14 +25792,15 @@ function _rcPendingCountInScope(){
   return Array.from(_rcPendingDirty).filter(_rcPendingIdInScope).length;
 }
 function _rcRejectedSummary(){
-  const types=new Set();let count=0;
+  const types=new Set();let count=0,conflicts=0;
   Array.from(_rcPendingDirty).filter(_rcPendingIdInScope).forEach(function(id){
     const entry=_rcDeferredDirty[id];
-    if(entry&&entry.kind==='server-refused'&&_rcIsDeferred(id)){
-      count++;types.add(String(entry.type||'action'));
+    if(entry&&(entry.kind==='server-refused'||entry.kind==='local-conflict')&&_rcIsDeferred(id)){
+      count++;if(entry.kind==='local-conflict')conflicts++;
+      types.add(String(entry.type||'action'));
     }
   });
-  return {count:count,types:Array.from(types).sort()};
+  return {count:count,conflicts:conflicts,types:Array.from(types).sort()};
 }
 function _rcClearDeferred(ids){
   let changed=false;
@@ -25954,7 +26050,7 @@ function _rcSentSignatureAfterProtectedPush(row,sourceSignatures){
   return _rcSyncSignature(row);
 }
 function _rcTrackChangedRecords(previousData,nextData){
-  if(!USE_RECORDS||!nextData)return;
+  if(!USE_RECORDS||!nextData)return Promise.resolve(true);
   const previousRows=previousData?_rcSplitAll(previousData):[];
   const previousMap={};
   previousRows.forEach(function(row){
@@ -25975,7 +26071,7 @@ function _rcTrackChangedRecords(previousData,nextData){
   if(changed)_rcDirtyGeneration++;
   if(changedRows.length)_rcClearDeferred(changedRows.map(function(row){return row.id;}));
   _rcPersistPendingDirty();
-  if(changedRows.length)_rcOutboxPutRows(changedRows);
+  return changedRows.length?_rcOutboxPutRows(changedRows):Promise.resolve(true);
 }
 function _rcOverlayPendingLocalRows(rows,durableRows){
   if(!Array.isArray(rows)||!_rcPendingDirty.size)return rows;
@@ -26129,9 +26225,36 @@ function _rcReplaceLocalOperationalRecord(caserne,type,value){
   if(index>=0)list[index]=value;else list.push(value);
   if(caserne===CURRENT_CASERNE_ID)syncCaserneContext();
 }
+function _rcSameOperationalDataExceptServerRevision(left,right){
+  if(!left||!right)return false;
+  const a=Object.assign({},left),b=Object.assign({},right);
+  delete a._serverRevision;delete b._serverRevision;
+  return JSON.stringify(_rcCanonicalSyncValue(a))===JSON.stringify(_rcCanonicalSyncValue(b));
+}
+function _rcDeferOperationalConflict(row,serverRevision){
+  const previous=_rcDeferredDirty[row.id];
+  const signature=typeof _rcSyncSignature==='function'?_rcSyncSignature(row):'';
+  const sameDraft=previous&&previous.kind==='local-conflict'&&previous.localSignature===signature;
+  const first=!sameDraft;
+  _rcDeferredDirty[row.id]={until:Date.now()+24*60*60*1000,kind:'local-conflict',type:'intervention',
+    localSignature:signature,
+    actionKey:sameDraft?previous.actionKey:(globalThis.crypto&&crypto.randomUUID?crypto.randomUUID():''),
+    draftId:sameDraft?previous.draftId:null,
+    draftState:sameDraft?previous.draftState:'local',
+    reason:'Copie locale à la révision '+(Number(row.data&&row.data._serverRevision)||0)
+      +', serveur à la révision '+serverRevision+'. Saisie locale conservée.'};
+  _rcPersistDeferredDirty();
+  if(typeof agaiSubmitConflictDraft==='function'){
+    Promise.resolve(agaiSubmitConflictDraft(row)).catch(function(error){
+      console.warn('[AGAI] Brouillon de conflit non transmis :',error);
+    });
+  }
+  if(first)showToast('Modification simultanée : la saisie locale est conservée, sans écraser celle de l’autre appareil. Contactez un administrateur.','error',10000);
+}
 async function _rcProtectOperationalStatusRows(rows){
   const operational=(rows||[]).filter(function(row){return row&&(row.type==='iv'||row.type==='pilp')&&!row.deleted;});
   if(!operational.length)return rows;
+  const skipped=new Set();
   operational.forEach(function(row){
     row._atomicEligible=true;
     row._expectedStatusRevision=0;
@@ -26156,6 +26279,23 @@ async function _rcProtectOperationalStatusRows(rows){
     // ci-dessous lui en attribue une localement, sans l'avoir encore écrite.
     const storedStatusRevision=Number(remote.data._statusRevision)||0;
     const storedRecordRevision=Number(remote.data._serverRevision)||0;
+    if(storedRecordRevision>(Number(row.data&&row.data._serverRevision)||0)){
+      if(_rcSameOperationalDataExceptServerRevision(remote.data,row.data)){
+        // Réponse HTTP perdue : la même fiche existe déjà. Rejouer sur son
+        // identifiant stable avec la révision courante, sans supprimer la file.
+        // Le reçu n'est émis qu'après la réponse du RPC.
+        const latest=_rcSplitAll(_buildDataObject()).find(function(candidate){return candidate&&candidate.id===row.id;});
+        if(!latest||!_rcSameOperationalDataExceptServerRevision(_rcTransportRow(latest).data,row.data)){
+          skipped.add(row.id);return;
+        }
+        row.data=remote.data;
+        row._expectedStatusRevision=storedStatusRevision;
+        row._expectedRecordRevision=storedRecordRevision;
+      }else{
+        skipped.add(row.id);_rcDeferOperationalConflict(row,storedRecordRevision);
+      }
+      return;
+    }
     ensureOperationalStatusMetadata(remote.data);
     row._expectedStatusRevision=storedStatusRevision;
     row._expectedRecordRevision=storedRecordRevision;
@@ -26163,7 +26303,7 @@ async function _rcProtectOperationalStatusRows(rows){
     row.data=resolved.value;
     if(resolved.keptCurrentStatus)_rcReplaceLocalOperationalRecord(row.caserne,row.type,resolved.value);
   });
-  return rows;
+  return rows.filter(function(row){return !skipped.has(row.id);});
 }
 function _rcDispoSlotKeys(slots){
   const values=slots&&typeof slots==='object'?slots:{};
@@ -26662,7 +26802,7 @@ async function _rcPushRecords(records){
   try {
     const currentUser = (typeof CU!=='undefined' && CU) ? (CU.l||'') : '';
     const result=await _rcSendRowsWithIsolation(records,currentUser);
-    result.succeeded.forEach(function(row){_rcPendingDirty.delete(row.id);});
+    result.succeeded.forEach(function(row){_rcPendingDirty.delete(row.id);_rcRememberCallReceipt(row);});
     await _rcOutboxDelete(result.succeeded.map(function(row){return row.id;}));
     _rcPersistPendingDirty();
     if(result.failures.length)throw new Error('records push HTTP '+result.failures[0].status);
@@ -26828,13 +26968,32 @@ async function _rcSendAtomicOperationalRow(row,currentUser){
   }
   if(response.ok){
     _rcAtomicServerState='active';_rcAtomicServerCheckedAt=Date.now();
+    function applyReceiptWithoutErasingLaterEdit(confirmed){
+      const current=row._localSignatureAtSend?_rcSplitAll(_buildDataObject()).find(function(candidate){return candidate&&candidate.id===row.id;}):null;
+      if(current&&_rcSyncSignature(current)!==row._localSignatureAtSend){
+        // Une nouvelle saisie a eu lieu pendant le RPC. Conserver cette copie
+        // et ne reprendre que les révisions attribuées à notre propre envoi.
+        if(current.data){
+          const preserved=Object.assign({},current.data);
+          if(Number(confirmed._serverRevision)>Number(preserved._serverRevision||0))preserved._serverRevision=confirmed._serverRevision;
+          if(Number(confirmed._statusRevision)>Number(preserved._statusRevision||0))preserved._statusRevision=confirmed._statusRevision;
+          if(preserved._crValide===true&&preserved._crClientValideAt===confirmed._crClientValideAt){
+            if(confirmed._crValideAt)preserved._crValideAt=confirmed._crValideAt;
+            if(confirmed._crValidePar)preserved._crValidePar=confirmed._crValidePar;
+          }
+          _rcReplaceLocalOperationalRecord(row.caserne,row.type,preserved);
+        }
+        return;
+      }
+      _rcReplaceLocalOperationalRecord(row.caserne,row.type,confirmed);
+    }
     let confirmedData=null;
     try{
       const result=await response.json();
       if(result&&result.data&&typeof result.data==='object'){
         confirmedData=result.data;
         row.data=result.data;
-        _rcReplaceLocalOperationalRecord(row.caserne,row.type,result.data);
+        applyReceiptWithoutErasingLaterEdit(result.data);
       }
     }catch(error){}
     if(needsReportReceipt){
@@ -26847,7 +27006,7 @@ async function _rcSendAtomicOperationalRow(row,currentUser){
               &&data&&data.id===row.data.id&&data._crValide===true
               &&data._crClientValideAt===row.data._crClientValideAt&&data._crValideAt&&data._crValidePar){
               confirmedData=data;row.data=data;
-              _rcReplaceLocalOperationalRecord(row.caserne,row.type,data);
+              applyReceiptWithoutErasingLaterEdit(data);
             }
           }
         }catch(error){console.warn('[AGAI][RC] Reçu de validation du rapport indisponible :',error);}
@@ -26877,6 +27036,10 @@ async function _rcSendAtomicOperationalRow(row,currentUser){
 async function _rcResolveAtomicRejection(failure){
   const row=failure&&failure.row,detail=String(failure&&failure.detail||'');
   if(!row||!row._atomicEligible||!/AGAI_[A-Z_]+/.test(detail))return false;
+  if(/AGAI_(?:RECORD_)?REVISION_CONFLICT|AGAI_STALE_STATUS_REVISION|AGAI_STATUS_REVISION_REQUIRED/.test(detail)){
+    showToast('Conflit entre appareils : votre saisie reste sur cet appareil, sans écraser la fiche distante. Contactez un administrateur.','error',10000);
+    return false;
+  }
   let remoteData=null;
   try{
     const response=await _agaiFetchWithTimeout(RC_REST+'?id=eq.'+encodeURIComponent(row.id)+'&select=data,deleted&limit=1',{headers:_sbHeaders},45000);
@@ -27101,7 +27264,10 @@ async function _rcPush(fullPush){
     }
     const currentUser = (typeof CU!=='undefined' && CU) ? (CU.l||'') : '';
     const sentSignatures={};
-    rows.forEach(function(row){sentSignatures[row.id]=_rcSyncSignature(row);});
+    rows.forEach(function(row){
+      sentSignatures[row.id]=_rcSyncSignature(row);
+      if(row&&row._atomicEligible&&(row.type==='iv'||row.type==='pilp'))row._localSignatureAtSend=sourceSignatures[row.id];
+    });
     const sendResult=await _rcSendRowsWithIsolation(rows,currentUser);
     if(sendResult.failures.length){
       const unresolved=[];
@@ -27138,6 +27304,7 @@ async function _rcPush(fullPush){
     const acknowledgedIds=[];
     pushedRows.forEach(function(row){
       if(!Object.prototype.hasOwnProperty.call(freshSignatures,row.id)||freshSignatures[row.id]===sentSignatures[row.id]){
+        _rcRememberCallReceipt(row);
         _rcPendingDirty.delete(row.id);acknowledgedIds.push(row.id);
       }
     });
@@ -27157,7 +27324,8 @@ async function _rcPush(fullPush){
       throw new Error('HTTP '+first.status+' — type '+String(first.row&&first.row.type||'action')+(first.detail?' — '+first.detail:''));
     }
     const rejected=_rcRejectedSummary();
-    _rcLastSyncError=rejected.count?'Action refusée par le serveur et conservée localement : '+rejected.types.join(', '):'';
+    _rcLastSyncError=rejected.conflicts?'Modification concurrente : saisie locale conservée, vérification administrateur requise.'
+      :rejected.count?'Action refusée par le serveur et conservée localement : '+rejected.types.join(', '):'';
     window._agaiSyncHealth.lastPushOkAt=Date.now();
     window._agaiSyncHealth.lastPushError=_rcLastSyncError;
     if(rejected.count)window._agaiSyncHealth.lastErrorAt=Date.now();
@@ -33234,3 +33402,482 @@ async function exportAstrPlanningPDF(){
     if(button){button.disabled=false;button.textContent=originalLabel;}
   }
 }
+
+// Contrôle a posteriori des départs hors caserne. L'heure GPS initiale reste
+// intacte ; seule l'heure retenue après décision administrative peut changer.
+const OFFSITE_IGN_ROUTE_URL='https://data.geopf.fr/navigation/itineraire';
+const _offsiteReviewRoutes=new Map();
+const _offsiteReviewActions=new Map();
+const _offsiteReviewSaving=new Set();
+
+function offsiteReviewRecordedTime(control){
+  const stamp=String(control&&control.date||'');
+  return /^\d{8}_\d{4}$/.test(stamp)?stamp.slice(9,11)+':'+stamp.slice(11,13):'';
+}
+function offsiteReviewAddMinutes(time,minutes){
+  if(!/^([01]\d|2[0-3]):[0-5]\d$/.test(String(time||''))||!Number.isInteger(minutes)||minutes<0)return '';
+  const value=(Number(time.slice(0,2))*60+Number(time.slice(3,5))+minutes)%1440;
+  return String(Math.floor(value/60)).padStart(2,'0')+':'+String(value%60).padStart(2,'0');
+}
+function offsiteReviewFor(iv){
+  const review=iv&&iv._departGeoReview,control=iv&&iv._departGeoControle;
+  return review&&control&&review.sourceDate===control.date&&['justifie','refuse'].includes(review.status)?review:null;
+}
+function offsiteReviewPending(iv){
+  return !!(iv&&operationalStartOffsiteConfirmed(iv._departGeoControle)&&!offsiteReviewFor(iv));
+}
+function offsiteReviewRecordId(iv,station){
+  if(!iv||!iv.id||!station)return '';
+  const prefix=station+'__'+(isPilpIntervention(iv)?'pilp':'iv')+'__';
+  return String(iv.id).startsWith(prefix)?String(iv.id):prefix+iv.id;
+}
+function offsiteReviewFailureMessage(detail,status){
+  const source=String(detail||'');
+  if(/AGAI_OFFSITE_REVIEW_NOT_FOUND/.test(source))return 'La fiche n’a pas été retrouvée sur le serveur. Aucune heure modifiée ; contactez un administrateur.';
+  if(/AGAI_OFFSITE_REVIEW_STALE_SOURCE/.test(source))return 'La fiche a changé depuis son ouverture. Attendez Sync OK, puis rouvrez-la avant de décider.';
+  if(/AGAI_OFFSITE_REVIEW_AFTER_END/.test(source))return 'Le trajet proposé dépasse la fin de l’intervention : aucune heure modifiée.';
+  if(/AGAI_OFFSITE_REVIEW_CROSSES_MIDNIGHT/.test(source))return 'Le trajet passe minuit : ce cas nécessite un contrôle horaire spécifique.';
+  if(/AGAI_OFFSITE_REVIEW_GPS_UNCONFIRMED/.test(source))return 'Le point GPS est trop imprécis pour ce contrôle automatique.';
+  if(/AGAI_OFFSITE_REVIEW_ROUTE_INVALID/.test(source))return 'Le trajet proposé a été refusé par le contrôle serveur. Aucune heure modifiée.';
+  if(/AGAI_OFFSITE_REVIEW_ROLE_FORBIDDEN|AGAI_OFFSITE_REVIEW_STATION_FORBIDDEN/.test(source))return 'Droits insuffisants pour contrôler cette caserne.';
+  return 'Contrôle non enregistré (HTTP '+status+'). Aucune heure n’a été modifiée ; réessayez ou contactez un administrateur.';
+}
+function offsiteReviewPanelHTML(iv){
+  if(!iv||!operationalStartOffsiteConfirmed(iv._departGeoControle)||!hasAdministrativeAccount())return '';
+  const review=offsiteReviewFor(iv),history=Array.isArray(iv._departGeoReviewHistory)?iv._departGeoReviewHistory:[];
+  const original=offsiteReviewRecordedTime(iv._departGeoControle)||iv._hDebutReelle||iv._hDebutInitiale||iv._hDebut||'—';
+  const summary=review?'<div style="color:#166534;margin-bottom:5px;"><strong>Contrôle terminé : '+(review.status==='justifie'?'départ justifié':(iv._sdis?'localisation refusée':'heure initiale refusée'))+'</strong></div>'
+    +'<div>Heure GPS : '+escHtml(review.originalStart||original)+' · '+(iv._sdis?'SDIS : acquis présence inchangé':'heure retenue : '+escHtml(review.retainedStart||iv._hDebut||'—'))
+    +(review.routeMinutes?' · trajet estimé : '+escHtml(String(review.routeMinutes))+' min':'')+'</div>'
+    +'<div>Décision par '+escHtml(review.reviewedBy||'—')+' · '+escHtml(review.reviewedAt||'—')+' · '+escHtml(review.reason||'')+'</div>':'';
+  const buttons=isAdminModeActive()&&iv.s==='terminee'
+    ?'<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:7px;">'
+      +'<button class="btn sm" type="button" data-id="'+escHtml(iv.id)+'" onclick="offsiteReviewOpen(this.dataset.id,\'justifie\')">✓ Départ justifié</button>'
+      +'<button class="btn sm" type="button" data-id="'+escHtml(iv.id)+'" onclick="offsiteReviewOpen(this.dataset.id,\'refuse\')">⚠ '+(iv._sdis?'Départ non justifié':'Refuser l’heure initiale')+'</button>'
+      +'</div>'
+    :(!review?'<div style="margin-top:5px;">Activez les pouvoirs administrateur pour contrôler ce départ une fois l’intervention terminée.</div>':'');
+  const past=history.length>1?'<details style="margin-top:7px;"><summary>Décisions précédentes ('+(history.length-1)+')</summary>'
+    +history.slice(0,-1).map(function(item){return '<div style="margin-top:4px;">'+escHtml(item.reviewedAt||'')+' · '+escHtml(item.status==='justifie'?'justifié':'heure refusée')+' · '+escHtml(item.reviewedBy||'')+' · '+escHtml(item.reason||'')+'</div>';}).join('')+'</details>':'';
+  return '<div style="background:'+(review?'#F0FDF4':'#FFF7ED')+';border:1px solid '+(review?'#86EFAC':'#FDBA74')+';border-radius:8px;padding:9px 12px;margin-bottom:10px;font-size:12px;line-height:1.5;">'
+    +(review?summary:'<strong>Départ hors caserne à contrôler</strong> · heure GPS '+escHtml(original))
+    +buttons+'<div id="offsite-review-form"></div>'+past+'</div>';
+}
+function offsiteReviewOpen(ivId,status){
+  const iv=interventionById(ivId),host=document.getElementById('offsite-review-form');
+  if(!iv||!host||!isAdminModeActive()||iv.s!=='terminee'
+    ||(!offsiteReviewPending(iv)&&!offsiteReviewFor(iv)))return;
+  if(status!=='justifie'&&status!=='refuse')return;
+  const original=offsiteReviewRecordedTime(iv._departGeoControle);
+  if(!original){showToast('Heure GPS initiale absente : contrôle impossible sans vérification manuelle.','warn');return;}
+  host.dataset.mode=status;host.dataset.id=ivId;
+  host.innerHTML='<div style="border-top:1px solid #FDBA74;margin-top:8px;padding-top:8px;">'
+    +'<div><strong>'+(status==='justifie'?'Justifier le départ à '+escHtml(original):(iv._sdis?'Signaler le départ hors caserne non justifié (heures SDIS inchangées)':'Refuser '+escHtml(original)+' et calculer le trajet vers la caserne'))+'</strong></div>'
+    +(status==='refuse'&&!iv._sdis?'<div id="offsite-route-result" style="margin:6px 0;">Le calcul enverra la position GPS enregistrée au service d’itinéraire de l’IGN. Il ne tient pas compte du trafic passé.</div>'
+      +'<button class="btn sm" type="button" data-id="'+escHtml(ivId)+'" onclick="offsiteReviewLoadRoute(this.dataset.id)">Calculer le trajet vers la caserne</button>':'')
+    +'<label for="offsite-review-reason" style="display:block;margin:6px 0 3px;">Motif obligatoire</label>'
+    +'<textarea id="offsite-review-reason" class="fi" rows="2" maxlength="500" placeholder="Lieu réel, contexte et justificatif du contrôle"></textarea>'
+    +'<div style="display:flex;gap:6px;align-items:center;margin-top:7px;">'
+    +'<button id="offsite-review-confirm" class="btn sm" type="button" data-id="'+escHtml(ivId)+'" onclick="offsiteReviewSubmit(this.dataset.id)"'+(status==='refuse'&&!iv._sdis?' disabled':'')+'>Confirmer la décision</button>'
+    +'<button class="btn sm" type="button" onclick="document.getElementById(\'offsite-review-form\').innerHTML=\'\'">Annuler</button>'
+    +'</div></div>';
+}
+async function offsiteReviewLoadRoute(ivId){
+  const iv=interventionById(ivId),control=iv&&iv._departGeoControle||{};
+  const result=document.getElementById('offsite-route-result');
+  if(!iv||!result)return;
+  const station=getCaserneStationLocation(control.caserneId||CURRENT_CASERNE_ID);
+  const latitude=Number(control.latitude),longitude=Number(control.longitude);
+  if(control.latitude==null||control.longitude==null||!validCaserneCoordinates(latitude,longitude)
+    ||!station||!validCaserneCoordinates(station.latitude,station.longitude)
+    ||!Number.isFinite(Number(control.precisionMetres))||Number(control.precisionMetres)>250){
+    result.textContent='Position GPS ou position de caserne insuffisante : aucun horaire calculé.';return;
+  }
+  const params=new URLSearchParams({resource:'bdtopo-osrm',start:longitude+','+latitude,
+    end:station.longitude+','+station.latitude,profile:'car',optimization:'fastest',
+    distanceUnit:'meter',timeUnit:'second',getSteps:'false',getBbox:'false'});
+  const controller=new AbortController(),timer=setTimeout(function(){controller.abort();},12000);
+  try{
+    const response=await fetch(OFFSITE_IGN_ROUTE_URL+'?'+params.toString(),{signal:controller.signal,headers:{Accept:'application/json'}});
+    if(!response.ok)throw new Error('itinéraire HTTP '+response.status);
+    const route=await response.json(),seconds=Number(route&&route.duration),distance=Number(route&&route.distance);
+    if(!Number.isFinite(seconds)||seconds<=0||seconds>10800||!Number.isFinite(distance)||distance<0)throw new Error('itinéraire inexploitable');
+    const minutes=Math.ceil(seconds/60),original=offsiteReviewRecordedTime(control),retained=offsiteReviewAddMinutes(original,minutes);
+    if(!retained)throw new Error('heure initiale invalide');
+    if(Number(retained.slice(0,2))*60+Number(retained.slice(3,5))
+      <Number(original.slice(0,2))*60+Number(original.slice(3,5)))
+      throw new Error('trajet passant minuit : contrôle horaire manuel nécessaire');
+    const host=document.getElementById('offsite-review-form');
+    if(!host||host.dataset.id!==ivId||host.dataset.mode!=='refuse')return;
+    _offsiteReviewRoutes.set(ivId,{sourceDate:control.date,seconds:seconds,distance:distance,
+      resourceVersion:String(route.resourceVersion||''),calculatedAt:new Date().toISOString(),retained:retained});
+    result.textContent='Trajet théorique IGN : '+minutes+' min · '+(distance/1000).toFixed(1)+' km. Heure proposée pour tout l’équipage : '+original+' + '+minutes+' min = '+retained+'. À confirmer par un administrateur.';
+    document.getElementById('offsite-review-confirm').disabled=false;
+  }catch(error){result.textContent='Trajet indisponible ('+String(error&&error.message||error)+'). Aucun horaire n’est proposé ; réessayez plus tard.';}
+  finally{clearTimeout(timer);}
+}
+async function offsiteReviewSubmit(ivId){
+  const iv=interventionById(ivId),host=document.getElementById('offsite-review-form');
+  if(!iv||!host||host.dataset.id!==ivId||!isAdminModeActive()||_offsiteReviewSaving.has(ivId))return;
+  const status=host.dataset.mode,reason=String((document.getElementById('offsite-review-reason')||{}).value||'').trim();
+  const route=status==='refuse'&&!iv._sdis?_offsiteReviewRoutes.get(ivId):null;
+  const recordId=offsiteReviewRecordId(iv,CURRENT_CASERNE_ID);
+  if(!recordId){showToast('Identifiant de fiche indisponible ; contrôle non envoyé.','warn');return;}
+  if(reason.length<10){showToast('Précisez le motif du contrôle (10 caractères minimum).','warn');return;}
+  if(status==='refuse'&&!iv._sdis&&(!route||route.sourceDate!==iv._departGeoControle.date)){
+    showToast('Calculez d’abord le trajet depuis la position GPS enregistrée.','warn');return;
+  }
+  if(typeof _agaiAuthAccessToken!=='function'||!_agaiAuthAccessToken()||navigator.onLine===false){showToast('Connexion requise pour confirmer le contrôle.','warn');return;}
+  const actionKey=ivId+'|'+iv._departGeoControle.date+'|'+status+'|'+reason;
+  if(!_offsiteReviewActions.has(actionKey))_offsiteReviewActions.set(actionKey,crypto.randomUUID());
+  const button=document.getElementById('offsite-review-confirm');
+  _offsiteReviewSaving.add(ivId);if(button)button.disabled=true;
+  try{
+    if(typeof agaiApplyAdminStationHeader==='function')agaiApplyAdminStationHeader();
+    const response=await _agaiFetchWithTimeout(SB_URL+'/rest/v1/rpc/agai_review_offsite_departure',{
+      method:'POST',headers:_sbHeaders,body:JSON.stringify({p_record_id:recordId,p_status:status,p_reason:reason,
+        p_source_date:iv._departGeoControle.date,p_expected_record_revision:Number(iv._serverRevision)||0,
+        p_route_seconds:route&&route.seconds||null,
+        p_route_distance_meters:route&&route.distance||null,p_route_resource_version:route&&route.resourceVersion||'',
+        p_action_id:_offsiteReviewActions.get(actionKey)})
+    },20000);
+    if(!response.ok){const detail=String(await response.text()||'').slice(0,500);throw new Error(offsiteReviewFailureMessage(detail,response.status));}
+    const result=await response.json();
+    if(!result||result.ok!==true||!result.data||result.data.id!==ivId)throw new Error('Réponse serveur incomplète ; contrôle non confirmé.');
+    _rcReplaceLocalOperationalRecord(CURRENT_CASERNE_ID,isPilpIntervention(iv)?'pilp':'iv',result.data);
+    _writeLocalCache(_buildDataObject());
+    _offsiteReviewActions.delete(actionKey);_offsiteReviewRoutes.delete(ivId);
+    rI();rHist();rAccueil();oM(ivId);
+    showToast('Contrôle du départ enregistré et tracé.','success');
+  }catch(error){showToast(error&&error.message||'Contrôle non confirmé ; aucune heure modifiée localement.','warn');}
+  finally{_offsiteReviewSaving.delete(ivId);if(button)button.disabled=false;}
+}
+
+// === MODULE: intervention-conflict-review.js ===
+// Un brouillon distinct conserve la copie locale. Seule la décision du RPC
+// administrateur peut modifier la fiche officielle, avec contrôle de révision.
+const _agaiConflictAdminItems=new Map();
+const _agaiConflictSubmitting=new Set();
+const _agaiConflictDecisionAttempts=new Map();
+// Aucun horaire, équipage, statut ou montant ne se fusionne par ce formulaire.
+// Ces données passent par leurs opérations métier et contrôles dédiés.
+const _agaiConflictSelectableKeys=new Set(['det','obs']);
+const _agaiConflictFieldLabels={
+  n:'Nature',addr:'Adresse',com:'Commune',det:'Détails',
+  req:'Requérant',tel:'Téléphone',tels:'Téléphones',obs:'Observations'
+};
+const _agaiConflictProtectedKeys=new Set([
+  'id','s','_serverRevision','_statusRevision','_statusChangeId',
+  '_numGlobal','_numCaserne','_numMois','_numSDIS','_numberFinalized',
+  '_numberingScheme','_crValideAt','_crValidePar','_crDateValidation',
+  '_departGeoReview','_departGeoReviewHistory','_departGeoControle',
+  '_aplReservationKey','tl'
+]);
+
+function agaiConflictEscape(value){
+  return String(value??'').replace(/[&<>"']/g,function(char){
+    return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char];
+  });
+}
+function agaiConflictValue(value,full){
+  if(value===undefined)return '— absent —';
+  const raw=typeof value==='string'?value:JSON.stringify(value);
+  return !full&&raw.length>1500?raw.slice(0,1500)+'… (aperçu tronqué)':raw;
+}
+function agaiCanReviewConflicts(){
+  return !!CU&&isAdminModeActive()
+    &&(CU.appRole==='administrateur_caserne'||isSuperAdmin());
+}
+async function agaiConflictRpc(name,payload){
+  if(!PERSONNEL_ONLINE_GATE||!_agaiAuthAccessToken())throw new Error('Connexion Auth requise');
+  if(typeof agaiApplyAdminStationHeader==='function')agaiApplyAdminStationHeader();
+  const response=await _agaiFetchWithTimeout(SB_URL+'/rest/v1/rpc/'+name,{
+    method:'POST',headers:_sbHeaders,body:JSON.stringify(payload)
+  },15000);
+  if(!response.ok){
+    let detail='';try{detail=String(await response.text()||'');}catch(error){}
+    const code=(detail.match(/AGAI_[A-Z_]+|PGRST202/)||[])[0]||'HTTP '+response.status;
+    throw new Error(code);
+  }
+  return response.json();
+}
+async function agaiSubmitConflictDraft(row){
+  if(!row||!row.id||!CU||!PERSONNEL_ONLINE_GATE)return false;
+  const marker=_rcDeferredDirty[row.id];
+  if(!marker||marker.kind!=='local-conflict'||marker.draftId
+     ||_agaiConflictSubmitting.has(row.id))return false;
+  if(!marker.actionKey){
+    if(!globalThis.crypto||!crypto.randomUUID)return false;
+    marker.actionKey=crypto.randomUUID();_rcPersistDeferredDirty();
+  }
+  if(marker.localSignature!==_rcSyncSignature(row))return false;
+  _agaiConflictSubmitting.add(row.id);
+  try{
+    const result=await agaiConflictRpc('agai_submit_intervention_conflict',{
+      p_action_key:marker.actionKey,p_record_id:row.id,
+      p_local_data:row.data,p_device_id:agaiDeviceId()
+    });
+    const current=_rcDeferredDirty[row.id];
+    if(current&&current.actionKey===marker.actionKey&&current.localSignature===marker.localSignature){
+      current.draftId=result.id;current.draftState=result.status;
+      _rcPersistDeferredDirty();
+      showToast('Votre saisie a été conservée pour arbitrage ; la fiche officielle n’a pas été écrasée.','warn',7000);
+    }
+    return true;
+  }catch(error){
+    console.warn('[AGAI] Brouillon de conflit non transmis :',error);
+    return false;
+  }finally{_agaiConflictSubmitting.delete(row.id);}
+}
+
+function agaiRenderConflictReviewEntry(){
+  const zone=document.getElementById('conflict-review-zone');
+  if(zone)zone.style.display=agaiCanReviewConflicts()?'block':'none';
+}
+function agaiConflictModal(title){
+  let overlay=document.getElementById('agai-conflict-modal');
+  if(!overlay){
+    overlay=document.createElement('div');overlay.id='agai-conflict-modal';
+    overlay.style.cssText='display:none;position:fixed;inset:0;z-index:11000;background:rgba(15,23,42,.65);padding:12px;overflow:auto;';
+    overlay.innerHTML='<div style="max-width:980px;margin:4vh auto;background:white;border-radius:12px;padding:18px;max-height:88vh;overflow:auto;">'
+      +'<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;">'
+      +'<h3 id="agai-conflict-title" style="margin:0;"></h3>'
+      +'<button type="button" class="btn sm" onclick="agaiCloseConflictModal()">Fermer</button></div>'
+      +'<div id="agai-conflict-body" style="margin-top:14px;"></div></div>';
+    document.body.appendChild(overlay);
+  }
+  document.getElementById('agai-conflict-title').textContent=title;
+  overlay.style.display='block';
+  return document.getElementById('agai-conflict-body');
+}
+function agaiCloseConflictModal(){
+  const overlay=document.getElementById('agai-conflict-modal');if(overlay)overlay.style.display='none';
+}
+function agaiConflictDiff(local,remote,selectable){
+  const keys=Array.from(new Set(Object.keys(local||{}).concat(Object.keys(remote||{})))).sort();
+  const changed=keys.filter(function(key){
+    return JSON.stringify(_rcCanonicalSyncValue(local&&local[key]))
+      !==JSON.stringify(_rcCanonicalSyncValue(remote&&remote[key]));
+  });
+  if(!changed.length)return '<p>Aucune différence de champ visible.</p>';
+  return '<div style="display:grid;gap:8px;">'+changed.map(function(key){
+    const canChoose=selectable&&_agaiConflictSelectableKeys.has(key)
+      &&!_agaiConflictProtectedKeys.has(key)
+      &&Object.prototype.hasOwnProperty.call(local,key);
+    return '<div style="border:1px solid #CBD5E1;border-radius:8px;padding:9px;">'
+      +'<div style="font-weight:700;word-break:break-word;">'
+      +agaiConflictEscape(_agaiConflictFieldLabels[key]||key)
+      +(canChoose?' <label style="font-weight:400;"><input type="checkbox" data-conflict-key="'
+        +agaiConflictEscape(key)+'"> Retenir la saisie locale</label>'
+        :'<small style="color:#64748B;"> · conservé depuis le serveur</small>')+'</div>'
+      +'<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:8px;margin-top:6px;">'
+      +'<div><strong>Copie locale</strong><pre style="white-space:pre-wrap;word-break:break-word;margin:4px 0;">'
+      +agaiConflictEscape(agaiConflictValue(local&&local[key],canChoose))+'</pre></div>'
+      +'<div><strong>Fiche officielle</strong><pre style="white-space:pre-wrap;word-break:break-word;margin:4px 0;">'
+      +agaiConflictEscape(agaiConflictValue(remote&&remote[key],canChoose))+'</pre></div></div></div>';
+  }).join('')+'</div>';
+}
+
+async function agaiOpenConflictReview(){
+  if(!agaiCanReviewConflicts())return;
+  const body=agaiConflictModal('Conflits de synchronisation');
+  body.textContent='Chargement des brouillons…';
+  try{
+    const list=await agaiConflictRpc('agai_list_intervention_conflicts',{
+      p_caserne:CURRENT_CASERNE_ID
+    });
+    _agaiConflictAdminItems.clear();
+    (Array.isArray(list)?list:[]).forEach(function(item){_agaiConflictAdminItems.set(item.id,item);});
+    body.innerHTML=list.length?'<p>La fiche officielle ne change qu’après votre validation. '
+      +'Chaque champ est conservé depuis le serveur, sauf ceux que vous sélectionnez.</p>'
+      +list.map(function(item){return '<button type="button" class="btn sm" '
+        +'data-conflict-open="'+agaiConflictEscape(item.id)+'" style="display:block;margin:6px 0;">'
+        +agaiConflictEscape(item.recordId)+' · '+agaiConflictEscape(item.submittedBy)
+        +' · '+agaiConflictEscape(new Date(item.submittedAt).toLocaleString('fr-FR'))
+        +'</button>';}).join('')
+      :'<p>Aucun conflit en attente dans cette caserne.</p>';
+    body.querySelectorAll('[data-conflict-open]').forEach(function(button){
+      button.addEventListener('click',function(){agaiCompareConflict(button.dataset.conflictOpen);});
+    });
+  }catch(error){body.textContent='Liste indisponible : '+error.message;}
+}
+function agaiCompareConflict(id){
+  if(!agaiCanReviewConflicts())return;
+  const item=_agaiConflictAdminItems.get(id);if(!item)return;
+  const body=agaiConflictModal('Arbitrer '+item.recordId);
+  body.innerHTML='<p>Révision officielle '+Number(item.serverRevision||0)
+    +'. Seuls les détails et observations peuvent être retenus ici. Nature, adresse, horaires, équipage, rapport et autres champs sensibles restent sur la fiche officielle et suivent leurs procédures de correction. Le brouillon initial restera dans l’historique.</p>'
+    +agaiConflictDiff(item.localData,item.serverData,true)
+    +'<label style="display:block;margin-top:12px;">Motif de la décision (obligatoire)<br>'
+    +'<textarea id="agai-conflict-reason" maxlength="500" style="width:100%;min-height:65px;"></textarea></label>'
+    +'<button type="button" class="btn pr" id="agai-conflict-confirm" style="margin-top:8px;">Valider la décision</button>';
+  body.querySelector('#agai-conflict-confirm').addEventListener('click',function(){agaiDecideConflict(id);});
+}
+async function agaiDecideConflict(id){
+  if(!agaiCanReviewConflicts())return;
+  const item=_agaiConflictAdminItems.get(id),body=document.getElementById('agai-conflict-body');
+  if(!item||!body)return;
+  const button=body.querySelector('#agai-conflict-confirm');
+  const reason=String(body.querySelector('#agai-conflict-reason')?.value||'').trim();
+  if(reason.length<5){showToast('Indiquez le motif de la décision.','warn');return;}
+  const keys=Array.from(body.querySelectorAll('[data-conflict-key]:checked'))
+    .map(function(input){return input.dataset.conflictKey;});
+  const fingerprint=JSON.stringify([Number(item.serverRevision),keys.slice().sort(),reason]);
+  const previous=_agaiConflictDecisionAttempts.get(id);
+  const actionKey=previous&&previous.fingerprint===fingerprint
+    ?previous.actionKey:crypto.randomUUID();
+  _agaiConflictDecisionAttempts.set(id,{fingerprint: fingerprint,actionKey:actionKey});
+  button.disabled=true;
+  try{
+    await agaiConflictRpc('agai_resolve_intervention_conflict',{
+      p_conflict_id:id,p_expected_revision:Number(item.serverRevision),
+      p_local_keys:keys,p_reason:reason,p_action_key:actionKey
+    });
+    _agaiConflictDecisionAttempts.delete(id);
+    showToast('Décision enregistrée et tracée.','success');
+    await agaiOpenConflictReview();
+  }catch(error){
+    showToast(error.message==='AGAI_CONFLICT_STALE_REVIEW'
+      ?'La fiche a changé : rechargez la comparaison avant de décider.'
+      :'Décision non enregistrée : '+error.message,'error');
+    button.disabled=false;
+  }
+}
+
+async function agaiRefreshLocalConflictDrafts(){
+  if(!CU||!PERSONNEL_ONLINE_GATE)return;
+  const entries=Object.entries(_rcDeferredDirty).filter(function(pair){
+    return pair[1]&&pair[1].kind==='local-conflict'&&_rcPendingDirty.has(pair[0])
+      &&_rcPendingIdInScope(pair[0]);
+  });
+  if(!entries.length)return;
+  const localRows=_rcSplitAll(_buildDataObject());
+  for(const [id,marker] of entries.slice(0,5)){
+    const local=localRows.find(function(row){return row.id===id;});
+    if(local&&marker.localSignature!==_rcSyncSignature(local)){
+      // Une saisie faite après le dépôt constitue un nouveau conflit. Ne pas
+      // appliquer une ancienne décision à cette nouvelle version locale.
+      delete _rcDeferredDirty[id];_rcPersistDeferredDirty();_rcScheduleRetry(0);
+      continue;
+    }
+    if(!marker.draftId){
+      if(local&&marker.localSignature===_rcSyncSignature(local))await agaiSubmitConflictDraft(_rcTransportRow(local));
+      continue;
+    }
+    if(marker.draftState==='resolved')continue;
+    try{
+      const state=await agaiConflictRpc('agai_intervention_conflict_status',{
+        p_conflict_id:marker.draftId
+      });
+      if(state.status==='resolved'){
+        marker.draftState='resolved';_rcPersistDeferredDirty();
+        showToast('Un arbitrage est prêt. Touchez « Sync KO » pour appliquer la décision sur cet appareil.','warn',9000);
+      }
+    }catch(error){console.warn('[AGAI] État du conflit indisponible :',error);}
+  }
+}
+async function agaiShowLocalConflictResolution(){
+  const body=agaiConflictModal('Mes saisies en conflit');
+  const entries=Object.entries(_rcDeferredDirty).filter(function(pair){
+    return pair[1]&&pair[1].kind==='local-conflict'&&_rcPendingDirty.has(pair[0])
+      &&_rcPendingIdInScope(pair[0]);
+  });
+  if(!entries.length){body.textContent='Aucun brouillon local en conflit.';return;}
+  body.innerHTML=entries.map(function(pair){
+    const marker=pair[1];return '<div style="border:1px solid #F59E0B;border-radius:8px;padding:10px;margin-bottom:8px;">'
+      +'<strong>'+agaiConflictEscape(pair[0])+'</strong><br>'
+      +(marker.draftState==='resolved'?'Décision administrateur disponible.'
+        :marker.draftId?'Brouillon transmis, en attente de décision.'
+          :'Brouillon encore sur cet appareil ; transmission en attente.')
+      +(!marker.draftId?'<br><button type="button" class="btn sm" '
+        +'data-conflict-send="'+agaiConflictEscape(pair[0])+'">Transmettre maintenant</button>':'')
+      +(marker.draftState==='resolved'?'<br><button type="button" class="btn sm" '
+        +'data-conflict-apply="'+agaiConflictEscape(pair[0])+'">Voir et appliquer la décision</button>':'')
+      +'</div>';
+  }).join('')+'<p>Ne videz pas les données de cet appareil avant la résolution.</p>';
+  body.querySelectorAll('[data-conflict-send]').forEach(function(button){
+    button.addEventListener('click',async function(){
+      button.disabled=true;
+      await agaiRefreshLocalConflictDrafts();
+      agaiShowLocalConflictResolution();
+    });
+  });
+  body.querySelectorAll('[data-conflict-apply]').forEach(function(button){
+    button.addEventListener('click',function(){agaiShowConflictDecision(button.dataset.conflictApply);});
+  });
+}
+async function agaiShowConflictDecision(id){
+  const marker=_rcDeferredDirty[id];if(!marker||!marker.draftId)return;
+  const body=agaiConflictModal('Décision sur '+id);
+  body.textContent='Lecture de la fiche arbitrée…';
+  try{
+    const result=await agaiConflictRpc('agai_intervention_conflict_status',{
+      p_conflict_id:marker.draftId
+    });
+    const local=_rcSplitAll(_buildDataObject()).find(function(row){return row.id===id;});
+    if(result.status!=='resolved'||!result.recordData||!local){
+      body.textContent='La décision ou la fiche n’est pas encore disponible.';return;
+    }
+    body.innerHTML='<p>Comparez votre saisie conservée et la fiche officielle après arbitrage. '
+      +'En acceptant, la fiche officielle remplacera la copie locale sur cet appareil.</p>'
+      +agaiConflictDiff(local.data,result.recordData,false)
+      +'<button type="button" class="btn pr" id="agai-conflict-apply" style="margin-top:12px;">'
+      +'Accepter la fiche arbitrée sur cet appareil</button>';
+    body.querySelector('#agai-conflict-apply').addEventListener('click',function(){agaiApplyConflictDecision(id);});
+  }catch(error){body.textContent='Décision indisponible : '+error.message;}
+}
+async function agaiApplyConflictDecision(id){
+  const marker=_rcDeferredDirty[id];
+  if(!marker||!marker.draftId||_rcSaving||_rcPulling)return;
+  const button=document.getElementById('agai-conflict-apply');
+  if(button)button.disabled=true;
+  try{
+  const local=_rcSplitAll(_buildDataObject()).find(function(row){return row.id===id;});
+  if(!local||_rcSyncSignature(local)!==marker.localSignature){
+    showToast('Une nouvelle saisie locale existe : elle ne sera pas effacée. Un nouvel arbitrage est nécessaire.','warn');
+    delete _rcDeferredDirty[id];_rcPersistDeferredDirty();_rcScheduleRetry(0);return;
+  }
+  const result=await agaiConflictRpc('agai_intervention_conflict_status',{
+    p_conflict_id:marker.draftId
+  });
+  if(result.status!=='resolved'||result.recordId!==id||!result.recordData)return;
+  const before=_rcDirtyGeneration;
+  if(!await _rcOutboxDelete([id])){
+    showToast('La file locale n’a pas pu être mise à jour. Rien n’a été effacé.','error');return;
+  }
+  const latest=_rcSplitAll(_buildDataObject()).find(function(row){return row.id===id;});
+  if(before!==_rcDirtyGeneration||!latest||_rcSyncSignature(latest)!==marker.localSignature){
+    if(latest&&!await _rcOutboxPutRows([latest])){
+      showToast('Nouvelle saisie locale détectée : sa conservation doit être vérifiée avant de quitter cette page.','error',10000);
+      return;
+    }
+    delete _rcDeferredDirty[id];_rcPersistDeferredDirty();_rcScheduleRetry(0);
+    showToast('Nouvelle modification détectée : elle reste en attente, sans écrasement.','warn');
+    return;
+  }
+  const adopted=Object.assign({},result.recordData);
+  for(const key of ['frelonPhotos','_pdfCache','_pdfAutorisation',
+    '_pdfAttestation','_pdfAutorisations','_pdfAttestations']){
+    if(local.data&&Object.prototype.hasOwnProperty.call(local.data,key))adopted[key]=local.data[key];
+  }
+  if(local.data&&local.data._frelonData&&local.data._frelonData.photo){
+    adopted._frelonData=Object.assign({},adopted._frelonData||{},
+      {photo:local.data._frelonData.photo});
+  }
+  _rcReplaceLocalOperationalRecord(local.caserne,local.type,adopted);
+  _rcPendingDirty.delete(id);delete _rcDeferredDirty[id];
+  _rcPersistPendingDirty();_rcPersistDeferredDirty();
+  _writeLocalCache(_buildDataObject());
+  _jbSetStatus(_rcPendingCountInScope()?'pending':'ok');
+  agaiCloseConflictModal();
+  showToast('Fiche arbitrée reçue sur cet appareil.','success');
+  }catch(error){
+    showToast('La fiche arbitrée n’a pas pu être appliquée : '+error.message,'error');
+  }finally{if(button)button.disabled=false;}
+}
+
+window.setTimeout(function(){agaiRefreshLocalConflictDrafts().catch(function(error){
+  console.warn('[AGAI] Suivi initial des conflits indisponible :',error);
+});},10000);
+window.setInterval(function(){agaiRefreshLocalConflictDrafts().catch(function(error){
+  console.warn('[AGAI] Suivi des conflits indisponible :',error);
+});},120000);

@@ -1066,6 +1066,49 @@ function _appelFormSnapshot(){
     fields.map(function(field){return [field.id,field.value,field.checked];}),
     getAppelNids(),getAppelAnimals()]);
 }
+async function _appelQueueCreatedRecord(type,record,caserne){
+  if(!USE_RECORDS)return null;
+  const rowId=_rcId(caserne,type,record.id);
+  const saved=await _rcOutboxPutRows([{id:rowId,caserne:caserne,type:type,data:record,deleted:false}]);
+  if(!saved)throw new Error('Appel non enregistré : stockage local indisponible. Le formulaire est conservé ; réessayez sans le fermer.');
+  _rcServerReceipts.delete(rowId);
+  _rcPendingDirty.add(rowId);
+  _rcDirtyGeneration++;
+  _rcPersistPendingDirty();
+  return rowId;
+}
+function _appelWatchServerReceipt(banner,rowId,successHtml,pendingHtml,displayId){
+  banner.style.display='block';
+  banner.style.background=rowId?'#FFFBEB':'';
+  banner.style.color=rowId?'#92400E':'';
+  banner.innerHTML=rowId?pendingHtml:successHtml;
+  banner.dataset.agaiCallRecordId=rowId||'';
+  if(!rowId){setTimeout(function(){if(banner.dataset.agaiCallRecordId==='')banner.style.display='none';},5000);return;}
+  const started=Date.now();
+  const queueOwner=_rcQueueOwner,login=CU&&CU.l;
+  let warned=false;
+  function check(){
+    if(banner.dataset.agaiCallRecordId!==rowId)return;
+    if(_rcQueueOwner!==queueOwner||!CU||CU.l!==login){banner.style.display='none';banner.dataset.agaiCallRecordId='';return;}
+    if(_rcServerReceipts.has(rowId)){
+      _rcServerReceipts.delete(rowId);
+      banner.style.background='';banner.style.color='';
+      banner.innerHTML=successHtml;
+      showToast((displayId?'Appel '+escHtml(displayId)+' ':'Appel ')+'confirmé par le serveur.','success',5000);
+      if(typeof rI==='function')try{rI();}catch(error){console.warn('[AGAI] Rafraîchissement de la liste des appels impossible :',error);}
+      if(typeof rPilp==='function')try{rPilp();}catch(error){console.warn('[AGAI] Rafraîchissement PILP impossible :',error);}
+      setTimeout(function(){if(banner.dataset.agaiCallRecordId===rowId){banner.style.display='none';banner.dataset.agaiCallRecordId='';}},5000);
+      return;
+    }
+    if(!warned&&Date.now()-started>=10000){
+      warned=true;
+      banner.innerHTML='⚠️ Appel conservé sur cet appareil, non confirmé par le serveur. Ne le ressaisissez pas ; vérifiez le badge de synchronisation.';
+      showToast('Appel en attente de synchronisation — ne le ressaisissez pas.','warn');
+    }
+    setTimeout(check,Date.now()-started<120000?1000:10000);
+  }
+  setTimeout(check,1000);
+}
 async function enr(){
   if(_appelEnrInFlight){showToast('Enregistrement déjà en cours.','warn');return;}
   if(!vF())return;
@@ -1101,6 +1144,7 @@ async function enr(){
   _appelEnrInFlight=true;
   const aplContext='appel-'+CURRENT_CASERNE_ID;
   const sessionCaserne=CURRENT_CASERNE_ID,sessionLogin=CU&&CU.l;
+  let queuedCallId=null;
   try{
   const formSnapshot=_appelFormSnapshot();
   const allocation=await allocateNewApl('appel',aplContext);
@@ -1119,9 +1163,6 @@ async function enr(){
   const additionalRequesters=readAdditionalRequesterFields('appel-extra-req');
   const erp=!!document.getElementById('chk-erp')?.checked;
   const animauxAppel=getAppelAnimals();
-  // Incrémenter compteur appels
-  incCallCounter();
-
   if(pilpDirect&&natureAppel==='Nid de frelons asiatiques'){
     const primaryNid=nidsAppel[0]||{};
     const primaryHeight=pilpHeightNumber(primaryNid.hauteur);
@@ -1137,16 +1178,21 @@ async function enr(){
       s:'en-attente',agr:null,tireur:null,rappels:exIv.length+exPilp.length,
       avisIds:exIv.concat(exPilp).map(iv=>iv.id),tl:[mkTL('en-attente',h,CU.l)]
     };
+    const queuedId=queuedCallId=await _appelQueueCreatedRecord('pilp',newPilp,sessionCaserne);
+    if(CURRENT_CASERNE_ID!==sessionCaserne||!CU||CU.l!==sessionLogin)throw new Error('Session modifiée pendant la conservation de l’appel');
+    incCallCounter();
     PILP_IVS.unshift(newPilp);
     finaliserAvisRappeles(exIv.concat(exPilp),newPilp,h);
     if(CD())CD().pilpIvs=PILP_IVS;
     if(typeof _jbEditLock!=='undefined')_jbEditLock=Date.now();
-    const cm=document.getElementById('cm');cm.style.display='block';
-    cm.innerHTML='&#x1F3AF; PILP créée — <strong>'+escHtml(newPilp.id)+'</strong><br><span style="font-family:monospace;font-size:11px;">'+escHtml(numApl)+'</span>';
+    const cm=document.getElementById('cm');
+    _appelWatchServerReceipt(cm,queuedId,
+      '&#x1F3AF; PILP enregistrée — <strong>'+escHtml(newPilp.id)+'</strong><br><span style="font-family:monospace;font-size:11px;">'+escHtml(numApl)+'</span>',
+      '⏳ PILP conservée sur cet appareil — confirmation serveur en cours.',numApl);
     saveData(true);
     clearAplCreationActionKey('appel',aplContext);
     rF();rI();rAccueil();gS(1);
-    setTimeout(()=>{cm.style.display='none';},5000);
+    showToast('PILP '+escHtml(numApl)+' conservée localement ; confirmation serveur en cours.','info',5000);
     return;
   }
   // Enregistrement normal — id = numéro APL, numéro INT attribué à la clôture
@@ -1155,22 +1201,27 @@ async function enr(){
     req:document.getElementById('fr').value.trim(),tel:tels[0]||'',tels,_additionalRequesters:additionalRequesters,reqDispo,
     obs:'',agr:null,rappels:exIv.length+exPilp.length,avisIds:exIv.concat(exPilp).map(iv=>iv.id),_appelDetails:appelDetails,
     tl:[mkTL('en-attente',h,CU.l)]};
+  const queuedId=queuedCallId=await _appelQueueCreatedRecord('iv',newIv,sessionCaserne);
+  if(CURRENT_CASERNE_ID!==sessionCaserne||!CU||CU.l!==sessionLogin)throw new Error('Session modifiée pendant la conservation de l’appel');
+  incCallCounter();
   IVS.unshift(newIv);
   finaliserAvisRappeles(exIv.concat(exPilp),newIv,h);
   if(CD())CD().ivs=IVS;
   if(typeof _jbEditLock!=='undefined')_jbEditLock=Date.now();
   saveData(true); // push immédiat : sinon un pull peut écraser le nouvel appel avant sauvegarde
   clearAplCreationActionKey('appel',aplContext);
-  const cm=document.getElementById('cm');cm.style.display='block';
-  cm.innerHTML=`✅ Appel enregistré — <strong>${numApl}</strong>
+  const cm=document.getElementById('cm');
+  _appelWatchServerReceipt(cm,queuedId,`✅ Appel enregistré — <strong>${escHtml(numApl)}</strong>
     <br><span style="font-family:monospace;font-size:11px;">&#x1F4C5; ${h} | ${CU.l}</span>
-    <br><button class="btn sm" style="margin-top:6px;font-size:11px;color:#E24B4A;" onclick="annulerAppel('${newIv.id}')">✕ Annuler cet appel</button>`;
+    <br><button class="btn sm" style="margin-top:6px;font-size:11px;color:#E24B4A;" onclick="annulerAppel('${newIv.id}')">✕ Annuler cet appel</button>`,
+    '⏳ Appel conservé sur cet appareil — confirmation serveur en cours.',numApl);
   // Réinitialiser immédiatement le formulaire pour prendre un nouvel appel
   rF();rI();rAccueil();
   gS(1);
-  // Masquer le bandeau de confirmation après 5s
-  setTimeout(()=>{cm.style.display='none';},5000);
-  }catch(error){showToast(error&&error.message||'Appel non enregistré : numéro APL indisponible.','warn');}
+  showToast('Appel '+escHtml(numApl)+' conservé localement ; confirmation serveur en cours.','info',5000);
+  }catch(error){showToast(queuedCallId
+    ?'Appel conservé dans la file de synchronisation. Ne le ressaisissez pas ; vérifiez le badge Sync.'
+    :error&&error.message||'Appel non enregistré : numéro APL indisponible.','warn');}
   finally{_appelEnrInFlight=false;}
 }
 function annulerAppel(ivId){
@@ -1227,7 +1278,7 @@ function rF(){
   document.getElementById('rcb').style.display='none';
   document.getElementById('pilp-appel-chk').style.display='none';
   const pc=document.getElementById('chk-pilp-direct');if(pc)pc.checked=false;
-  const cm=document.getElementById('cm');if(cm)cm.style.display='none';
+  const cm=document.getElementById('cm');if(cm&&!cm.dataset.agaiCallRecordId)cm.style.display='none';
   const sdis=document.getElementById('chk-sdis');if(sdis)sdis.checked=false;
   const erp=document.getElementById('chk-erp');if(erp)erp.checked=false;
   toggleErpUrgence();

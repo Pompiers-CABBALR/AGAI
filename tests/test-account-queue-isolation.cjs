@@ -73,6 +73,13 @@ test('la reprise du même compte conserve sa file en mémoire',async()=>{
   await h.context.queue.select({login:'alice',caserneId:'CIS05'});
   assert.equal(h.context.queue.pending.has('new-closure'),true);
 });
+test('un appel en cours bloque le changement de file du compte',async()=>{
+  const h=harness();await h.context.queue.select({login:'alice',caserneId:'CIS05'});
+  const originalDb=h.context.RC_OUTBOX_DB_NAME;
+  h.context._appelEnrInFlight=true;
+  await assert.rejects(h.context.queue.select({login:'bob',caserneId:'CIS05'}),/Synchronisation en cours/);
+  assert.equal(h.context.RC_OUTBOX_DB_NAME,originalDb);
+});
 test('une saisie présente seulement dans le cache du titulaire est préservée avant réception',async()=>{
   const h=harness();h.values.set('agai_rc_pending_dirty_v2:CIS05__alice','["new-closure"]');
   h.values.set('agai_jb_cache_v2:CIS05__alice',JSON.stringify({rows:[{id:'new-closure',data:{s:'terminee'}}]}));

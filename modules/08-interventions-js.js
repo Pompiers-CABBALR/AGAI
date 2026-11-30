@@ -1190,6 +1190,9 @@ function renderInterventionRow(iv, ag, tireur) {
   };
   const [bc, bt] = STATUS_BADGE[iv.s] || ['bgr', '—'];
   const isPilp = isPilpIntervention(iv);
+  const callAwaitingServer=iv.s==='en-attente'&&iv._aplReservationKey
+    &&typeof _rcPendingDirty!=='undefined'&&typeof _rcId==='function'
+    &&_rcPendingDirty.has(_rcId(CURRENT_CASERNE_ID,isPilp?'pilp':'iv',iv.id));
   const isRenfortInternal = iv._isRenfortInterneMission === true;
   const isRenfortUT = iv._isRenfort === true && !isRenfortInternal;
   const writingCredit=reportWritingCreditWindow(iv);
@@ -1231,6 +1234,7 @@ function renderInterventionRow(iv, ag, tireur) {
     <div class="ivrr" onclick="${onclick}">
       ${interventionRouteBadgeHTML(iv)}
       <span class="bdg ${bc}">${bt}</span>
+      ${callAwaitingServer?'<span class="bdg" style="background:#FEF3C7;color:#92400E;font-size:10px;">⏳ Appel non confirmé par le serveur</span>':''}
       ${iv._departGeoControle&&iv._departGeoControle.degrade===true?'<span class="bdg" style="background:#FFF7ED;color:#92400E;font-size:10px;">⚠️ Position à contrôler</span>':''}
       ${hasAdministrativeAccount()&&operationalStartOffsiteConfirmed(iv._departGeoControle)?'<span class="bdg" style="background:#FFF7ED;color:#92400E;font-size:10px;">'+(typeof offsiteReviewFor==='function'&&offsiteReviewFor(iv)?'✓ Départ contrôlé':'⚠️ Départ hors caserne')+'</span>':''}
       ${isPilp ? '<span class="bdg bpilp" style="font-size:10px;">PILP</span>' : ''}
@@ -1345,6 +1349,7 @@ function rI(){
   // volontaire, mais ne sont plus déclenchées en ouvrant Interventions.
   updateRenfortBadge();
   renderRainModeZone();
+  if(typeof agaiRenderConflictReviewEntry==='function')agaiRenderConflictReviewEntry();
   const retroZone=document.getElementById('retroactive-intervention-zone');
   if(retroZone)retroZone.innerHTML=canAdministrativelyClosePastIntervention()
     ?'<div style="margin:0 0 10px;"><button type="button" class="btn sm" onclick="showHistoricalSdisInterventionModal()">🛡️ Saisir une intervention SDIS passée</button></div>':'';

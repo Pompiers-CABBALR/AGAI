@@ -16,7 +16,34 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check all published JavaScript
+        run: |
+          for file in modules/*.js app.js; do node --check "$file"; done
+      - name: Check module and bundle parity
+        run: node scripts/build-app-bundle.cjs --check
+      - name: Run all application tests
+        run: node --test tests/*.cjs
+      - name: Check the assembled application
+        run: AGAI_TEST_BUNDLE=1 node --test tests/*.cjs
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.16.1
+          run_install: false
+      - name: Test conflict migration locally
+        working-directory: tests/local-db
+        run: |
+          pnpm install --frozen-lockfile
+          node --test test-intervention-conflict-review.cjs
   deploy:
+    needs: verify
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

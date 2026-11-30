@@ -1121,7 +1121,8 @@ function _jbSetStatus(state){
   if(!el){el=document.createElement('div');el.id='jb-status';document.body.appendChild(el);}
   const queued=typeof _rcPendingCountInScope==='function'?_rcPendingCountInScope():0;
   const queuedElsewhere=typeof _rcPendingDirty!=='undefined'?Math.max(0,_rcPendingDirty.size-queued):0;
-  const rejected=typeof _rcRejectedSummary==='function'?_rcRejectedSummary():{count:0,types:[]};
+  const rejected=typeof _rcRejectedSummary==='function'?_rcRejectedSummary():{count:0,conflicts:0,types:[]};
+  const conflictCount=Number(rejected.conflicts)||0;
   // Une file différée de la caserne active reste non synchronisée. Une ligne
   // d'une autre caserne est signalée, mais ne bloque pas la session courante.
   if(state==='ok'&&queued)state='pending';
@@ -1133,17 +1134,21 @@ function _jbSetStatus(state){
   if(state==='ok'&&!queued){window._agaiSyncHealth.lastOkAt=Date.now();window._agaiSyncHealth.lastError='';}
   if(state==='error'){window._agaiSyncHealth.lastErrorAt=Date.now();window._agaiSyncHealth.lastError=syncError||'Erreur de synchronisation';}
   const lastOkLabel=state==='ok'&&window._agaiSyncHealth.lastOkAt?' · '+new Date(window._agaiSyncHealth.lastOkAt).toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'}):'';
-  el.textContent=c.txt+lastOkLabel+((state==='pending'||state==='error')&&queued?' ('+queued+' en attente)':'')+(rejected.count?' · '+rejected.count+' refusée(s)':'')+(queuedElsewhere?' · '+queuedElsewhere+' autre caserne en attente':'');
+  el.textContent=c.txt+lastOkLabel+((state==='pending'||state==='error')&&queued?' ('+queued+' en attente)':'')+(conflictCount?' · '+conflictCount+' en conflit':'')+(rejected.count-conflictCount?' · '+(rejected.count-conflictCount)+' refusée(s)':'')+(queuedElsewhere?' · '+queuedElsewhere+' autre caserne en attente':'');
   if(typeof agaiScheduleLegacyCheck==='function')agaiScheduleLegacyCheck();
   const legacyLabel=typeof agaiLegacyPendingLabel==='function'?agaiLegacyPendingLabel():'';
   const legacyPending=!!legacyLabel;
   if(legacyPending)el.textContent+=' · '+legacyLabel;
   // Rester visible sur l'application, mais sous les fenêtres de saisie (z-index 200).
   el.style.cssText='position:fixed;bottom:8px;right:8px;z-index:150;padding:4px 10px;border-radius:20px;font-size:11px;font-weight:600;background:'+c.bg+';color:'+c.color+';box-shadow:0 1px 4px rgba(0,0,0,.15);cursor:pointer;';
-  el.title=(rejected.count?'Action refusée par le serveur, conservée sur cet appareil ('+rejected.types.join(', ')+'). Touchez pour une nouvelle tentative ; si le refus persiste, contactez un administrateur.':state==='error'&&syncError?syncError:(state==='pending'?'Des actions de cette caserne restent à transmettre — cliquer pour les relancer maintenant':state==='ok'&&window._agaiLocalCacheLimited?'Supabase synchronisé — cache hors ligne limité sur cet appareil':'Dernière synchronisation réussie : '+(window._agaiSyncHealth.lastOkAt?new Date(window._agaiSyncHealth.lastOkAt).toLocaleString('fr-FR'):'—')+' — cliquer pour synchroniser maintenant'))+(queuedElsewhere?' Une action d’une autre caserne reste conservée sur cet appareil ; revenir à cette caserne pour la transmettre.':'');
+  el.title=(conflictCount?'Conflit entre appareils : saisie locale conservée, sans écrasement du serveur. Contactez un administrateur ; ne videz pas les données de cet appareil.':rejected.count?'Action refusée par le serveur, conservée sur cet appareil ('+rejected.types.join(', ')+'). Touchez pour une nouvelle tentative ; si le refus persiste, contactez un administrateur.':state==='error'&&syncError?syncError:(state==='pending'?'Des actions de cette caserne restent à transmettre — cliquer pour les relancer maintenant':state==='ok'&&window._agaiLocalCacheLimited?'Supabase synchronisé — cache hors ligne limité sur cet appareil':'Dernière synchronisation réussie : '+(window._agaiSyncHealth.lastOkAt?new Date(window._agaiSyncHealth.lastOkAt).toLocaleString('fr-FR'):'—')+' — cliquer pour synchroniser maintenant'))+(queuedElsewhere?' Une action d’une autre caserne reste conservée sur cet appareil ; revenir à cette caserne pour la transmettre.':'');
   el.onclick=function(){
     if(legacyPending&&state==='ok'&&typeof agaiShowLegacyPending==='function'){agaiShowLegacyPending();return;}
-    if(rejected.count)alert('Diagnostic de synchronisation\n\n'+rejected.count+' action(s) refusée(s) par le serveur et conservée(s) sur cet appareil. Type(s) : '+rejected.types.join(', ')+'.\nUne nouvelle tentative va être lancée. Si le refus persiste, contactez un administrateur.\n\nVersion : '+APP_VERSION);
+    if(conflictCount&&typeof agaiShowLocalConflictResolution==='function'){
+      agaiShowLocalConflictResolution();return;
+    }
+    if(conflictCount)alert('Conflit de synchronisation\n\n'+conflictCount+' intervention(s) modifiée(s) sur deux appareils. La saisie locale est conservée et ne remplacera pas automatiquement la version du serveur. Contactez un administrateur ; ne videz pas les données de cet appareil.\n\nVersion : '+APP_VERSION);
+    else if(rejected.count)alert('Diagnostic de synchronisation\n\n'+rejected.count+' action(s) refusée(s) par le serveur et conservée(s) sur cet appareil. Type(s) : '+rejected.types.join(', ')+'.\nUne nouvelle tentative va être lancée. Si le refus persiste, contactez un administrateur.\n\nVersion : '+APP_VERSION);
     else if(state==='error'&&syncError)alert('Diagnostic de synchronisation\n\n'+syncError+'\n\nVersion : '+APP_VERSION);
     jbSyncNow();
   };
@@ -1159,30 +1164,38 @@ function saveData(immediate){
       _rcRepairDuplicateLocalRecordIds();
     }
     const data=_buildDataObject();
+    let queued=Promise.resolve(true);
     if(typeof USE_RECORDS!=='undefined'&&USE_RECORDS&&typeof _rcTrackChangedRecords==='function'){
       let previous=_agaiLastDataSnapshot;
       if(!previous)try{const raw=localStorage.getItem(JB_CACHE_KEY);if(raw)previous=JSON.parse(raw);}catch(e){}
       // Sans référence fiable, ne jamais classer toute la base comme modifiée.
       // Les actions critiques sont déjà inscrites explicitement dans la file.
-      if(previous)_rcTrackChangedRecords(previous,data);
+      if(previous)queued=_rcTrackChangedRecords(previous,data);
     }
     _writeLocalCache(data);
     if(_jbSaveTimer)clearTimeout(_jbSaveTimer);
     // Push immédiat pour les opérations critiques (changements de statut, etc.)
     if(immediate===true){
       _jbSaveTimer=null;
-      if(USE_RECORDS){_rcPush(false);}else if(USE_SUPABASE){_sbPush(data);}else{_jbPush(data);}
-      return;
+      // Ne pas acquitter puis supprimer une ligne avant la fin de son écriture IndexedDB.
+      if(USE_RECORDS)return Promise.resolve(queued)
+        .catch(function(error){console.warn('[AGAI] File locale indisponible :',error);return false;})
+        .then(function(){return _rcPush(false);});
+      return USE_SUPABASE?_sbPush(data):_jbPush(data);
     }
     _jbSaveTimer=window.setTimeout(function(){
       _jbSaveTimer=null;
-      // Reconstruire les données fraîches au moment du push (évite d'écraser avec une version périmée si d'autres actions ont eu lieu depuis)
-      if(CURRENT_CASERNE_ID&&typeof syncCaserneContext==='function')syncCaserneContext();
-      const freshData=_buildDataObject();
-      _writeLocalCache(freshData);
-      if(USE_RECORDS){_rcPush(false);}else if(USE_SUPABASE){_sbPush(freshData);}else{_jbPush(freshData);}
+      Promise.resolve(queued).catch(function(error){
+        console.warn('[AGAI] File locale indisponible :',error);
+      }).then(function(){
+        // Reconstruire les données fraîches au moment du push.
+        if(CURRENT_CASERNE_ID&&typeof syncCaserneContext==='function')syncCaserneContext();
+        const freshData=_buildDataObject();
+        _writeLocalCache(freshData);
+        if(USE_RECORDS){_rcPush(false);}else if(USE_SUPABASE){_sbPush(freshData);}else{_jbPush(freshData);}
+      }).catch(function(error){console.warn('[AGAI] Envoi différé impossible :',error);});
     },2000);
-  }catch(e){console.warn('[AGAI] saveData error:',e);}
+  }catch(e){console.warn('[AGAI] saveData error:',e);return Promise.resolve(false);}
 }
 
 // ── PUSH : écrit uniquement la caserne active ──
@@ -1564,7 +1577,7 @@ function jbSyncNow(){
   if(USE_RECORDS&&typeof _rcPendingCountInScope==='function'&&_rcPendingCountInScope()){
     // Un clic utilisateur signifie « réessayer maintenant » : ne pas attendre
     // la fin du délai de cinq minutes des lignes temporairement isolées.
-    if(typeof _rcClearDeferred==='function')_rcClearDeferred(Array.from(_rcPendingDirty).filter(_rcPendingIdInScope));
+    if(typeof _rcClearDeferred==='function')_rcClearDeferred(Array.from(_rcPendingDirty).filter(function(id){return _rcPendingIdInScope(id)&&!(_rcDeferredDirty[id]&&_rcDeferredDirty[id].kind==='local-conflict');}));
     _jbSetStatus('pending');
     // Toujours recevoir et rapprocher avant le moindre renvoi. Une ancienne
     // file volumineuse ne doit jamais saturer le serveur ni les autres appareils.
@@ -2153,7 +2166,9 @@ async function _rcReconcileOutboxWithRemote(remoteRows,durableRows){
   (durableRows||[]).forEach(function(row){
     if(!row||!row.id||row.deleted)return;
     const remote=remoteById[row.id];
-    if(remote&&!remote.deleted&&_rcSyncSignature(remote)===_rcSyncSignature(row))acknowledged.push(row.id);
+    if(remote&&!remote.deleted&&_rcSyncSignature(remote)===_rcSyncSignature(row)){
+      acknowledged.push(row.id);_rcRememberCallReceipt(row);
+    }
   });
   if(acknowledged.length){
     acknowledged.forEach(function(id){_rcPendingDirty.delete(id);});
@@ -2245,6 +2260,13 @@ function _rcLoadPendingDirty(){
   }catch(e){return [];}
 }
 const _rcPendingDirty = new Set(_rcLoadPendingDirty());
+// Reçu mémoire distinct du marqueur « dirty » : un nettoyage local seul ne
+// doit jamais être pris pour un acquittement de prise d'appel par le serveur.
+const _rcServerReceipts=new Set();
+function _rcRememberCallReceipt(row){
+  if(row&&!row.deleted&&(row.type==='iv'||row.type==='pilp')&&row.data&&row.data._aplReservationKey)
+    _rcServerReceipts.add(row.id);
+}
 let _rcForeignLoginPendingIds=new Set();
 function _rcLoadPendingSince(){
   try{
@@ -2278,7 +2300,7 @@ async function _rcSelectAuthenticatedQueue(profile){
   if(!login||!station)throw new Error('Identité de synchronisation absente');
   const owner=encodeURIComponent(station+'__'+login);
   if(_rcQueueOwner===owner&&_rcQueueReady)return;
-  if(_rcQueueSelecting||_rcSaving||_rcPulling||_rcRecoveryPromise)
+  if(_rcQueueSelecting||_rcSaving||_rcPulling||_rcRecoveryPromise||(typeof _appelEnrInFlight!=='undefined'&&_appelEnrInFlight))
     throw new Error('Synchronisation en cours');
   _rcQueueSelecting=true;
   try{
@@ -2306,6 +2328,7 @@ async function _rcSelectAuthenticatedQueue(profile){
     RC_OUTBOX_DB_NAME='agai-sync-outbox-v2-'+owner;
     JB_CACHE_KEY='agai_jb_cache_v2:'+owner;
     _rcPendingDirty.clear();
+    _rcServerReceipts.clear();
     _rcLoadPendingDirty().forEach(function(id){_rcPendingDirty.add(id);});
     Object.keys(_rcPendingSince).forEach(function(id){delete _rcPendingSince[id];});
     Object.assign(_rcPendingSince,_rcLoadPendingSince());
@@ -2330,7 +2353,11 @@ function _rcPersistDeferredDirty(){
   try{localStorage.setItem(RC_DEFERRED_DIRTY_KEY,JSON.stringify(_rcDeferredDirty));}catch(e){}
 }
 function _rcIsDeferred(id){
-  const until=Number(_rcDeferredDirty[id]&&_rcDeferredDirty[id].until||0);
+  const entry=_rcDeferredDirty[id];
+  // Un conflit soumis à arbitrage n'expire jamais au bout de 24 heures :
+  // la reprise automatique ne doit pas rejouer le brouillon officiel.
+  if(entry&&entry.kind==='local-conflict')return true;
+  const until=Number(entry&&entry.until||0);
   if(!until)return false;
   if(until>Date.now())return true;
   delete _rcDeferredDirty[id];_rcPersistDeferredDirty();
@@ -2343,14 +2370,15 @@ function _rcPendingCountInScope(){
   return Array.from(_rcPendingDirty).filter(_rcPendingIdInScope).length;
 }
 function _rcRejectedSummary(){
-  const types=new Set();let count=0;
+  const types=new Set();let count=0,conflicts=0;
   Array.from(_rcPendingDirty).filter(_rcPendingIdInScope).forEach(function(id){
     const entry=_rcDeferredDirty[id];
-    if(entry&&entry.kind==='server-refused'&&_rcIsDeferred(id)){
-      count++;types.add(String(entry.type||'action'));
+    if(entry&&(entry.kind==='server-refused'||entry.kind==='local-conflict')&&_rcIsDeferred(id)){
+      count++;if(entry.kind==='local-conflict')conflicts++;
+      types.add(String(entry.type||'action'));
     }
   });
-  return {count:count,types:Array.from(types).sort()};
+  return {count:count,conflicts:conflicts,types:Array.from(types).sort()};
 }
 function _rcClearDeferred(ids){
   let changed=false;
@@ -2600,7 +2628,7 @@ function _rcSentSignatureAfterProtectedPush(row,sourceSignatures){
   return _rcSyncSignature(row);
 }
 function _rcTrackChangedRecords(previousData,nextData){
-  if(!USE_RECORDS||!nextData)return;
+  if(!USE_RECORDS||!nextData)return Promise.resolve(true);
   const previousRows=previousData?_rcSplitAll(previousData):[];
   const previousMap={};
   previousRows.forEach(function(row){
@@ -2621,7 +2649,7 @@ function _rcTrackChangedRecords(previousData,nextData){
   if(changed)_rcDirtyGeneration++;
   if(changedRows.length)_rcClearDeferred(changedRows.map(function(row){return row.id;}));
   _rcPersistPendingDirty();
-  if(changedRows.length)_rcOutboxPutRows(changedRows);
+  return changedRows.length?_rcOutboxPutRows(changedRows):Promise.resolve(true);
 }
 function _rcOverlayPendingLocalRows(rows,durableRows){
   if(!Array.isArray(rows)||!_rcPendingDirty.size)return rows;
@@ -2775,9 +2803,36 @@ function _rcReplaceLocalOperationalRecord(caserne,type,value){
   if(index>=0)list[index]=value;else list.push(value);
   if(caserne===CURRENT_CASERNE_ID)syncCaserneContext();
 }
+function _rcSameOperationalDataExceptServerRevision(left,right){
+  if(!left||!right)return false;
+  const a=Object.assign({},left),b=Object.assign({},right);
+  delete a._serverRevision;delete b._serverRevision;
+  return JSON.stringify(_rcCanonicalSyncValue(a))===JSON.stringify(_rcCanonicalSyncValue(b));
+}
+function _rcDeferOperationalConflict(row,serverRevision){
+  const previous=_rcDeferredDirty[row.id];
+  const signature=typeof _rcSyncSignature==='function'?_rcSyncSignature(row):'';
+  const sameDraft=previous&&previous.kind==='local-conflict'&&previous.localSignature===signature;
+  const first=!sameDraft;
+  _rcDeferredDirty[row.id]={until:Date.now()+24*60*60*1000,kind:'local-conflict',type:'intervention',
+    localSignature:signature,
+    actionKey:sameDraft?previous.actionKey:(globalThis.crypto&&crypto.randomUUID?crypto.randomUUID():''),
+    draftId:sameDraft?previous.draftId:null,
+    draftState:sameDraft?previous.draftState:'local',
+    reason:'Copie locale à la révision '+(Number(row.data&&row.data._serverRevision)||0)
+      +', serveur à la révision '+serverRevision+'. Saisie locale conservée.'};
+  _rcPersistDeferredDirty();
+  if(typeof agaiSubmitConflictDraft==='function'){
+    Promise.resolve(agaiSubmitConflictDraft(row)).catch(function(error){
+      console.warn('[AGAI] Brouillon de conflit non transmis :',error);
+    });
+  }
+  if(first)showToast('Modification simultanée : la saisie locale est conservée, sans écraser celle de l’autre appareil. Contactez un administrateur.','error',10000);
+}
 async function _rcProtectOperationalStatusRows(rows){
   const operational=(rows||[]).filter(function(row){return row&&(row.type==='iv'||row.type==='pilp')&&!row.deleted;});
   if(!operational.length)return rows;
+  const skipped=new Set();
   operational.forEach(function(row){
     row._atomicEligible=true;
     row._expectedStatusRevision=0;
@@ -2802,6 +2857,23 @@ async function _rcProtectOperationalStatusRows(rows){
     // ci-dessous lui en attribue une localement, sans l'avoir encore écrite.
     const storedStatusRevision=Number(remote.data._statusRevision)||0;
     const storedRecordRevision=Number(remote.data._serverRevision)||0;
+    if(storedRecordRevision>(Number(row.data&&row.data._serverRevision)||0)){
+      if(_rcSameOperationalDataExceptServerRevision(remote.data,row.data)){
+        // Réponse HTTP perdue : la même fiche existe déjà. Rejouer sur son
+        // identifiant stable avec la révision courante, sans supprimer la file.
+        // Le reçu n'est émis qu'après la réponse du RPC.
+        const latest=_rcSplitAll(_buildDataObject()).find(function(candidate){return candidate&&candidate.id===row.id;});
+        if(!latest||!_rcSameOperationalDataExceptServerRevision(_rcTransportRow(latest).data,row.data)){
+          skipped.add(row.id);return;
+        }
+        row.data=remote.data;
+        row._expectedStatusRevision=storedStatusRevision;
+        row._expectedRecordRevision=storedRecordRevision;
+      }else{
+        skipped.add(row.id);_rcDeferOperationalConflict(row,storedRecordRevision);
+      }
+      return;
+    }
     ensureOperationalStatusMetadata(remote.data);
     row._expectedStatusRevision=storedStatusRevision;
     row._expectedRecordRevision=storedRecordRevision;
@@ -2809,7 +2881,7 @@ async function _rcProtectOperationalStatusRows(rows){
     row.data=resolved.value;
     if(resolved.keptCurrentStatus)_rcReplaceLocalOperationalRecord(row.caserne,row.type,resolved.value);
   });
-  return rows;
+  return rows.filter(function(row){return !skipped.has(row.id);});
 }
 function _rcDispoSlotKeys(slots){
   const values=slots&&typeof slots==='object'?slots:{};
@@ -3308,7 +3380,7 @@ async function _rcPushRecords(records){
   try {
     const currentUser = (typeof CU!=='undefined' && CU) ? (CU.l||'') : '';
     const result=await _rcSendRowsWithIsolation(records,currentUser);
-    result.succeeded.forEach(function(row){_rcPendingDirty.delete(row.id);});
+    result.succeeded.forEach(function(row){_rcPendingDirty.delete(row.id);_rcRememberCallReceipt(row);});
     await _rcOutboxDelete(result.succeeded.map(function(row){return row.id;}));
     _rcPersistPendingDirty();
     if(result.failures.length)throw new Error('records push HTTP '+result.failures[0].status);
@@ -3474,13 +3546,32 @@ async function _rcSendAtomicOperationalRow(row,currentUser){
   }
   if(response.ok){
     _rcAtomicServerState='active';_rcAtomicServerCheckedAt=Date.now();
+    function applyReceiptWithoutErasingLaterEdit(confirmed){
+      const current=row._localSignatureAtSend?_rcSplitAll(_buildDataObject()).find(function(candidate){return candidate&&candidate.id===row.id;}):null;
+      if(current&&_rcSyncSignature(current)!==row._localSignatureAtSend){
+        // Une nouvelle saisie a eu lieu pendant le RPC. Conserver cette copie
+        // et ne reprendre que les révisions attribuées à notre propre envoi.
+        if(current.data){
+          const preserved=Object.assign({},current.data);
+          if(Number(confirmed._serverRevision)>Number(preserved._serverRevision||0))preserved._serverRevision=confirmed._serverRevision;
+          if(Number(confirmed._statusRevision)>Number(preserved._statusRevision||0))preserved._statusRevision=confirmed._statusRevision;
+          if(preserved._crValide===true&&preserved._crClientValideAt===confirmed._crClientValideAt){
+            if(confirmed._crValideAt)preserved._crValideAt=confirmed._crValideAt;
+            if(confirmed._crValidePar)preserved._crValidePar=confirmed._crValidePar;
+          }
+          _rcReplaceLocalOperationalRecord(row.caserne,row.type,preserved);
+        }
+        return;
+      }
+      _rcReplaceLocalOperationalRecord(row.caserne,row.type,confirmed);
+    }
     let confirmedData=null;
     try{
       const result=await response.json();
       if(result&&result.data&&typeof result.data==='object'){
         confirmedData=result.data;
         row.data=result.data;
-        _rcReplaceLocalOperationalRecord(row.caserne,row.type,result.data);
+        applyReceiptWithoutErasingLaterEdit(result.data);
       }
     }catch(error){}
     if(needsReportReceipt){
@@ -3493,7 +3584,7 @@ async function _rcSendAtomicOperationalRow(row,currentUser){
               &&data&&data.id===row.data.id&&data._crValide===true
               &&data._crClientValideAt===row.data._crClientValideAt&&data._crValideAt&&data._crValidePar){
               confirmedData=data;row.data=data;
-              _rcReplaceLocalOperationalRecord(row.caserne,row.type,data);
+              applyReceiptWithoutErasingLaterEdit(data);
             }
           }
         }catch(error){console.warn('[AGAI][RC] Reçu de validation du rapport indisponible :',error);}
@@ -3523,6 +3614,10 @@ async function _rcSendAtomicOperationalRow(row,currentUser){
 async function _rcResolveAtomicRejection(failure){
   const row=failure&&failure.row,detail=String(failure&&failure.detail||'');
   if(!row||!row._atomicEligible||!/AGAI_[A-Z_]+/.test(detail))return false;
+  if(/AGAI_(?:RECORD_)?REVISION_CONFLICT|AGAI_STALE_STATUS_REVISION|AGAI_STATUS_REVISION_REQUIRED/.test(detail)){
+    showToast('Conflit entre appareils : votre saisie reste sur cet appareil, sans écraser la fiche distante. Contactez un administrateur.','error',10000);
+    return false;
+  }
   let remoteData=null;
   try{
     const response=await _agaiFetchWithTimeout(RC_REST+'?id=eq.'+encodeURIComponent(row.id)+'&select=data,deleted&limit=1',{headers:_sbHeaders},45000);
@@ -3747,7 +3842,10 @@ async function _rcPush(fullPush){
     }
     const currentUser = (typeof CU!=='undefined' && CU) ? (CU.l||'') : '';
     const sentSignatures={};
-    rows.forEach(function(row){sentSignatures[row.id]=_rcSyncSignature(row);});
+    rows.forEach(function(row){
+      sentSignatures[row.id]=_rcSyncSignature(row);
+      if(row&&row._atomicEligible&&(row.type==='iv'||row.type==='pilp'))row._localSignatureAtSend=sourceSignatures[row.id];
+    });
     const sendResult=await _rcSendRowsWithIsolation(rows,currentUser);
     if(sendResult.failures.length){
       const unresolved=[];
@@ -3784,6 +3882,7 @@ async function _rcPush(fullPush){
     const acknowledgedIds=[];
     pushedRows.forEach(function(row){
       if(!Object.prototype.hasOwnProperty.call(freshSignatures,row.id)||freshSignatures[row.id]===sentSignatures[row.id]){
+        _rcRememberCallReceipt(row);
         _rcPendingDirty.delete(row.id);acknowledgedIds.push(row.id);
       }
     });
@@ -3803,7 +3902,8 @@ async function _rcPush(fullPush){
       throw new Error('HTTP '+first.status+' — type '+String(first.row&&first.row.type||'action')+(first.detail?' — '+first.detail:''));
     }
     const rejected=_rcRejectedSummary();
-    _rcLastSyncError=rejected.count?'Action refusée par le serveur et conservée localement : '+rejected.types.join(', '):'';
+    _rcLastSyncError=rejected.conflicts?'Modification concurrente : saisie locale conservée, vérification administrateur requise.'
+      :rejected.count?'Action refusée par le serveur et conservée localement : '+rejected.types.join(', '):'';
     window._agaiSyncHealth.lastPushOkAt=Date.now();
     window._agaiSyncHealth.lastPushError=_rcLastSyncError;
     if(rejected.count)window._agaiSyncHealth.lastErrorAt=Date.now();

@@ -86,9 +86,12 @@ régularisation ciblée après vérification des deux fiches concernées.
 - `style.css` : apparence et adaptation mobile ;
 - `runtime-config.js` : configuration publique ;
 - `version.json` : numéro de la version publiée, utilisé par le bandeau de mise à jour ;
-- `modules/` : logique applicative répartie en 22 fichiers ;
-- `app.js` : copie complète du JavaScript, conservée comme référence de contrôle
-  mais non chargée par `index.html` ;
+- `modules/` : logique applicative répartie en 30 scripts chargés par `index.html` ;
+- `app.js` : copie complète générée depuis les 30 modules chargés par
+  `index.html`, conservée comme référence de contrôle mais non chargée par
+  la page. Après une modification de module :
+  `node scripts/build-app-bundle.cjs --write` ; la CI vérifie ensuite
+  `node scripts/build-app-bundle.cjs --check` ;
 - `supabase-atomic-operations-v238.sql` : mise à niveau Supabase qui protège les
   engagements simultanés et attribue les numéros provisoires côté serveur ;
 - `supabase-numbering-finalization-v202609-0014.sql` : attribution définitive

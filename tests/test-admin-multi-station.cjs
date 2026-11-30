@@ -91,6 +91,11 @@ test('un changement refusé ou une file en attente ne quitte pas la caserne d’
   assert.equal(ctx.CURRENT_CASERNE_ID,'CIS01');
   assert.equal(events.includes('header'),false);
   ctx._rcHasActivePending=()=>false;
+  ctx._appelEnrInFlight=true;
+  await ctx.switchStation('CIS02');
+  assert.equal(ctx.CURRENT_CASERNE_ID,'CIS01');
+  assert.equal(events.includes('header'),false);
+  ctx._appelEnrInFlight=false;
   await ctx.switchStation('CIS02');
   assert.equal(ctx.CURRENT_CASERNE_ID,'CIS01');
   assert.deepEqual(events.filter(event=>event==='header'),['header','header']);
