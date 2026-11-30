@@ -12688,6 +12688,29 @@ function rAdm(){
     return ['actif','arret'].includes(personnelStatusAt(user));
   }):USERS)
     .filter(function(user){return !cc||user.l!==cc.l;}));
+  const today=PERSONNEL_ONLINE_GATE?personnelLocalDate():'';
+  const upcoming=PERSONNEL_ONLINE_GATE?USERS.flatMap(function(user){
+    if(!user||cc&&user.l===cc.l)return [];
+    const records=[...(Array.isArray(user._personnelPeriods)?user._personnelPeriods:[]),
+      ...(Array.isArray(user._personnelExits)?user._personnelExits:[]),
+      ...(user._personnelExit?[user._personnelExit]:[]),
+      ...(user._personnelTransferredOut?[user._personnelTransferredOut]:[])];
+    const seen=new Set();
+    return records.flatMap(function(record){
+      const start=personnelIsoDate(record&&record.start);
+      const end=personnelIsoDate(record&&record.end);
+      const cancelled=personnelIsoDate(record&&record.cancelledFrom);
+      const status=String(record&&record.kind||'');
+      const key=status+'|'+start+'|'+end;
+      if(!start||start<=today||!PERSONNEL_STATUS_LABELS[status]
+        ||record.cancelledAt||cancelled&&cancelled<=start||seen.has(key))return [];
+      seen.add(key);
+      return [{user:user,status:status,start:start,end:end}];
+    });
+  }).sort(function(a,b){return a.start.localeCompare(b.start)||fullName(a.user).localeCompare(fullName(b.user),'fr');}):[];
+  const upcomingByLogin=new Map();
+  upcoming.forEach(function(entry){if(!upcomingByLogin.has(entry.user.l))upcomingByLogin.set(entry.user.l,entry);});
+  const shortDate=function(value){return value?value.slice(8,10)+'/'+value.slice(5,7)+'/'+value.slice(0,4):'';};
   const summary=document.getElementById('admin-personnel-summary');
   if(summary){
     const counts={actif:0,arret:0,disponibilite:0,suspension:0,sortis:0};
@@ -12698,8 +12721,20 @@ function rAdm(){
     });
     summary.style.display=PERSONNEL_ONLINE_GATE?'':'none';
     summary.innerHTML=[['Actifs',counts.actif],['Arrêt de travail',counts.arret],
-      ['Mise en disponibilité',counts.disponibilite],['Suspension',counts.suspension],['Sortis',counts.sortis]]
+      ['Mise en disponibilité',counts.disponibilite],['Suspension',counts.suspension],['Sortis',counts.sortis],
+      ['À venir',upcomingByLogin.size]]
       .map(function(item){return '<div class="admin-personnel-count"><strong>'+item[1]+'</strong><span>'+item[0]+'</span></div>';}).join('');
+  }
+  const upcomingBox=document.getElementById('admin-personnel-upcoming');
+  if(upcomingBox){
+    upcomingBox.style.display=upcoming.length?'':'none';
+    upcomingBox.innerHTML=upcoming.length?'<div class="admin-personnel-upcoming-title">Situations programmées ('+upcoming.length+')</div>'
+      +upcoming.map(function(entry){
+        return '<div class="admin-personnel-upcoming-row"><strong>'+escHtml(fullName(entry.user))+'</strong>'
+          +'<span>'+escHtml(PERSONNEL_STATUS_LABELS[entry.status])+' · du '+shortDate(entry.start)
+          +(entry.end?' au '+shortDate(entry.end):'')+'</span>'
+          +'<button type="button" class="btn sm" onclick="openPersonnelLifecycle(\''+encodeURIComponent(entry.user.l)+'\')">Voir le suivi</button></div>';
+      }).join(''):'';
   }
   const caserneAdminLogins=new Set(getCaserneAdmins(CURRENT_CASERNE_ID).map(function(admin){return admin.l;}));
   tbody.innerHTML=sorted.map(u=>{
@@ -12710,7 +12745,9 @@ function rAdm(){
     const roLbl=isSA?'<span class="admin-person-badge" style="font-size:10px;background:#FEF2F2;color:#C0392B;padding:2px 7px;border-radius:8px;font-weight:600;">Super Admin</span>':'';
     const rfLbl=u.responsableFormation===true?'<span class="admin-person-badge" style="font-size:9px;background:#F3E8FF;color:#6D28D9;padding:2px 6px;border-radius:8px;font-weight:700;">Responsable formation</span>':'';
     const statusLbl=PERSONNEL_ONLINE_GATE&&personnelStatus!=='actif'?'<span class="admin-person-badge" style="font-size:9px;background:#FEF3C7;color:#92400E;padding:2px 6px;border-radius:8px;font-weight:700;">'+escHtml(PERSONNEL_STATUS_LABELS[personnelStatus]||personnelStatus)+'</span>':'';
-    const badgesHtml=(roLbl||rfLbl||statusLbl)?`<div class="admin-person-badges">${roLbl}${rfLbl}${statusLbl}</div>`:'';
+    const future=upcomingByLogin.get(u.l);
+    const futureLbl=future?'<span class="admin-person-badge admin-person-future-badge">'+escHtml(PERSONNEL_STATUS_LABELS[future.status])+' dès le '+shortDate(future.start)+'</span>':'';
+    const badgesHtml=(roLbl||rfLbl||statusLbl||futureLbl)?`<div class="admin-person-badges">${roLbl}${rfLbl}${statusLbl}${futureLbl}</div>`:'';
     const nomCell=(isSA&&!saEditable)?`<td style="font-size:12px;font-weight:500;"><div class="admin-person-name"><span>${u.nom}</span>${badgesHtml}</div></td>`:`<td><div class="admin-person-name"><input type="text" value="${u.nom}" data-login="${u.l}" data-field="nom" onchange="updateUser(this.dataset.login,this.dataset.field,this.value)" style="width:80px;padding:3px 6px;border:1px solid var(--brd);border-radius:5px;font-size:12px;"/>${badgesHtml}</div></td>`;
     const prenomCell=(isSA&&!saEditable)?`<td style="font-size:12px;">${u.prenom}</td>`:`<td><input type="text" value="${u.prenom}" data-login="${u.l}" data-field="prenom" onchange="updateUser(this.dataset.login,this.dataset.field,this.value)" style="width:70px;padding:3px 6px;border:1px solid var(--brd);border-radius:5px;font-size:12px;"/></td>`;
     const gradeCell=(isSA&&!saEditable)?`<td style="font-size:12px;color:var(--t2);">${u.grade||''}</td>`:`<td><div style="display:flex;align-items:center;gap:3px;"><select data-login="${u.l}" onchange="requestPersonnelGradeChange(this)" style="width:110px;padding:3px 5px;border:1px solid var(--brd);border-radius:5px;font-size:11px;">${GRADES.map(g=>`<option${g===u.grade?' selected':''}>${g}</option>`).join('')}</select><button type="button" onclick="showPersonnelGradeHistory('${u.l}')" title="Historique des grades" style="padding:3px 5px;border:1px solid var(--brd);background:#fff;border-radius:5px;cursor:pointer;">📅</button></div></td>`;
@@ -12759,8 +12796,9 @@ function rAdm(){
   }).join('');
   // Compte global : visible dans l'État-major, sans créer une seconde fiche utilisateur.
   if(cc)tbody.innerHTML=renderChefCorpsPersonnelRow(cc,RIGHTS_SHORT,isSuperAdmin())+tbody.innerHTML;
+  const outsideBox=document.getElementById('admin-personnel-outside');
   const archiveBox=document.getElementById('admin-personnel-archives');
-  if(archiveBox){
+  if(outsideBox||archiveBox){
     const outside=PERSONNEL_ONLINE_GATE?sortByName(USERS.filter(function(user){
       return user&&(!cc||user.l!==cc.l)&&['disponibilite','suspension'].includes(personnelStatusAt(user));
     })):[];
@@ -12769,14 +12807,27 @@ function rAdm(){
     })):[];
     const outsideRows=function(users){return users.map(function(user){
       const status=personnelStatusAt(user),label=PERSONNEL_STATUS_LABELS[status]||status;
+      const activePeriod=(Array.isArray(user._personnelPeriods)?user._personnelPeriods:[]).filter(function(period){
+        const start=personnelIsoDate(period&&period.start),end=personnelIsoDate(period&&period.end);
+        const cancelled=personnelIsoDate(period&&period.cancelledFrom);
+        return period&&period.kind===status&&!period.cancelledAt&&start&&start<=today
+          &&(!end||today<=end)&&(!cancelled||today<cancelled);
+      }).sort(function(a,b){return b.start.localeCompare(a.start);})[0];
+      const end=personnelIsoDate(activePeriod&&activePeriod.end);
       return '<div class="admin-personnel-outside-row"><span>'+escHtml(fullName(user))+' — '+escHtml(label)+'</span>'
+        +(end?'<span>Jusqu’au '+shortDate(end)+'</span>':'')
         +'<button type="button" class="btn sm" onclick="openPersonnelLifecycle(\''+encodeURIComponent(user.l)+'\')">Voir le suivi</button></div>';
     }).join('');};
-    archiveBox.style.display=PERSONNEL_ONLINE_GATE?'':'none';
-    archiveBox.innerHTML='<div class="admin-personnel-section-title">Hors effectif actif temporairement ('+outside.length+')</div>'
-      +(outside.length?outsideRows(outside):'<div class="admin-personnel-empty">Aucune mise en disponibilité ni suspension.</div>')
-      +'<div class="admin-personnel-section-title">Personnel sorti ('+archived.length+')</div>'
-      +(archived.length?outsideRows(archived):'<div class="admin-personnel-empty">Aucune sortie enregistrée.</div>');
+    if(outsideBox){
+      outsideBox.style.display=outside.length?'':'none';
+      outsideBox.innerHTML=outside.length?'<div class="admin-personnel-section-title">Hors effectif actif temporairement ('+outside.length+')</div>'
+        +outsideRows(outside):'';
+    }
+    if(archiveBox){
+      archiveBox.style.display=PERSONNEL_ONLINE_GATE?'':'none';
+      archiveBox.innerHTML='<div class="admin-personnel-section-title">Personnel sorti ('+archived.length+')</div>'
+        +(archived.length?outsideRows(archived):'<div class="admin-personnel-empty">Aucune sortie enregistrée.</div>');
+    }
   }
 }
 function personnelLifecycleHistoryRows(user){
@@ -21402,7 +21453,7 @@ function exportAdminMonthlyExcel(){
 //   2. Si oui → un bandeau invite l'utilisateur à recharger (il garde la main).
 //   3. Le rechargement reste toujours manuel afin de ne jamais interrompre
 //      un départ, une intervention ou une consultation opérationnelle.
-const APP_VERSION='V202611_0052';
+const APP_VERSION='V202611_0053';
 const _VER_CHECK_MS=2*60*1000;      // contrôle toutes les 2 minutes
 let _verNouvelle=null;              // version détectée en ligne
 let _verReloading=false;

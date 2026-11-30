@@ -8,6 +8,17 @@ const root=path.join(__dirname,'..');
 const read=file=>fs.readFileSync(path.join(root,file),'utf8');
 const escape=value=>String(value).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
 
+test('les situations programmées précèdent le tableau du personnel actif',()=>{
+  const markup=read('index.html');
+  const summary=markup.indexOf('id="admin-personnel-summary"');
+  const upcoming=markup.indexOf('id="admin-personnel-upcoming"');
+  const outside=markup.indexOf('id="admin-personnel-outside"');
+  const roster=markup.indexOf('id="admin-tbl"');
+  assert.ok(summary>=0&&summary<upcoming&&upcoming<outside&&outside<roster);
+  assert.match(read('style.css'),/\.admin-personnel-upcoming\{/);
+  assert.match(read('style.css'),/\.admin-personnel-outside\{/);
+});
+
 for(const file of ['modules/11-admin-js-partie-2-2-gestion-utilisateurs.js','app.js']){
   const source=read(file);
   test(file+' : le superadmin voit Suivi et les situations sont séparées',()=>{
@@ -17,6 +28,8 @@ for(const file of ['modules/11-admin-js-partie-2-2-gestion-utilisateurs.js','app
     const elements={
       'admin-tbody':{innerHTML:''},
       'admin-personnel-summary':{innerHTML:'',style:{}},
+      'admin-personnel-upcoming':{innerHTML:'',style:{}},
+      'admin-personnel-outside':{innerHTML:'',style:{}},
       'admin-personnel-archives':{innerHTML:'',style:{}},
     };
     const users=[
@@ -25,6 +38,8 @@ for(const file of ['modules/11-admin-js-partie-2-2-gestion-utilisateurs.js','app
       {l:'agent.dispo',nom:'Dispo',prenom:'C',_status:'disponibilite'},
       {l:'agent.suspendu',nom:'Suspendu',prenom:'D',_status:'suspension'},
       {l:'agent.retraite',nom:'Retraite',prenom:'E',_status:'retraite'},
+      {l:'agent.programme',nom:'Exemple',prenom:'Agent',_status:'actif',
+        _personnelPeriods:[{kind:'disponibilite',start:'2026-12-10',end:'2027-12-09'}]},
     ].map(user=>({...user,rights:[],fonctionsFormateur:[],grade:'',fonction:'Équipier'}));
     const ctx={
       document:{getElementById:id=>elements[id]||null},
@@ -35,6 +50,8 @@ for(const file of ['modules/11-admin-js-partie-2-2-gestion-utilisateurs.js','app
         suspension:'Suspension administrative',retraite:'Retraite'},
       getCaserneAdmins:()=>[],getChefCorpsAccount:()=>null,
       personnelStatusAt:user=>user._status,sortByName:list=>list,sortByGradeThenName:list=>list,
+      personnelLocalDate:()=> '2026-11-30',
+      personnelIsoDate:value=>/^\d{4}-\d{2}-\d{2}$/.test(String(value||''))?value:'',
       canManageUsersNow:()=>true,isSuperAdmin:()=>true,hasRight:()=>false,
       escHtml:escape,fullName:user=>user.nom+' '+user.prenom,fullNameAff:user=>user.nom+' '+user.prenom,
       encodeURIComponent,
@@ -44,15 +61,31 @@ for(const file of ['modules/11-admin-js-partie-2-2-gestion-utilisateurs.js','app
     const main=elements['admin-tbody'].innerHTML;
     assert.match(main,/agent\.actif/);
     assert.match(main,/agent\.arret/);
+    assert.match(main,/agent\.programme/,'la personne reste active avant la date d’effet');
+    assert.match(main,/Mise en disponibilité dès le 10\/12\/2026/);
     assert.doesNotMatch(main,/agent\.dispo|agent\.suspendu|agent\.retraite/);
     assert.match(main,/openPersonnelLifecycle\('agent\.arret'\)/,'Suivi disponible avec le seul pouvoir SA');
-    const outside=elements['admin-personnel-archives'].innerHTML;
+    const outside=elements['admin-personnel-outside'].innerHTML;
     assert.match(outside,/Hors effectif actif temporairement \(2\)/);
-    assert.match(outside,/Personnel sorti \(1\)/);
     assert.match(outside,/agent\.dispo/);
     assert.match(outside,/agent\.suspendu/);
-    assert.match(outside,/agent\.retraite/);
+    const archived=elements['admin-personnel-archives'].innerHTML;
+    assert.match(archived,/Personnel sorti \(1\)/);
+    assert.match(archived,/agent\.retraite/);
     assert.match(elements['admin-personnel-summary'].innerHTML,/Mise en disponibilité/);
+    assert.match(elements['admin-personnel-summary'].innerHTML,/<strong>1<\/strong><span>À venir<\/span>/);
+    const upcoming=elements['admin-personnel-upcoming'].innerHTML;
+    assert.match(upcoming,/Situations programmées \(1\)/);
+    assert.match(upcoming,/Exemple Agent/);
+    assert.match(upcoming,/du 10\/12\/2026 au 09\/12\/2027/);
+    assert.match(upcoming,/Voir le suivi/);
+    ctx.personnelLocalDate=()=> '2026-12-10';
+    ctx.personnelStatusAt=user=>user.l==='agent.programme'?'disponibilite':user._status;
+    ctx.render();
+    assert.doesNotMatch(elements['admin-tbody'].innerHTML,/agent\.programme/);
+    assert.match(elements['admin-personnel-outside'].innerHTML,/Exemple Agent/);
+    assert.match(elements['admin-personnel-outside'].innerHTML,/Jusqu’au 09\/12\/2027/);
+    assert.doesNotMatch(elements['admin-personnel-upcoming'].innerHTML,/Exemple Agent/);
   });
 }
 
