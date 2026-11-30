@@ -1,4 +1,7 @@
 const assert=require('node:assert/strict');
+// Les créneaux d'astreinte sont des heures civiles de la caserne (Europe/Paris),
+// y compris sur les agents CI dont le fuseau système est UTC.
+process.env.TZ='Europe/Paris';
 const fs=require('node:fs');
 const path=require('node:path');
 const test=require('node:test');
