@@ -284,7 +284,8 @@ function rAstreintes(){
   showAstrTab(sub,activeBtn||document.getElementById('astr-btn-planning'));
 }
 function showAstrTab(sub,btn){
-  // Les comptes administrateurs y accèdent sans activer leurs pouvoirs.
+  // La gestion des équipes exige le pouvoir administrateur actif ; les autres
+  // sous-onglets conservent leurs propres règles d'accès.
   if(sub==='equipes'&&!isAdminModeActive()){
     sub='planning';
     btn=document.getElementById('astr-btn-planning');
