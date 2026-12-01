@@ -1243,12 +1243,15 @@ function applyNavRights(){
   if(pilpOwnSelection)pilpOwnSelection.style.display=canOperatePilp()?'':'none';
   if(pilpOwnResponsibility)pilpOwnResponsibility.style.display=canOperatePilp()?'':'none';
   const isAdminActive=hasRight('Administration');
-  const isAdminAccount=hasAdministrativeAccount();
   const isResp=isRespEquipe();
   const piquetsBtn=document.getElementById('astr-btn-piquets');
   const equipesBtn=document.getElementById('astr-btn-equipes');
   if(piquetsBtn)piquetsBtn.style.display=''; // visible pour tous
-  if(equipesBtn)equipesBtn.style.display=isAdminAccount?'':'none';
+  if(equipesBtn){
+    equipesBtn.style.display=isAdminModeActive()?'':'none';
+    if(!isAdminModeActive()&&equipesBtn.classList.contains('active'))
+      showAstrTab('planning',document.getElementById('astr-btn-planning'));
+  }
   const gardeBtn=document.getElementById('astr-btn-garde');
   if(gardeBtn)gardeBtn.style.display=isAdminActive?'':'none';
   const navGlobal=document.getElementById('nav-global');

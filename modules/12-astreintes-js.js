@@ -192,6 +192,7 @@ function teamEarliestEditableWeek(){
 let teamEditorWeek='';
 let teamEditorCaserne='';
 function teamSetEditorWeek(value){
+  if(!isAdminModeActive())return;
   const date=/^\d{4}-\d{2}-\d{2}$/.test(value||'')?new Date(value+'T12:00:00'):new Date(NaN);
   const key=Number.isNaN(date.getTime())?'':weekKey(date);
   if(!key||key!==value.replaceAll('-','')||date.getDay()!==(ASTR_CONFIG.weekStartDay??1)||key<teamEarliestEditableWeek()){
@@ -283,7 +284,12 @@ function rAstreintes(){
   showAstrTab(sub,activeBtn||document.getElementById('astr-btn-planning'));
 }
 function showAstrTab(sub,btn){
-  // Les comptes administrateurs y accèdent sans activer leurs pouvoirs.
+  // La gestion des équipes exige le pouvoir administrateur actif ; les autres
+  // sous-onglets conservent leurs propres règles d'accès.
+  if(sub==='equipes'&&!isAdminModeActive()){
+    sub='planning';
+    btn=document.getElementById('astr-btn-planning');
+  }
   if(sub==='tel'&&!isAstreinteTelephoneDesktopAllowed()){
     showToast('L\u2019astreinte t\u00e9l\u00e9phonique est disponible uniquement sur un ordinateur.','warn');
     sub='planning';
@@ -2872,7 +2878,16 @@ function exportPiquets(){
 // ══════════════════════════════════════════════════════
 // ÉQUIPES — gestion admin
 // ══════════════════════════════════════════════════════
+function saveAstrGranularity(){
+  if(!isAdminModeActive())return;
+  const value=Number(document.getElementById('astr-granularity-global')?.value);
+  if(![15,30,60].includes(value))return;
+  ASTR_CONFIG.granularity=value;
+  if(CD())CD().astrConfig=ASTR_CONFIG;
+  saveData();rAstrDispo();
+}
 function saveDeadline(){
+  if(!isAdminModeActive())return;
   const day=parseInt(document.getElementById('dl-day').value);
   const time=document.getElementById('dl-time').value||'23:59';
   const [h,m]=time.split(':').map(Number);
@@ -2883,6 +2898,7 @@ function saveDeadline(){
   setTimeout(()=>saved.style.display='none',2000);
 }
 function saveDeadlinePiquet(){
+  if(!isAdminModeActive())return;
   const day=parseInt(document.getElementById('dlp-day').value);
   const time=document.getElementById('dlp-time').value||'18:00';
   const [h,m]=time.split(':').map(Number);
@@ -2983,12 +2999,21 @@ async function loadTeamAudit(){
   }
 }
 function rAstrEquipes(){
+  if(!isAdminModeActive()){
+    const list=document.getElementById('astr-equipes-list');
+    if(list)list.innerHTML='';
+    const audit=document.getElementById('astr-team-audit-list');
+    if(audit)audit.innerHTML='';
+    return;
+  }
   // Défense d'affichage : une ancienne configuration avec engins=null ne doit
   // jamais interrompre le rendu des équipes et des types de véhicules.
   if(!ASTR_CONFIG||typeof ASTR_CONFIG!=='object')ASTR_CONFIG={};
   if(!Array.isArray(ASTR_CONFIG.engins))ASTR_CONFIG.engins=_rcVehicleCatalogFromCaserneData(CD()||{});
   if(!ASTR_CONFIG.deadline)ASTR_CONFIG.deadline={dayOfWeek:5,hour:23,minute:59};
   if(!ASTR_CONFIG.deadlinePiquet)ASTR_CONFIG.deadlinePiquet={dayOfWeek:0,hour:18,minute:0};
+  const globalGranularity=document.getElementById('astr-granularity-global');
+  if(globalGranularity)globalGranularity.value=String([15,30,60].includes(Number(ASTR_CONFIG.granularity))?ASTR_CONFIG.granularity:60);
   // Initialiser les champs deadline
   const dlDay=document.getElementById('dl-day');
   const dlTime=document.getElementById('dl-time');
@@ -3094,10 +3119,12 @@ function rAstrEquipes(){
   }).join('');
 }
 function showAddEquipe(){
+  if(!isAdminModeActive())return;
   document.getElementById('astr-equipe-add').style.display=document.getElementById('astr-equipe-add').style.display==='none'?'block':'none';
 }
 let selEqColorVal='#3498DB';
 function selEqColor(el,color){
+  if(!isAdminModeActive())return;
   selEqColorVal=color;
   document.querySelectorAll('.eq-color-opt').forEach(e=>e.style.borderColor='transparent');
   el.style.borderColor='#333';
@@ -3133,6 +3160,7 @@ function delEquipe(id){
     showToast('Équipe conservée pour l’historique. Programmez plutôt une composition sans membre.','warn');return;
   }
   confirmModal('Supprimer cette équipe ?',async function(){
+    if(!isAdminModeActive())return;
     const index=EQUIPES.findIndex(function(eq){return equipeBelongsToCurrentCaserne(eq)&&eq.id===id;});
     if(index<0)return;
     if(typeof USE_RECORDS!=='undefined'&&USE_RECORDS&&typeof _rcMarkDeleted==='function'&&CURRENT_CASERNE_ID){
@@ -3144,6 +3172,7 @@ function delEquipe(id){
   });
 }
 function editEquipe(id){
+  if(!isAdminModeActive())return;
   const eq=getEquipeById(id,teamEditorWeek);if(!eq)return;
   const respOpts=sortByName(USERS).map(u=>`<option value="${u.l}"${u.l===eq.resp?' selected':''}>${fullNameAff(u)}</option>`).join('');
   const currentColor=/^#[0-9a-fA-F]{6}$/.test(eq.color||'')?eq.color:'#3498DB';
@@ -3191,6 +3220,7 @@ function saveEditEquipe(id){
   applyNavRights();
 }
 function addMembre(eqId){
+  if(!isAdminModeActive())return;
   const eq=getEquipeRecordById(eqId);if(!eq)return;
   const sel=document.getElementById('add-membre-sel-'+eqId);
   if(!sel||!sel.value)return;
@@ -3201,10 +3231,12 @@ function addMembre(eqId){
   teamCompositionChange(eqId,next=>{if(!next.membres.includes(login))next.membres.push(login);});
 }
 function removeMembre(eqId,login){
+  if(!isAdminModeActive())return;
   const eq=getEquipeRecordById(eqId);if(!eq)return;
   teamCompositionChange(eqId,next=>{next.membres=next.membres.filter(l=>l!==login);});
 }
 function addEngin(){
+  if(!isAdminModeActive())return;
   const inp=document.getElementById('new-engin');
   const val=inp.value.trim().toUpperCase();
   if(!val)return;
@@ -3220,6 +3252,7 @@ function addEngin(){
   saveData();rAstrEquipes();
 }
 function delEngin(idx){
+  if(!isAdminModeActive())return;
   ASTR_CONFIG.engins.splice(idx,1);
   if(CD())CD().astrConfig=ASTR_CONFIG;
   saveData();rAstrEquipes();
