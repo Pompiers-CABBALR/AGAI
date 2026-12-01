@@ -245,6 +245,12 @@ function indemnityPeriodBounds(year,month,records){
   const start=new Date(Date.parse(previousClose+'T00:00:00Z')+86400000).toISOString().slice(0,10);
   return {key:key,start:start,end:close,record:records[key]||null};
 }
+function showIndemnityCloseMonth(){
+  if(!isSuperAdmin())return;
+  const month=Number(document.getElementById('indem-month-to-close')?.value);
+  if(!Number.isInteger(month)||month<1||month>12)return;
+  stMois=month;rStats();
+}
 function indemnityPeriodRows(caserneId){
   if(!caserneId)return null;
   const cacheKey=indemnityPeriodCacheKey(caserneId,stAnnee);
@@ -516,20 +522,29 @@ function rStatsIndemnites(){
   const period=stMois>0?ST_MOIS[stMois-1]+' '+stAnnee:'Année '+stAnnee;
   const selectedBound=stMois>0?periodBounds[0]:null;
   const currentRecord=selectedBound&&selectedBound.record;
+  const closeGuide=stMois===0&&isSuperAdmin()
+    ?'<div style="background:#EFF6FF;border:2px solid #2563EB;border-radius:10px;padding:12px;margin-bottom:12px;font-size:12px;">'
+      +'<strong>Clôture des interventions pour les indemnités</strong>'
+      +'<div style="margin:5px 0 9px;">Choisissez le mois à clôturer pour cette caserne. Vous pourrez ensuite saisir la date de clôture et valider les montants. Seul le tableau des indemnités utilise cette date ; le registre mensuel ne change pas.</div>'
+      +'<div style="display:flex;gap:8px;align-items:end;flex-wrap:wrap;"><label>Mois de clôture <select id="indem-month-to-close" class="fi">'
+      +ST_MOIS.map(function(label,index){const month=index+1;return '<option value="'+month+'"'+(month===new Date().getMonth()+1?' selected':'')+'>'+escHtml(label)+' '+stAnnee+'</option>';}).join('')
+      +'</select></label><button class="btn pr" onclick="showIndemnityCloseMonth()">Choisir la date de clôture</button></div></div>'
+    :'';
   const periodStatus=selectedBound
-    ?'<div style="background:#F8FAFC;border:1px solid #CBD5E1;border-radius:9px;padding:10px;margin-bottom:12px;font-size:12px;">'
+    ?'<div style="background:#EFF6FF;border:2px solid #2563EB;border-radius:9px;padding:12px;margin-bottom:12px;font-size:12px;">'
+      +'<strong>Clôture des interventions pour les indemnités — '+escHtml(ST_MOIS[stMois-1])+' '+stAnnee+'</strong><div style="margin:5px 0 8px;">Les interventions après la date choisie seront reportées sur la période d’indemnités suivante, sans modifier le registre mensuel.</div>'
       +'<strong>Période d’indemnités : '+escHtml(selectedBound.start)+' → '+escHtml(selectedBound.end)+'</strong> · '
       +(currentRecord&&currentRecord.status==='validated'
         ?'Montants figés le '+escHtml(String(currentRecord.validated_at||'').slice(0,10))+' par '+escHtml(currentRecord.validated_by||'—')
         :currentRecord?'Date enregistrée · montants à valider':'Date par défaut (fin du mois) · non validée')
       +(isSuperAdmin()&&(!currentRecord||currentRecord.status!=='validated')
-        ?'<div style="display:flex;gap:8px;align-items:end;flex-wrap:wrap;margin-top:8px;"><label>Clôture <input id="indem-close-on" class="fi" type="date" min="'+escHtml(selectedBound.key+'-01')+'" max="'+escHtml(indemnityMonthEnd(stAnnee,stMois))+'" value="'+escHtml(selectedBound.end)+'"></label>'
+        ?'<div style="display:flex;gap:8px;align-items:end;flex-wrap:wrap;margin-top:8px;"><label>Date de clôture des indemnités <input id="indem-close-on" class="fi" type="date" min="'+escHtml(selectedBound.key+'-01')+'" max="'+escHtml(indemnityMonthEnd(stAnnee,stMois))+'" value="'+escHtml(selectedBound.end)+'"></label>'
           +'<button class="btn" onclick="saveIndemnityPeriodClose()">Enregistrer la date</button>'
           +(currentRecord?'<button class="btn pr" onclick="validateIndemnityPeriod()">Valider et figer les montants</button>':'')+'</div>':'')
       +'</div>'
     :'<div style="background:#F8FAFC;border:1px solid #CBD5E1;border-radius:9px;padding:10px;margin-bottom:12px;font-size:12px;">Total des douze périodes d’indemnités de '+stAnnee+' ; les périodes validées gardent leurs montants figés.</div>';
   return '<div style="background:#fff;border-radius:12px;padding:14px;"><div style="display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px;"><div style="font-size:16px;font-weight:700;">💶 Indemnités par agent — '+period+'</div><div style="font-size:11px;background:#FFF7ED;border:1px solid #FDBA74;border-radius:9px;padding:7px 10px;">Calcul actif depuis le 01/12/2025</div></div>'
-    +periodStatus+'<div class="indem-table-container"><table class="indem-table"><thead>'+groupedHeaders+headers+'</thead><tbody>'+bodyRows+'</tbody><tfoot>'+footer+'</tfoot></table></div><div id="indem-agent-daily-detail">'+indemnityAgentDailyDetailHTML(statsIndemnitySelectedLogin)+'</div></div>';
+    +closeGuide+periodStatus+'<div class="indem-table-container"><table class="indem-table"><thead>'+groupedHeaders+headers+'</thead><tbody>'+bodyRows+'</tbody><tfoot>'+footer+'</tfoot></table></div><div id="indem-agent-daily-detail">'+indemnityAgentDailyDetailHTML(statsIndemnitySelectedLogin)+'</div></div>';
 }
 
 function rStatsContent(){
