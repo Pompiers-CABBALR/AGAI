@@ -1326,10 +1326,15 @@ async function saResetIvs(cid){
   const allPilpIds=(d.pilpIvs||[]).map(function(iv){return iv.id;});
   d.ivs=[];d.pilpIvs=[];
   if(cid===CURRENT_CASERNE_ID){IVS=[];PILP_IVS=[];}
-  if(USE_RECORDS){_rcMarkDeleted(cid,'iv',allIvIds);_rcMarkDeleted(cid,'pilp',allPilpIds);}
+  let synced=true;
+  if(USE_RECORDS){
+    const ivSynced=await _rcMarkDeleted(cid,'iv',allIvIds);
+    const pilpSynced=await _rcMarkDeleted(cid,'pilp',allPilpIds);
+    synced=ivSynced&&pilpSynced;
+  }
   saveData();cM();
   saPostDeleteRefresh(cid);
-  showToast('Toutes les interventions ont été supprimées','success');
+  showToast(synced?'Toutes les interventions ont été supprimées':'Suppression en attente de synchronisation : ne videz pas les données locales',synced?'success':'warn');
 }
 
 function saPostDeleteRefresh(cid){
@@ -1406,9 +1411,14 @@ async function saConfirmDeleteIvs(cid){
   d.ivs=(d.ivs||[]).filter(function(iv){return !checked.includes(iv.id);});
   d.pilpIvs=(d.pilpIvs||[]).filter(function(iv){return !checked.includes(iv.id);});
   if(cid===CURRENT_CASERNE_ID){IVS=d.ivs;PILP_IVS=d.pilpIvs;}
-  if(USE_RECORDS){_rcMarkDeleted(cid,'iv',delIvs);_rcMarkDeleted(cid,'pilp',delPilp);}
+  let synced=true;
+  if(USE_RECORDS){
+    const ivSynced=await _rcMarkDeleted(cid,'iv',delIvs);
+    const pilpSynced=await _rcMarkDeleted(cid,'pilp',delPilp);
+    synced=ivSynced&&pilpSynced;
+  }
   saveData();cM();saPostDeleteRefresh(cid);
-  showToast(checked.length+' intervention(s) supprimée(s)','success');
+  showToast(synced?checked.length+' intervention(s) supprimée(s)':'Suppression en attente de synchronisation : ne videz pas les données locales',synced?'success':'warn');
 }
 
 function renderGlobalStats(){

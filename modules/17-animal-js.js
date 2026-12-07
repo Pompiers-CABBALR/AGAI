@@ -2164,8 +2164,12 @@ async function _rcReconcileOutboxWithRemote(remoteRows,durableRows){
   (remoteRows||[]).forEach(function(row){if(row&&row.id)remoteById[row.id]=row;});
   const acknowledged=[];
   (durableRows||[]).forEach(function(row){
-    if(!row||!row.id||row.deleted)return;
+    if(!row||!row.id)return;
     const remote=remoteById[row.id];
+    if(row.deleted){
+      if(remote&&remote.deleted&&remote.caserne===row.caserne&&remote.type===row.type)acknowledged.push(row.id);
+      return;
+    }
     if(remote&&!remote.deleted&&_rcSyncSignature(remote)===_rcSyncSignature(row)){
       acknowledged.push(row.id);_rcRememberCallReceipt(row);
     }
@@ -3398,9 +3402,9 @@ async function _rcPushRecords(records){
 // Envoie deleted=true à Supabase pour chaque id. À appeler AVANT de retirer
 // les éléments des listes locales, sinon la suppression ne se propage pas.
 async function _rcMarkDeleted(caserne, type, recordIds){
-  if(!USE_RECORDS) return; // en mode normal, rien à faire
-  if((PERSONNEL_SECURE_CIS05_PILOT||PERSONNEL_ONLINE_GATE)&&type==='login')return;
-  if(!recordIds || !recordIds.length) return;
+  if(!USE_RECORDS) return true; // en mode normal, rien à faire
+  if((PERSONNEL_SECURE_CIS05_PILOT||PERSONNEL_ONLINE_GATE)&&type==='login')return true;
+  if(!recordIds || !recordIds.length) return true;
   const rows=recordIds.map(function(rid){
     return {id:_rcId(caserne,type,rid),caserne:caserne,type:type,data:{id:rid,_deleted:true},deleted:true};
   });
@@ -3432,15 +3436,17 @@ async function _rcMarkDeleted(caserne, type, recordIds){
       _rcLastSyncError='';
       _jbSetStatus('pending');
       _rcScheduleRetry();
-      return;
+      return false;
     }
     _jbSetStatus(_rcPendingDirty.size?'pending':'ok');
+    return true;
   } catch(e){
     console.warn('[AGAI][RC] MarkDeleted error:', e);
     _rcLastSyncError='Suppression — '+String(e&&e.message||e||'Erreur inconnue');
     _jbSetStatus('error');
     _rcScheduleRetry();
     showToast('Erreur lors de la suppression (sync)','error');
+    return false;
   }
 }
 
@@ -3571,7 +3577,8 @@ async function _rcSendAtomicOperationalRow(row,currentUser){
       if(result&&result.data&&typeof result.data==='object'){
         confirmedData=result.data;
         row.data=result.data;
-        applyReceiptWithoutErasingLaterEdit(result.data);
+        // Une suppression confirmée ne doit jamais recréer la fiche localement.
+        if(!row.deleted)applyReceiptWithoutErasingLaterEdit(result.data);
       }
     }catch(error){}
     if(needsReportReceipt){
@@ -3724,8 +3731,41 @@ async function _rcSendRowsWithIsolation(rows,currentUser){
     if(!detail)try{detail=String(await resp.text()||'').replace(/\s+/g,' ').slice(0,180);}catch(readError){}
     failures.push({row:group[0],status:resp.status||0,detail:detail});
   }
-  const atomicRows=(rows||[]).filter(function(row){return row&&row._atomicEligible&&(row.type==='iv'||row.type==='pilp');});
-  const standardRows=(rows||[]).filter(function(row){return !atomicRows.includes(row);});
+  // Les anciennes versions ont laissé des pierres tombales d'intervention dans
+  // la file durable. Récupérer la fiche et ses révisions AVANT le RPC ; ne
+  // jamais envoyer une suppression opérationnelle par l'upsert REST standard.
+  const resolvedDeletes=new Set();
+  if(PERSONNEL_ONLINE_GATE){
+    for(const row of rows||[]){
+      if(!row||!row.deleted||(row.type!=='iv'&&row.type!=='pilp'))continue;
+      resolvedDeletes.add(row);
+      let response;
+      try{response=await _agaiFetchWithTimeout(RC_REST+'?id=eq.'+encodeURIComponent(row.id)+'&select=id,caserne,type,data,deleted&limit=1',{headers:_sbHeaders},45000);}
+      catch(error){failures.push({row:row,status:0,detail:String(error&&error.message||error)});continue;}
+      if(!response.ok){failures.push({row:row,status:response.status||0,detail:'AGAI_DELETE_PREFLIGHT_FAILED'});continue;}
+      let remote;
+      try{remote=(await response.json()||[])[0];}
+      catch(error){failures.push({row:row,status:0,detail:'AGAI_DELETE_PREFLIGHT_INVALID'});continue;}
+      if(!remote||remote.id!==row.id||remote.caserne!==row.caserne||remote.type!==row.type){
+        failures.push({row:row,status:409,detail:'AGAI_DELETE_TARGET_NOT_VISIBLE'});continue;
+      }
+      if(remote.deleted){succeeded.push(row);continue;}
+      if(!remote.data||remote.data.id!==row.data.id){
+        failures.push({row:row,status:409,detail:'AGAI_DELETE_TARGET_MISMATCH'});continue;
+      }
+      if(remote.data.s==='terminee'&&(Number(remote.data._numCaserne)>0||Number(remote.data._numMois)>0)){
+        failures.push({row:row,status:409,detail:'AGAI_DELETE_NUMBERED_RECORD_REQUIRES_REVIEW'});continue;
+      }
+      row.data=remote.data;
+      row._atomicEligible=true;
+      row._expectedStatusRevision=Number(remote.data._statusRevision)||0;
+      row._expectedRecordRevision=Number(remote.data._serverRevision)||0;
+      row._atomicActionId='delete-'+row.id;
+    }
+  }
+  const sendable=(rows||[]).filter(function(row){return !resolvedDeletes.has(row)||row._atomicEligible;});
+  const atomicRows=sendable.filter(function(row){return row&&row._atomicEligible&&(row.type==='iv'||row.type==='pilp');});
+  const standardRows=sendable.filter(function(row){return !atomicRows.includes(row);});
   const teamPiquetRows=standardRows.filter(function(row){
     return row&&row.type==='config'&&PERSONNEL_ONLINE_GATE
       &&!_rcCanWriteFullStationConfig();
