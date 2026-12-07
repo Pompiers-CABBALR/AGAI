@@ -39,7 +39,7 @@ assert.match(read('modules/17-animal-js.js'), /PERSONNEL_ONLINE_GATE\?'agai_atom
 for (const file of ['modules/17-animal-js.js', 'app.js']) {
   const source = read(file);
   assert.match(source, /if\(!PERSONNEL_SECURE_CIS05_PILOT&&!PERSONNEL_ONLINE_GATE\)return rows;/);
-  assert.match(source, /if\(\(PERSONNEL_SECURE_CIS05_PILOT\|\|PERSONNEL_ONLINE_GATE\)&&type==='login'\)return;/);
+  assert.match(source, /if\(\(PERSONNEL_SECURE_CIS05_PILOT\|\|PERSONNEL_ONLINE_GATE\)&&type==='login'\)return true;/);
   assert.doesNotMatch(source, /loginRetention\.removed\.length&&GLOBAL_ROLE==='superadmin'&&!PERSONNEL_SECURE_CIS05_PILOT/);
   const start = source.indexOf('async function _rcDiscardPilotLoginTombstones(');
   const end = source.indexOf('async function _rcReconcileOutboxWithRemote(', start);
