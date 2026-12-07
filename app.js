@@ -21642,7 +21642,7 @@ function exportAdminMonthlyExcel(){
 //   2. Si oui → un bandeau invite l'utilisateur à recharger (il garde la main).
 //   3. Le rechargement reste toujours manuel afin de ne jamais interrompre
 //      un départ, une intervention ou une consultation opérationnelle.
-const APP_VERSION='V202612_0004';
+const APP_VERSION='V202612_0005';
 const _VER_CHECK_MS=2*60*1000;      // contrôle toutes les 2 minutes
 let _verNouvelle=null;              // version détectée en ligne
 let _verReloading=false;
@@ -27283,6 +27283,23 @@ async function _rcSendAtomicOperationalRow(row,currentUser){
 async function _rcResolveAtomicRejection(failure){
   const row=failure&&failure.row,detail=String(failure&&failure.detail||'');
   if(!row||!row._atomicEligible||!/AGAI_[A-Z_]+/.test(detail))return false;
+  if(/AGAI_PURGED_RECORD/.test(detail)){
+    // Une suppression physique décidée en Maintenance est définitive. Une
+    // ancienne copie hors ligne ne doit ni la recréer ni bloquer la synchro.
+    const station=CASERNE_DATA[row.caserne];
+    if(station){
+      const field=row.type==='pilp'?'pilpIvs':'ivs';
+      station[field]=(station[field]||[]).filter(function(iv){return iv&&iv.id!==row.data.id;});
+      if(row.caserne===CURRENT_CASERNE_ID)syncCaserneContext();
+    }
+    _rcPendingDirty.delete(row.id);
+    await _rcOutboxDelete([row.id]);
+    _rcClearDeferred([row.id]);
+    _rcPersistPendingDirty();
+    _rcRequestRealtimePull(0);
+    showToast('Cette intervention d’essai a été supprimée en Maintenance. La copie locale a été retirée.','warn');
+    return true;
+  }
   if(/AGAI_(?:RECORD_)?REVISION_CONFLICT|AGAI_STALE_STATUS_REVISION|AGAI_STATUS_REVISION_REQUIRED/.test(detail)){
     showToast('Conflit entre appareils : votre saisie reste sur cet appareil, sans écraser la fiche distante. Contactez un administrateur.','error',10000);
     return false;
@@ -27408,6 +27425,15 @@ async function _rcSendRowsWithIsolation(rows,currentUser){
       let remote;
       try{remote=(await response.json()||[])[0];}
       catch(error){failures.push({row:row,status:0,detail:'AGAI_DELETE_PREFLIGHT_INVALID'});continue;}
+      if(!remote&&row.deleted){
+        // Ne pas acquitter sur la seule absence (la RLS peut aussi masquer la
+        // fiche). Le RPC confirme l'identifiant purgé, sinon la file reste sûre.
+        row._atomicEligible=true;
+        row._expectedStatusRevision=0;
+        row._expectedRecordRevision=0;
+        row._atomicActionId='delete-'+row.id;
+        continue;
+      }
       if(!remote||remote.id!==row.id||remote.caserne!==row.caserne||remote.type!==row.type){
         failures.push({row:row,status:409,detail:'AGAI_DELETE_TARGET_NOT_VISIBLE'});continue;
       }

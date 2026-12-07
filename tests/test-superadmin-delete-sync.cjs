@@ -12,8 +12,15 @@ function extract(from, to) {
 const sendSource = extract('async function _rcSendRowsWithIsolation(', 'async function _rcPush(');
 const reconcileSource = extract('async function _rcReconcileOutboxWithRemote(', 'async function _rcFetchRemoteRowsForPending(');
 const atomicSource = extract('async function _rcSendAtomicOperationalRow(', 'async function _rcResolveAtomicRejection(');
+const rejectedSource = extract('async function _rcResolveAtomicRejection(', 'async function _rcSendRowsWithIsolation(');
+const purgeGuardSql = fs.readFileSync(path.join(__dirname, '../supabase/migrations/20261207191307_guard_controlled_operational_purge.sql'), 'utf8');
+const purgeRpcSql = fs.readFileSync(path.join(__dirname, '../supabase/migrations/20261207192154_guard_purged_operational_rpc.sql'), 'utf8');
 
 async function main() {
+  assert.match(purgeGuardSql, /purged_operational_record_ids[\s\S]*enable row level security/i);
+  assert.match(purgeGuardSql, /revoke all on agai_private\.purged_operational_record_ids from public, anon, authenticated/i);
+  assert.match(purgeGuardSql, /before insert on public\.records/i);
+  assert.match(purgeRpcSql, /if exists \(select 1 from agai_private\.purged_operational_record_ids[\s\S]*AGAI_PURGED_RECORD/i);
   const original = { id: 'test-intervention', s: 'en-attente', _statusRevision: 0, _serverRevision: 1 };
   const id = 'STATION_A__iv__' + original.id;
   const tombstone = { id, caserne: 'STATION_A', type: 'iv', data: { id: original.id, _deleted: true }, deleted: true };
@@ -45,6 +52,15 @@ async function main() {
   assert.equal(protectedResult.succeeded.length, 0);
   assert.match(protectedResult.failures[0].detail, /NUMBERED_RECORD/);
 
+  context._agaiFetchWithTimeout = async () => ({ ok: true, json: async () => [] });
+  const physicallyGone = await context.send([{ id, caserne: 'STATION_A', type: 'iv', data: { id: original.id }, deleted: true }], 'superadmin');
+  assert.equal(physicallyGone.succeeded.length, 1, 'une suppression douce en file est acquittée après confirmation RPC');
+  assert.equal(physicallyGone.failures.length, 0);
+  context._rcSendAtomicOperationalRow = async () => ({ ok:false, status:409, detail:'AGAI_DELETE_TARGET_MISMATCH' });
+  const hiddenByRls = await context.send([{ id, caserne:'STATION_A', type:'iv', data:{ id:original.id }, deleted:true }], 'superadmin');
+  assert.equal(hiddenByRls.succeeded.length, 0, 'une fiche simplement invisible ne doit pas être acquittée');
+  assert.match(hiddenByRls.failures[0].detail, /TARGET_MISMATCH/);
+
   const pending = new Set([id]);
   const removed = [];
   const reconciliation = {
@@ -68,6 +84,22 @@ async function main() {
   const receipt = await atomic.atomic({ id, caserne: 'STATION_A', type: 'iv', data: original, deleted: true }, 'superadmin');
   assert.equal(receipt.ok, true);
   assert.equal(restored, false, 'le reçu de suppression ne ressuscite pas la fiche locale');
+
+  const purgedPending = new Set([id]);
+  const localStation = { ivs: [{ id: original.id }], pilpIvs: [] };
+  const purgedOutbox = [];
+  const rejected = {
+    CASERNE_DATA: { STATION_A: localStation }, CURRENT_CASERNE_ID: 'STATION_A',
+    _rcPendingDirty: purgedPending, _rcOutboxDelete: async ids => purgedOutbox.push(...ids),
+    _rcClearDeferred: () => {}, _rcPersistPendingDirty: () => {},
+    _rcRequestRealtimePull: () => {}, syncCaserneContext: () => {}, showToast: () => {},
+  };
+  vm.runInNewContext(rejectedSource + '\nglobalThis.resolve=_rcResolveAtomicRejection;', rejected);
+  const handled = await rejected.resolve({ row: { id, caserne:'STATION_A', type:'iv', data:{ id:original.id }, _atomicEligible:true }, detail:'AGAI_PURGED_RECORD' });
+  assert.equal(handled, true);
+  assert.equal(localStation.ivs.length, 0, 'la vieille fiche est retirée localement');
+  assert.equal(purgedPending.has(id), false, 'la file de synchronisation est débloquée');
+  assert.deepEqual(purgedOutbox, [id]);
 }
 
 main().then(() => console.log('Suppressions SA : file, RPC, reprise et non-résurrection vérifiés.'))
