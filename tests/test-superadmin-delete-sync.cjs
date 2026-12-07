@@ -13,8 +13,14 @@ const sendSource = extract('async function _rcSendRowsWithIsolation(', 'async fu
 const reconcileSource = extract('async function _rcReconcileOutboxWithRemote(', 'async function _rcFetchRemoteRowsForPending(');
 const atomicSource = extract('async function _rcSendAtomicOperationalRow(', 'async function _rcResolveAtomicRejection(');
 const rejectedSource = extract('async function _rcResolveAtomicRejection(', 'async function _rcSendRowsWithIsolation(');
+const purgeGuardSql = fs.readFileSync(path.join(__dirname, '../supabase/migrations/20261207191307_guard_controlled_operational_purge.sql'), 'utf8');
+const purgeRpcSql = fs.readFileSync(path.join(__dirname, '../supabase/migrations/20261207192154_guard_purged_operational_rpc.sql'), 'utf8');
 
 async function main() {
+  assert.match(purgeGuardSql, /purged_operational_record_ids[\s\S]*enable row level security/i);
+  assert.match(purgeGuardSql, /revoke all on agai_private\.purged_operational_record_ids from public, anon, authenticated/i);
+  assert.match(purgeGuardSql, /before insert on public\.records/i);
+  assert.match(purgeRpcSql, /if exists \(select 1 from agai_private\.purged_operational_record_ids[\s\S]*AGAI_PURGED_RECORD/i);
   const original = { id: 'test-intervention', s: 'en-attente', _statusRevision: 0, _serverRevision: 1 };
   const id = 'STATION_A__iv__' + original.id;
   const tombstone = { id, caserne: 'STATION_A', type: 'iv', data: { id: original.id, _deleted: true }, deleted: true };
