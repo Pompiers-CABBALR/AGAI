@@ -1407,7 +1407,7 @@ function renderGlobalStats(){
   const annee=new Date().getFullYear();
   const mois=new Date().getMonth()+1;
   const moisStr=annee+'-'+String(mois).padStart(2,'0');
-  const globalCasernes=OP_CASERNES();
+  const globalCasernes=sortedCasernesForDisplay(CASERNES);
   const rows=globalCasernes.map(c=>{
     const d=CASERNE_DATA[c.id]||{ivs:[]};
     const ivs=(d.ivs||[]).filter(iv=>!iv._isPilip&&isInterventionComptabilisee(iv));

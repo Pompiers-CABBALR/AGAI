@@ -4293,7 +4293,7 @@ function renderGlobalStats(){
   const annee=new Date().getFullYear();
   const mois=new Date().getMonth()+1;
   const moisStr=annee+'-'+String(mois).padStart(2,'0');
-  const globalCasernes=OP_CASERNES();
+  const globalCasernes=sortedCasernesForDisplay(CASERNES);
   const rows=globalCasernes.map(c=>{
     const d=CASERNE_DATA[c.id]||{ivs:[]};
     const ivs=(d.ivs||[]).filter(iv=>!iv._isPilip&&isInterventionComptabilisee(iv));
@@ -21575,7 +21575,7 @@ function exportAdminMonthlyExcel(){
 //   2. Si oui → un bandeau invite l'utilisateur à recharger (il garde la main).
 //   3. Le rechargement reste toujours manuel afin de ne jamais interrompre
 //      un départ, une intervention ou une consultation opérationnelle.
-const APP_VERSION='V202612_0006';
+const APP_VERSION='V202612_0007';
 const _VER_CHECK_MS=2*60*1000;      // contrôle toutes les 2 minutes
 let _verNouvelle=null;              // version détectée en ligne
 let _verReloading=false;
