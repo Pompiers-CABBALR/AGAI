@@ -1044,8 +1044,8 @@ function _applyDataObject(data){
     const index=target.findIndex(function(iv){return iv&&iv.id===activeReportId;});
     if(index>=0)target[index]=activeReportSnapshot;else target.push(activeReportSnapshot);
   }
-  if(data.NAT&&data.NAT.length){NAT.length=0;data.NAT.forEach(n=>NAT.push(n));}
-  if(data.ACT_TYPES&&data.ACT_TYPES.length){ACT_TYPES.length=0;data.ACT_TYPES.forEach(a=>ACT_TYPES.push(a));}
+  if(Array.isArray(data.NAT)){NAT.length=0;data.NAT.forEach(n=>NAT.push(n));}
+  if(Array.isArray(data.ACT_TYPES)){ACT_TYPES.length=0;data.ACT_TYPES.forEach(a=>ACT_TYPES.push(a));}
   const normalizedActTypes=[],normalizedActLabels=new Set();
   ACT_TYPES.forEach(a=>{
     a.l=normalizeAdminExpenseType(a.l);
@@ -1062,9 +1062,9 @@ function _applyDataObject(data){
       }
     });
   });
-  if(data.REPORT_TYPES&&data.REPORT_TYPES.length){REPORT_TYPES.length=0;data.REPORT_TYPES.forEach(r=>REPORT_TYPES.push(r));}
+  if(Array.isArray(data.REPORT_TYPES)){REPORT_TYPES.length=0;data.REPORT_TYPES.forEach(r=>REPORT_TYPES.push(r));}
   if(data.ENGIN_TYPES&&data.ENGIN_TYPES.length){ENGIN_TYPES.length=0;data.ENGIN_TYPES.forEach(t=>ENGIN_TYPES.push(t));}
-  if(data.COM&&data.COM.length){COM.length=0;data.COM.forEach(c=>COM.push(c));}
+  if(Array.isArray(data.COM)){COM.length=0;data.COM.forEach(c=>COM.push(c));}
   if(data.APL_COUNTER)Object.assign(APL_COUNTER,data.APL_COUNTER);
   if(data.INT_GLOBAL_COUNTER)Object.assign(INT_GLOBAL_COUNTER,data.INT_GLOBAL_COUNTER);
   if(data.INT_CAS_COUNTER)Object.assign(INT_CAS_COUNTER,data.INT_CAS_COUNTER);
