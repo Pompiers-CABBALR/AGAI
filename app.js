@@ -4930,6 +4930,8 @@ async function saveAdminCaserne(cid,adminLogin){
 // ── Référentiel Communes + Natures ──
 function showReferentiel(initialTab){
   const body=document.getElementById('gv-body');
+  const today=new Date();
+  const localToday=new Date(today.getTime()-today.getTimezoneOffset()*60000).toISOString().slice(0,10);
   body.innerHTML=`
     <div style="display:flex;align-items:center;gap:10px;margin-bottom:16px;flex-wrap:wrap;">
       <button class="btn sm" onclick="renderSuperAdmin()">← Retour</button>
@@ -4940,7 +4942,13 @@ function showReferentiel(initialTab){
         <button id="ref-btn-activites" class="btn" onclick="showRefTab('activites',this)">📋 Activités de service</button>
         <button id="ref-btn-rapports" class="btn" onclick="showRefTab('rapports',this)">📄 Rapports</button>
         <button id="ref-btn-taux" class="btn" onclick="showRefTab('taux',this)">📊 Taux</button>
+        <button id="ref-btn-historique" class="btn" onclick="showRefTab('historique',this)">🕘 Historique</button>
       </div>
+    </div>
+    <div style="background:#fff;border:1px solid var(--brd);border-radius:10px;padding:10px 12px;margin-bottom:12px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:12px;">
+      <label for="ref-effective-date" style="font-weight:700;">Date de mise en place des changements</label>
+      <input id="ref-effective-date" class="fi" type="date" value="${localToday}" min="${localToday}" style="width:170px;"/>
+      <span style="color:var(--t2);">Une date future programme le changement ; les valeurs actuelles restent actives jusque-là.</span>
     </div>
     <div id="ref-body"></div>`;
   const tab=initialTab||'communes';
@@ -4954,6 +4962,93 @@ function showRefTab(tab,btn){
   else if(tab==='activites')renderRefActivites();
   else if(tab==='rapports')renderRefRapports();
   else if(tab==='taux')renderRefTaux();
+  else if(tab==='historique')renderRefHistorique();
+}
+function refArray(kind){return ({COM:COM,NAT:NAT,ACT_TYPES:ACT_TYPES,REPORT_TYPES:REPORT_TYPES})[kind];}
+function refRenderKind(kind){
+  if(kind==='COM')renderRefCommunes();
+  else if(kind==='NAT')renderRefNatures();
+  else if(kind==='ACT_TYPES')renderRefActivites();
+  else if(kind==='REPORT_TYPES')renderRefRapports();
+}
+async function submitReferenceChange(kind,before,after){
+  if(!isSuperAdmin())return false;
+  if(before&&after&&JSON.stringify(before)===JSON.stringify(after))return true;
+  const dateInput=document.getElementById('ref-effective-date');
+  const effectiveDate=dateInput&&dateInput.value;
+  if(!effectiveDate){showToast('Choisissez une date de mise en place.','error');return false;}
+  const token=typeof _agaiAuthAccessToken==='function'?_agaiAuthAccessToken():'';
+  if(!token){showToast('Connexion superadmin requise.','error');return false;}
+  try{
+    const response=await _agaiAuthFetchWithTimeout(SB_URL.replace(/\/$/,'')+'/rest/v1/rpc/agai_schedule_reference_change',{
+      method:'POST',headers:{apikey:SB_KEY,Authorization:'Bearer '+token,'Content-Type':'application/json'},
+      body:JSON.stringify({p_kind:kind,p_before:before,p_after:after,p_effective_date:effectiveDate})
+    },15000);
+    if(!response.ok){
+      const detail=await response.text().catch(function(){return '';});
+      if(/AGAI_REFERENCE_CONFLICT/.test(detail))throw new Error('Le référentiel a changé depuis votre affichage. Vérifiez la liste avant de réessayer.');
+      if(/AGAI_REFERENCE_DUPLICATE/.test(detail))throw new Error('Cette entrée existe déjà dans le référentiel.');
+      throw new Error('Changement non enregistré sur le serveur ('+response.status+').');
+    }
+    const result=await response.json();
+    if(!result||!result.id)throw new Error('Confirmation serveur incomplète.');
+    if(result.status==='applied'){
+      const current=refArray(kind);
+      if(!Array.isArray(result.values))throw new Error('Liste mise à jour, mais réponse serveur incomplète : actualisez le référentiel.');
+      current.length=0;result.values.forEach(function(item){current.push(item);});
+      if(typeof _writeLocalCache==='function')_writeLocalCache(_buildDataObject());
+      refRenderKind(kind);
+      showToast('Changement appliqué et historisé.','success');
+    }else{
+      refRenderKind(kind);
+      showToast('Changement programmé pour le '+new Date(effectiveDate+'T12:00:00').toLocaleDateString('fr-FR')+'.','success');
+    }
+    return true;
+  }catch(error){showToast(error&&error.message||'Enregistrement impossible.','error');return false;}
+}
+async function renderRefHistorique(){
+  const body=document.getElementById('ref-body');
+  body.innerHTML='<div style="background:#fff;border-radius:12px;padding:16px;">Chargement de l’historique…</div>';
+  const token=typeof _agaiAuthAccessToken==='function'?_agaiAuthAccessToken():'';
+  if(!token){body.textContent='Connexion superadmin requise pour consulter l’historique.';return;}
+  try{
+    const url=SB_URL.replace(/\/$/,'')+'/rest/v1/agai_reference_changes?select=id,kind,before_value,after_value,effective_date,requested_at,requested_by,applied_at,status,error_code&order=requested_at.desc,id.desc&limit=200';
+    const response=await _agaiAuthFetchWithTimeout(url,{headers:{apikey:SB_KEY,Authorization:'Bearer '+token}},15000);
+    if(!response.ok)throw new Error('Historique indisponible ('+response.status+').');
+    const rows=await response.json();
+    const kindNames={COM:'Commune',NAT:'Nature',ACT_TYPES:'Activité',REPORT_TYPES:'Rapport'};
+    const label=function(value,kind){return value&&String(value[kind==='COM'?'nom':kind==='REPORT_TYPES'?'l':'l']||'')||'—';};
+    body.innerHTML='<div style="background:#fff;border-radius:12px;padding:16px;">'
+      +'<div style="font-weight:700;margin-bottom:8px;">Historique des référentiels</div>'
+      +'<div style="font-size:12px;color:var(--t2);margin-bottom:12px;">Date d’effet, auteur et anciennes valeurs conservés sur le serveur. Les données antérieures à cet historique n’ont pas de date d’origine vérifiable.</div>'
+      +(rows.length?rows.map(function(row){
+        const action=!row.before_value?'Ajout':!row.after_value?'Suppression':'Modification';
+        const before=label(row.before_value,row.kind),after=label(row.after_value,row.kind);
+        const state={planned:'Programmé',applied:'Appliqué',conflict:'À vérifier',cancelled:'Annulé'}[row.status]||row.status;
+        const detail=row.before_value&&row.after_value&&JSON.stringify(row.before_value)!==JSON.stringify(row.after_value)
+          ?'<div style="color:var(--t2);font-size:11px;overflow-wrap:anywhere;">Avant : '+escHtml(JSON.stringify(row.before_value))+'<br>Après : '+escHtml(JSON.stringify(row.after_value))+'</div>':'';
+        return '<div style="border-top:1px solid var(--brd);padding:10px 0;font-size:12px;">'
+          +'<strong>'+escHtml(kindNames[row.kind]||row.kind)+' — '+escHtml(action)+'</strong> · '+escHtml(before)
+          +(row.before_value&&row.after_value?' → '+escHtml(after):!row.before_value?' → '+escHtml(after):'')
+          +'<div style="margin-top:4px;">Effet : '+escHtml(new Date(row.effective_date+'T12:00:00').toLocaleDateString('fr-FR'))
+          +' · '+escHtml(state)+' · demandé par '+escHtml(row.requested_by||'—')
+          +' le '+escHtml(new Date(row.requested_at).toLocaleString('fr-FR'))+'</div>'
+          +detail+(row.status==='planned'?'<button class="btn sm" style="margin-top:6px;" onclick="cancelReferenceChange('+Number(row.id)+')">Annuler la programmation</button>':'')
+          +'</div>';
+      }).join(''):'<p style="font-size:12px;color:var(--t2);">Aucun changement enregistré depuis l’activation de l’historique.</p>')
+      +'</div>';
+  }catch(error){body.textContent=error&&error.message||'Historique indisponible.';}
+}
+async function cancelReferenceChange(id){
+  if(!isSuperAdmin())return;
+  const token=typeof _agaiAuthAccessToken==='function'?_agaiAuthAccessToken():'';
+  if(!token)return;
+  const response=await _agaiAuthFetchWithTimeout(SB_URL.replace(/\/$/,'')+'/rest/v1/rpc/agai_cancel_reference_change',{
+    method:'POST',headers:{apikey:SB_KEY,Authorization:'Bearer '+token,'Content-Type':'application/json'},
+    body:JSON.stringify({p_id:id})
+  },15000).catch(function(){return null;});
+  if(!response||!response.ok||await response.json()!==true){showToast('Annulation non confirmée par le serveur.','error');return;}
+  renderRefHistorique();showToast('Changement programmé annulé.','success');
 }
 function renderRefCommunes(){
   const coms=COM.map(c=>typeof c==='string'?{nom:c,secteur:''}:c);
@@ -4989,25 +5084,39 @@ function renderRefCommunes(){
       ${vis.length<coms.length?`<div style="font-size:11px;color:var(--t2);margin-top:8px;">${vis.length}/${coms.length} communes aff.</div>`:''}
     </div>`;
 }
-function updateComNom(i,v){v=v.trim();if(!v)return;if(typeof COM[i]==='string')COM[i]=v;else COM[i].nom=v;}
-function updateComSecteur(i,v){if(typeof COM[i]==='string')COM[i]={nom:COM[i],secteur:v};else COM[i].secteur=v;}
-function addCommune(){
+async function updateComNom(i,v){
+  const before=COM[i];v=String(v||'').trim();
+  if(!before||!v){renderRefCommunes();return;}
+  await submitReferenceChange('COM',typeof before==='string'?{nom:before,secteur:''}:before,
+    Object.assign({},typeof before==='string'?{nom:before,secteur:''}:before,{nom:v}));
+  renderRefCommunes();
+}
+async function updateComSecteur(i,v){
+  const before=COM[i];if(!before){renderRefCommunes();return;}
+  await submitReferenceChange('COM',typeof before==='string'?{nom:before,secteur:''}:before,
+    Object.assign({},typeof before==='string'?{nom:before,secteur:''}:before,{secteur:v}));
+  renderRefCommunes();
+}
+async function addCommune(){
   const nom=document.getElementById('new-com-nom').value.trim();
   const sec=document.getElementById('new-com-sec').value;
   if(!nom)return;
-  if(!COM.find(c=>(typeof c==='string'?c:c.nom)===nom)){COM.push({nom,secteur:sec});COM.sort((a,b)=>(typeof a==='string'?a:a.nom).localeCompare(typeof b==='string'?b:b.nom,'fr'));}
-  document.getElementById('new-com-nom').value='';
+  if(COM.some(c=>(typeof c==='string'?c:c.nom).toLocaleLowerCase('fr')===nom.toLocaleLowerCase('fr'))){showToast('Cette commune existe déjà.','info');return;}
+  await submitReferenceChange('COM',null,{nom,secteur:sec});
   renderRefCommunes();
 }
-function delCommune(i){confirmModal('Supprimer cette commune ?',function(){COM.splice(i,1);renderRefCommunes();});}
+function delCommune(i){confirmModal('Supprimer cette commune ?',async function(){
+  const item=COM[i];if(item)await submitReferenceChange('COM',typeof item==='string'?{nom:item,secteur:''}:item,null);
+  renderRefCommunes();
+});}
 function renderRefNatures(){
   const grps=['⭐ Prioritaires','Secours','Feux','Risques','Opérations diverses'];
   const fg=window._rfnf||'Tous';
   const vis=fg==='Tous'?NAT:NAT.filter(n=>n.g===fg);
   const rows=vis.map(n=>{const ri=NAT.indexOf(n);return `<tr style="border-bottom:1px solid #f0f0f0;">
-    <td style="padding:5px 8px;text-align:center;"><input type="text" value="${n.i}" style="width:44px;padding:3px 5px;border:1px solid var(--brd);border-radius:5px;font-size:15px;text-align:center;" onchange="NAT[${ri}].i=this.value"/></td>
-    <td style="padding:5px 8px;"><input type="text" value="${n.l.replace(/"/g,'&quot;')}" style="width:100%;padding:3px 7px;border:1px solid var(--brd);border-radius:5px;font-size:12px;font-weight:500;" onchange="NAT[${ri}].l=this.value.trim()||NAT[${ri}].l"/></td>
-    <td style="padding:5px 8px;"><select style="padding:3px 6px;border:1px solid var(--brd);border-radius:5px;font-size:11px;width:100%;" onchange="NAT[${ri}].g=this.value">${grps.map(g=>`<option value="${g}"${g===n.g?' selected':''}>  ${g}</option>`).join('')}</select></td>
+    <td style="padding:5px 8px;text-align:center;"><input type="text" value="${escHtml(n.i)}" style="width:44px;padding:3px 5px;border:1px solid var(--brd);border-radius:5px;font-size:15px;text-align:center;" onchange="updateRefNature(${ri},'i',this.value)"/></td>
+    <td style="padding:5px 8px;"><input type="text" value="${escHtml(n.l)}" style="width:100%;padding:3px 7px;border:1px solid var(--brd);border-radius:5px;font-size:12px;font-weight:500;" onchange="updateRefNature(${ri},'l',this.value)"/></td>
+    <td style="padding:5px 8px;"><select style="padding:3px 6px;border:1px solid var(--brd);border-radius:5px;font-size:11px;width:100%;" onchange="updateRefNature(${ri},'g',this.value)">${grps.map(g=>`<option value="${g}"${g===n.g?' selected':''}>  ${g}</option>`).join('')}</select></td>
     <td style="padding:5px 6px;text-align:center;"><button class="btn sm" style="font-size:10px;color:#E24B4A;" onclick="delNature(${ri})">&#x2715;</button></td>
   </tr>`;}).join('');
   const gOpts=['Tous',...grps].map(g=>`<option value="${g}"${g===fg?' selected':''}>  ${g==='Tous'?'Tous les groupes':g}</option>`).join('');
@@ -5033,15 +5142,24 @@ function renderRefNatures(){
       </table></div>
     </div>`;
 }
-function addNature(){
+async function updateRefNature(index,field,value){
+  const before=NAT[index],next=String(value||'').trim();
+  if(!before||!next){renderRefNatures();return;}
+  await submitReferenceChange('NAT',before,Object.assign({},before,{[field]:next}));
+  renderRefNatures();
+}
+async function addNature(){
   const l=document.getElementById('new-nat-nom').value.trim();
   const i=document.getElementById('new-nat-ico').value.trim()||'&#128203;';
   const g=document.getElementById('new-nat-grp').value;
-  if(!l)return;if(!NAT.find(n=>n.l===l))NAT.push({l,i,g});
-  document.getElementById('new-nat-nom').value='';document.getElementById('new-nat-ico').value='';
+  if(!l)return;
+  await submitReferenceChange('NAT',null,{l,i,g});
   renderRefNatures();
 }
-function delNature(i){confirmModal('Supprimer cette nature ?',function(){NAT.splice(i,1);renderRefNatures();});}
+function delNature(i){confirmModal('Supprimer cette nature ?',async function(){
+  if(NAT[i])await submitReferenceChange('NAT',NAT[i],null);
+  renderRefNatures();
+});}
 
 // ── Référentiel Activités de service ──
 function actIconOptions(selected){
@@ -5081,32 +5199,29 @@ function renderRefActivites(){
       </table></div>
     </div>`;
 }
-function updateActType(index,field,value){
+async function updateActType(index,field,value){
   const item=ACT_TYPES[index];if(!item)return;
   const next=String(value||'').trim();
-  if(field==='l'){if(!next){renderRefActivites();return;}item.l=next;}
-  else if(field==='i')item.i=next||'\uD83D\uDCCB';
-  else if(field==='cat')item.cat=ACT_CATEGORIES.includes(next)?next:'Activit\u00e9s de service';
-  if(typeof _jbEditLock!=='undefined')_jbEditLock=Date.now();
-  saveData(true);
+  if(field==='l'&&!next){renderRefActivites();return;}
+  const updated=Object.assign({},item);
+  if(field==='l')updated.l=next;
+  else if(field==='i')updated.i=next||'\uD83D\uDCCB';
+  else if(field==='cat')updated.cat=ACT_CATEGORIES.includes(next)?next:'Activit\u00e9s de service';
+  await submitReferenceChange('ACT_TYPES',item,updated);
+  renderRefActivites();
 }
-function addActType(){
+async function addActType(){
   const l=document.getElementById('new-act-nom').value.trim();
   const i=document.getElementById('new-act-ico').value||'\uD83D\uDCCB';
   const cat=document.getElementById('new-act-cat').value||'Activit\u00e9s de service';
   if(!l)return;
   if(ACT_TYPES.find(a=>a.l.toLocaleLowerCase('fr')===l.toLocaleLowerCase('fr'))){showToast('Cette activit\u00e9 existe d\u00e9j\u00e0.','info');return;}
-  ACT_TYPES.push({l,i,cat});
-  if(typeof _jbEditLock!=='undefined')_jbEditLock=Date.now();
-  saveData(true);
-  document.getElementById('new-act-nom').value='';
+  await submitReferenceChange('ACT_TYPES',null,{l,i,cat});
   renderRefActivites();
-  showToast('Activit\u00e9 ajout\u00e9e \u2713','success');
 }
-function delActType(i){confirmModal('Supprimer cette activit\u00e9 ?',function(){
-  ACT_TYPES.splice(i,1);
-  if(typeof _jbEditLock!=='undefined')_jbEditLock=Date.now();
-  saveData(true);renderRefActivites();
+function delActType(i){confirmModal('Supprimer cette activit\u00e9 ?',async function(){
+  if(ACT_TYPES[i])await submitReferenceChange('ACT_TYPES',ACT_TYPES[i],null);
+  renderRefActivites();
 });}
 
 function reportTypeCode(key){
@@ -5127,12 +5242,11 @@ function renderRefRapports(){
     </table></div>
   </div>`;
 }
-function updateReportTypeLabel(index,value){
+async function updateReportTypeLabel(index,value){
   const item=REPORT_TYPES[index],next=String(value||'').trim();
   if(!item||!next){renderRefRapports();return;}
-  item.l=next;
-  if(typeof _jbEditLock!=='undefined')_jbEditLock=Date.now();
-  saveData(true);
+  await submitReferenceChange('REPORT_TYPES',item,Object.assign({},item,{l:next}));
+  renderRefRapports();
 }
 function reportRateDefinitions(){
   return [
@@ -21575,7 +21689,7 @@ function exportAdminMonthlyExcel(){
 //   2. Si oui → un bandeau invite l'utilisateur à recharger (il garde la main).
 //   3. Le rechargement reste toujours manuel afin de ne jamais interrompre
 //      un départ, une intervention ou une consultation opérationnelle.
-const APP_VERSION='V202612_0007';
+const APP_VERSION='V202612_0008';
 const _VER_CHECK_MS=2*60*1000;      // contrôle toutes les 2 minutes
 let _verNouvelle=null;              // version détectée en ligne
 let _verReloading=false;
@@ -24639,8 +24753,8 @@ function _applyDataObject(data){
     const index=target.findIndex(function(iv){return iv&&iv.id===activeReportId;});
     if(index>=0)target[index]=activeReportSnapshot;else target.push(activeReportSnapshot);
   }
-  if(data.NAT&&data.NAT.length){NAT.length=0;data.NAT.forEach(n=>NAT.push(n));}
-  if(data.ACT_TYPES&&data.ACT_TYPES.length){ACT_TYPES.length=0;data.ACT_TYPES.forEach(a=>ACT_TYPES.push(a));}
+  if(Array.isArray(data.NAT)){NAT.length=0;data.NAT.forEach(n=>NAT.push(n));}
+  if(Array.isArray(data.ACT_TYPES)){ACT_TYPES.length=0;data.ACT_TYPES.forEach(a=>ACT_TYPES.push(a));}
   const normalizedActTypes=[],normalizedActLabels=new Set();
   ACT_TYPES.forEach(a=>{
     a.l=normalizeAdminExpenseType(a.l);
@@ -24657,9 +24771,9 @@ function _applyDataObject(data){
       }
     });
   });
-  if(data.REPORT_TYPES&&data.REPORT_TYPES.length){REPORT_TYPES.length=0;data.REPORT_TYPES.forEach(r=>REPORT_TYPES.push(r));}
+  if(Array.isArray(data.REPORT_TYPES)){REPORT_TYPES.length=0;data.REPORT_TYPES.forEach(r=>REPORT_TYPES.push(r));}
   if(data.ENGIN_TYPES&&data.ENGIN_TYPES.length){ENGIN_TYPES.length=0;data.ENGIN_TYPES.forEach(t=>ENGIN_TYPES.push(t));}
-  if(data.COM&&data.COM.length){COM.length=0;data.COM.forEach(c=>COM.push(c));}
+  if(Array.isArray(data.COM)){COM.length=0;data.COM.forEach(c=>COM.push(c));}
   if(data.APL_COUNTER)Object.assign(APL_COUNTER,data.APL_COUNTER);
   if(data.INT_GLOBAL_COUNTER)Object.assign(INT_GLOBAL_COUNTER,data.INT_GLOBAL_COUNTER);
   if(data.INT_CAS_COUNTER)Object.assign(INT_CAS_COUNTER,data.INT_CAS_COUNTER);
