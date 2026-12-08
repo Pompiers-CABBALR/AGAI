@@ -1295,60 +1295,12 @@ function updateRenfortBadge(){
   const badge=document.getElementById('renfort-badge');
   if(badge){badge.textContent=nb;badge.style.display=nb>0?'inline-flex':'none';}
 }
-function rainModeConfig(){
-  const data=CD();if(!data)return{active:false,until:null,history:[]};
-  if(!data.rainMode||typeof data.rainMode!=='object')data.rainMode={active:false,until:null,history:[]};
-  if(!Array.isArray(data.rainMode.history))data.rainMode.history=[];
-  return data.rainMode;
-}
-function rainModeIsActive(){
-  const data=CD(),mode=rainModeConfig();
-  if(!data||data._rainModeAllowed!==true||mode.active!==true)return false;
-  if(mode.until&&Date.now()>=Number(mode.until)){mode.active=false;return false;}
-  return true;
-}
-function canManageRainMode(){
-  const data=CD();return !!(data&&data._rainModeAllowed===true&&(isAgres()||isAdminModeActive()));
-}
-function rainModeUntilLabel(mode){
-  if(!mode||!mode.until)return'à désactivation manuelle';
-  try{return'jusqu’à '+new Date(Number(mode.until)).toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'});}catch(e){return'';}
-}
-function renderRainModeZone(){
-  const zone=document.getElementById('rain-mode-zone'),data=CD();if(!zone||!data)return;
-  const allowed=data._rainModeAllowed===true,active=rainModeIsActive(),mode=rainModeConfig();
-  if(!allowed){zone.innerHTML='';return;}
-  zone.innerHTML='<div style="background:'+(active?'#E0F2FE':'#F8FAFC')+';border:1px solid '+(active?'#38BDF8':'#CBD5E1')+';border-radius:10px;padding:9px 11px;margin-bottom:10px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;"><div style="flex:1;min-width:210px;font-size:12px;color:'+(active?'#075985':'#475569')+';"><strong>'+(active?'🌧️ Mode pluie actif':'☔ Mode pluie inactif')+'</strong>'+(active?' '+rainModeUntilLabel(mode)+(mode.activatedBy?' — activé par '+escHtml(mode.activatedBy):''):' — l’exposition reste visible sur chaque intervention')+'</div>'+(canManageRainMode()?'<button class="btn sm" style="background:'+(active?'#fff':'#0369A1')+';color:'+(active?'#B42318':'#fff')+';border-color:'+(active?'#FCA5A5':'#0369A1')+';" onclick="'+(active?'deactivateRainMode()':'showActivateRainModeModal()')+'">'+(active?'Désactiver':'🌧️ Activer')+'</button>':'')+'</div>';
-}
-function showActivateRainModeModal(){
-  if(!canManageRainMode()){showToast('Activation réservée aux chefs d’agrès et aux administrateurs autorisés.','warn');return;}
-  document.getElementById('mt').textContent='Activer le mode pluie';
-  document.getElementById('mi').textContent=(CC()&&CC().nom)||'';
-  document.getElementById('mb').innerHTML='<div style="font-size:12px;color:var(--t2);margin-bottom:10px;">Le mode pluie ne masque et ne bloque aucune intervention. Il attire uniquement l’attention sur les nids exposés en cas de pluie soutenue. La brume, la bruine ou une pluie légère ne déclenchent aucune restriction.</div><div class="fg"><div class="fgl">Durée</div><select class="fi" id="rain-mode-duration"><option value="1">1 heure</option><option value="3" selected>3 heures</option><option value="6">6 heures</option><option value="manual">Jusqu’à désactivation manuelle</option></select></div><div class="brow"><button class="btn pr" onclick="activateRainMode()">🌧️ Activer</button><button class="btn" onclick="cM()">Annuler</button></div>';
-  document.getElementById('mo').style.display='flex';
-}
-function activateRainMode(){
-  if(!canManageRainMode()){showToast('Activation non autorisée.','warn');return;}
-  const value=(document.getElementById('rain-mode-duration')||{}).value||'3',mode=rainModeConfig();
-  mode.active=true;mode.activatedAt=Date.now();mode.activatedBy=CU.l;mode.until=value==='manual'?null:Date.now()+Number(value)*3600000;
-  mode.history.unshift({action:'activation',at:mode.activatedAt,by:CU.l,until:mode.until});mode.history=mode.history.slice(0,20);
-  if(typeof _jbEditLock!=='undefined')_jbEditLock=Date.now();
-  cM();saveData(true);renderRainModeZone();showToast('Mode pluie activé '+rainModeUntilLabel(mode)+'.','success');
-}
-function deactivateRainMode(){
-  if(!canManageRainMode()){showToast('Désactivation non autorisée.','warn');return;}
-  const mode=rainModeConfig();mode.active=false;mode.deactivatedAt=Date.now();mode.deactivatedBy=CU.l;
-  mode.history.unshift({action:'désactivation',at:mode.deactivatedAt,by:CU.l});mode.history=mode.history.slice(0,20);
-  if(typeof _jbEditLock!=='undefined')_jbEditLock=Date.now();
-  saveData(true);renderRainModeZone();showToast('Mode pluie désactivé.','success');
-}
 function rI(){
   reconcileRouteConfirmation();
   // Lecture seule : aucune migration ni correction automatique pendant le rendu.
   // Les réparations historiques restent disponibles pour une maintenance
   // volontaire, mais ne sont plus déclenchées en ouvrant Interventions.
   updateRenfortBadge();
-  renderRainModeZone();
   if(typeof agaiRenderConflictReviewEntry==='function')agaiRenderConflictReviewEntry();
   const retroZone=document.getElementById('retroactive-intervention-zone');
   if(retroZone)retroZone.innerHTML=canAdministrativelyClosePastIntervention()

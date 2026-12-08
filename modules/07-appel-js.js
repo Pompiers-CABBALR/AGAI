@@ -889,8 +889,7 @@ function interventionRainSummary(iv){
 function interventionRainBadgeHTML(iv){
   const summary=interventionRainSummary(iv);if(!summary)return'';
   const palette={protege:['#DCFCE7','#166534'],expose:['#FEE2E2','#991B1B'],partiel:['#E0F2FE','#075985'],mixte:['#E0F2FE','#075985'],inconnu:['#FEF3C7','#92400E']}[summary.state];
-  const weatherAdvice=summary.state==='expose'&&typeof rainModeIsActive==='function'&&rainModeIsActive()?' — vigilance si pluie soutenue':'';
-  return '<span style="padding:2px 6px;border-radius:6px;background:'+palette[0]+';color:'+palette[1]+';font-weight:600;">'+summary.icon+' '+escHtml(summary.label+weatherAdvice)+'</span>';
+  return '<span style="padding:2px 6px;border-radius:6px;background:'+palette[0]+';color:'+palette[1]+';font-weight:600;">'+summary.icon+' '+escHtml(summary.label)+'</span>';
 }
 function canEditRainCompatibility(iv){
   if(isPilpIntervention(iv))return false;
