@@ -3609,13 +3609,6 @@ function renderSuperAdmin(){
         </label>
       </div>
       <div style="margin-top:10px;border-top:1px solid #f0f0f0;padding-top:10px;">
-        <div style="font-size:11px;font-weight:600;color:#666;margin-bottom:6px;">🌧️ MODE PLUIE</div>
-        <label style="display:flex;align-items:flex-start;gap:7px;font-size:11px;cursor:pointer;line-height:1.35;background:#F8FAFC;border:1px solid #E2E8F0;border-radius:8px;padding:8px;">
-          <input type="checkbox" style="margin-top:2px;accent-color:${c.couleur};" ${d._rainModeAllowed===true?'checked':''} onchange="saSetRainModeAllowed('${c.id}',this.checked)">
-          <span><strong>Autoriser le mode pluie</strong><br><span style="font-size:10px;color:#64748B;">Les chefs d’agrès et les administrateurs de ${c.nom} pourront l’activer. L’exposition aux précipitations reste visible même si cette option est désactivée.</span></span>
-        </label>
-      </div>
-      <div style="margin-top:10px;border-top:1px solid #f0f0f0;padding-top:10px;">
         <div style="font-size:11px;font-weight:600;color:#666;margin-bottom:6px;">&#x23F1; STATISTIQUES PERSONNEL / HEURES</div>
         <label style="display:flex;align-items:flex-start;gap:7px;font-size:11px;cursor:pointer;line-height:1.35;">
           <input type="checkbox" style="margin-top:2px;accent-color:${c.couleur};" ${d._statsPersonnelHoursReal===true?'checked':''} onchange="saSetPersonnelHoursMode('${c.id}',this.checked)">
@@ -4045,17 +4038,6 @@ function saSetPersonnelHoursMode(cid,showReal){
   if(typeof _jbEditLock!=='undefined')_jbEditLock=Date.now();
   saveData(true);
   showToast(showReal?'Statistiques : heures réelles affichées':'Statistiques : heures utilisées pour l’export affichées','success');
-}
-
-function saSetRainModeAllowed(cid,allowed){
-  if(!isSuperAdmin()){showToast('Réglage réservé au super-administrateur','warn');return;}
-  if(!CASERNE_DATA[cid])return;
-  CASERNE_DATA[cid]._rainModeAllowed=allowed===true;
-  if(!allowed&&CASERNE_DATA[cid].rainMode)CASERNE_DATA[cid].rainMode.active=false;
-  if(CURRENT_CASERNE_ID===cid)syncCaserneContext();
-  if(typeof _jbEditLock!=='undefined')_jbEditLock=Date.now();
-  saveData(true);
-  showToast(allowed?'Mode pluie autorisé pour cette caserne':'Mode pluie désactivé pour cette caserne','success');
 }
 
 function saSetIndemnitesAdmins(cid,allowed){
@@ -7438,8 +7420,7 @@ function interventionRainSummary(iv){
 function interventionRainBadgeHTML(iv){
   const summary=interventionRainSummary(iv);if(!summary)return'';
   const palette={protege:['#DCFCE7','#166534'],expose:['#FEE2E2','#991B1B'],partiel:['#E0F2FE','#075985'],mixte:['#E0F2FE','#075985'],inconnu:['#FEF3C7','#92400E']}[summary.state];
-  const weatherAdvice=summary.state==='expose'&&typeof rainModeIsActive==='function'&&rainModeIsActive()?' — vigilance si pluie soutenue':'';
-  return '<span style="padding:2px 6px;border-radius:6px;background:'+palette[0]+';color:'+palette[1]+';font-weight:600;">'+summary.icon+' '+escHtml(summary.label+weatherAdvice)+'</span>';
+  return '<span style="padding:2px 6px;border-radius:6px;background:'+palette[0]+';color:'+palette[1]+';font-weight:600;">'+summary.icon+' '+escHtml(summary.label)+'</span>';
 }
 function canEditRainCompatibility(iv){
   if(isPilpIntervention(iv))return false;
@@ -9132,60 +9113,12 @@ function updateRenfortBadge(){
   const badge=document.getElementById('renfort-badge');
   if(badge){badge.textContent=nb;badge.style.display=nb>0?'inline-flex':'none';}
 }
-function rainModeConfig(){
-  const data=CD();if(!data)return{active:false,until:null,history:[]};
-  if(!data.rainMode||typeof data.rainMode!=='object')data.rainMode={active:false,until:null,history:[]};
-  if(!Array.isArray(data.rainMode.history))data.rainMode.history=[];
-  return data.rainMode;
-}
-function rainModeIsActive(){
-  const data=CD(),mode=rainModeConfig();
-  if(!data||data._rainModeAllowed!==true||mode.active!==true)return false;
-  if(mode.until&&Date.now()>=Number(mode.until)){mode.active=false;return false;}
-  return true;
-}
-function canManageRainMode(){
-  const data=CD();return !!(data&&data._rainModeAllowed===true&&(isAgres()||isAdminModeActive()));
-}
-function rainModeUntilLabel(mode){
-  if(!mode||!mode.until)return'à désactivation manuelle';
-  try{return'jusqu’à '+new Date(Number(mode.until)).toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'});}catch(e){return'';}
-}
-function renderRainModeZone(){
-  const zone=document.getElementById('rain-mode-zone'),data=CD();if(!zone||!data)return;
-  const allowed=data._rainModeAllowed===true,active=rainModeIsActive(),mode=rainModeConfig();
-  if(!allowed){zone.innerHTML='';return;}
-  zone.innerHTML='<div style="background:'+(active?'#E0F2FE':'#F8FAFC')+';border:1px solid '+(active?'#38BDF8':'#CBD5E1')+';border-radius:10px;padding:9px 11px;margin-bottom:10px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;"><div style="flex:1;min-width:210px;font-size:12px;color:'+(active?'#075985':'#475569')+';"><strong>'+(active?'🌧️ Mode pluie actif':'☔ Mode pluie inactif')+'</strong>'+(active?' '+rainModeUntilLabel(mode)+(mode.activatedBy?' — activé par '+escHtml(mode.activatedBy):''):' — l’exposition reste visible sur chaque intervention')+'</div>'+(canManageRainMode()?'<button class="btn sm" style="background:'+(active?'#fff':'#0369A1')+';color:'+(active?'#B42318':'#fff')+';border-color:'+(active?'#FCA5A5':'#0369A1')+';" onclick="'+(active?'deactivateRainMode()':'showActivateRainModeModal()')+'">'+(active?'Désactiver':'🌧️ Activer')+'</button>':'')+'</div>';
-}
-function showActivateRainModeModal(){
-  if(!canManageRainMode()){showToast('Activation réservée aux chefs d’agrès et aux administrateurs autorisés.','warn');return;}
-  document.getElementById('mt').textContent='Activer le mode pluie';
-  document.getElementById('mi').textContent=(CC()&&CC().nom)||'';
-  document.getElementById('mb').innerHTML='<div style="font-size:12px;color:var(--t2);margin-bottom:10px;">Le mode pluie ne masque et ne bloque aucune intervention. Il attire uniquement l’attention sur les nids exposés en cas de pluie soutenue. La brume, la bruine ou une pluie légère ne déclenchent aucune restriction.</div><div class="fg"><div class="fgl">Durée</div><select class="fi" id="rain-mode-duration"><option value="1">1 heure</option><option value="3" selected>3 heures</option><option value="6">6 heures</option><option value="manual">Jusqu’à désactivation manuelle</option></select></div><div class="brow"><button class="btn pr" onclick="activateRainMode()">🌧️ Activer</button><button class="btn" onclick="cM()">Annuler</button></div>';
-  document.getElementById('mo').style.display='flex';
-}
-function activateRainMode(){
-  if(!canManageRainMode()){showToast('Activation non autorisée.','warn');return;}
-  const value=(document.getElementById('rain-mode-duration')||{}).value||'3',mode=rainModeConfig();
-  mode.active=true;mode.activatedAt=Date.now();mode.activatedBy=CU.l;mode.until=value==='manual'?null:Date.now()+Number(value)*3600000;
-  mode.history.unshift({action:'activation',at:mode.activatedAt,by:CU.l,until:mode.until});mode.history=mode.history.slice(0,20);
-  if(typeof _jbEditLock!=='undefined')_jbEditLock=Date.now();
-  cM();saveData(true);renderRainModeZone();showToast('Mode pluie activé '+rainModeUntilLabel(mode)+'.','success');
-}
-function deactivateRainMode(){
-  if(!canManageRainMode()){showToast('Désactivation non autorisée.','warn');return;}
-  const mode=rainModeConfig();mode.active=false;mode.deactivatedAt=Date.now();mode.deactivatedBy=CU.l;
-  mode.history.unshift({action:'désactivation',at:mode.deactivatedAt,by:CU.l});mode.history=mode.history.slice(0,20);
-  if(typeof _jbEditLock!=='undefined')_jbEditLock=Date.now();
-  saveData(true);renderRainModeZone();showToast('Mode pluie désactivé.','success');
-}
 function rI(){
   reconcileRouteConfirmation();
   // Lecture seule : aucune migration ni correction automatique pendant le rendu.
   // Les réparations historiques restent disponibles pour une maintenance
   // volontaire, mais ne sont plus déclenchées en ouvrant Interventions.
   updateRenfortBadge();
-  renderRainModeZone();
   if(typeof agaiRenderConflictReviewEntry==='function')agaiRenderConflictReviewEntry();
   const retroZone=document.getElementById('retroactive-intervention-zone');
   if(retroZone)retroZone.innerHTML=canAdministrativelyClosePastIntervention()
@@ -21642,7 +21575,7 @@ function exportAdminMonthlyExcel(){
 //   2. Si oui → un bandeau invite l'utilisateur à recharger (il garde la main).
 //   3. Le rechargement reste toujours manuel afin de ne jamais interrompre
 //      un départ, une intervention ou une consultation opérationnelle.
-const APP_VERSION='V202612_0005';
+const APP_VERSION='V202612_0006';
 const _VER_CHECK_MS=2*60*1000;      // contrôle toutes les 2 minutes
 let _verNouvelle=null;              // version détectée en ligne
 let _verReloading=false;
