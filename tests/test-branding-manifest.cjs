@@ -12,6 +12,8 @@ test('AGAI utilise le même logo sur la page, dans le navigateur et pour iPhone'
   assert.match(html, /<link rel="icon" type="image\/png" href="assets\/branding\/agai-favicon-v1\.png"\/>/);
   assert.match(html, /<link rel="apple-touch-icon" href="assets\/branding\/agai-logo-v1\.png"\/>/);
   assert.match(html, /<link rel="manifest" href="manifest\.webmanifest"\/>/);
+  assert.match(html, /<div class="tl"><img src="assets\/branding\/agai-logo-v1\.png" alt="Logo AGAI"\/>/);
+  assert.match(html, /<img class="gv-logo" src="assets\/branding\/agai-logo-v1\.png" alt="Logo AGAI"\/>/);
   for (const name of ['agai-favicon-v1.png', 'agai-logo-v1.png']) {
     assert.ok(fs.existsSync(path.join(root, 'assets', 'branding', name)));
   }
@@ -23,7 +25,7 @@ test('le logo et l’horloge restent sur la même ligne que les boutons sur mobi
   assert.match(brandCss, /@media\(orientation:landscape\) and \(max-width:1024px\) and \(max-height:600px\)[^\n]*\.tb \.tl\{width:50px;height:50px;\}/);
   assert.doesNotMatch(brandCss, /\.tb\{[^}]*flex-wrap:wrap/);
   assert.doesNotMatch(brandCss, /\.tb \.ttime\{[^}]*order:/);
-  assert.match(html, /agai-brand-v1\.css\?v=V202612_0012/);
+  assert.match(html, /agai-brand-v1\.css\?v=V202612_0013/);
 });
 
 test('le manifeste reste dans le sous-chemin GitHub Pages d’AGAI', () => {
