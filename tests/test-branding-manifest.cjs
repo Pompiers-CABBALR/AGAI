@@ -6,6 +6,7 @@ const path = require('node:path');
 const root = path.join(__dirname, '..');
 const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
 const manifest = JSON.parse(fs.readFileSync(path.join(root, 'manifest.webmanifest'), 'utf8'));
+const brandCss = fs.readFileSync(path.join(root, 'assets', 'branding', 'agai-brand-v1.css'), 'utf8');
 
 test('AGAI utilise le même logo sur la page, dans le navigateur et pour iPhone', () => {
   assert.match(html, /<link rel="icon" type="image\/png" href="assets\/branding\/agai-favicon-v1\.png"\/>/);
@@ -14,6 +15,12 @@ test('AGAI utilise le même logo sur la page, dans le navigateur et pour iPhone'
   for (const name of ['agai-favicon-v1.png', 'agai-logo-v1.png']) {
     assert.ok(fs.existsSync(path.join(root, 'assets', 'branding', name)));
   }
+});
+
+test('le logo de connexion est mis en avant et dépasse les boutons A/SA sur mobile', () => {
+  assert.match(brandCss, /\.llogo\{width:120px;height:120px;/);
+  assert.match(brandCss, /@media\(max-width:600px\)[^\n]*\.tb \.tl\{width:50px;height:50px;\}/);
+  assert.match(html, /agai-brand-v1\.css\?v=V202612_0010/);
 });
 
 test('le manifeste reste dans le sous-chemin GitHub Pages d’AGAI', () => {
