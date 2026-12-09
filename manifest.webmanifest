@@ -1,0 +1,25 @@
+{
+  "id": "/AGAI/",
+  "name": "AGAI",
+  "short_name": "AGAI",
+  "description": "Application de Gestion des Astreintes et des Interventions",
+  "start_url": "/AGAI/",
+  "scope": "/AGAI/",
+  "display": "standalone",
+  "background_color": "#f4f4f8",
+  "theme_color": "#bd352a",
+  "icons": [
+    {
+      "src": "assets/branding/agai-android-192-v1.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "assets/branding/agai-android-512-v1.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
