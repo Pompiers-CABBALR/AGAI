@@ -42,11 +42,8 @@ jobs:
         run: |
           pnpm install --frozen-lockfile
           node --test test-intervention-conflict-review.cjs
-  deploy:
+  upload:
     needs: verify
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -57,6 +54,15 @@ jobs:
         uses: actions/upload-pages-artifact@v3
         with:
           path: '.'
+  deploy:
+    needs: upload
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Wait for Pages artifact indexing
+        run: sleep 10
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v5
