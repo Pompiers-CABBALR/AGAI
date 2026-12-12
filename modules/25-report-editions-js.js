@@ -157,12 +157,12 @@ function reportMonitorRows(scope){
     const stationName=CASERNES.find(function(c){return c.id===station;})?.nom||station;
     [].concat(data.ivs||[],data.pilpIvs||[]).forEach(function(iv){
       if(!iv||!iv.id||iv._lienPilpSourceId||iv._isPilip||iv.s!=='terminee')return;
-      const day=accueilRapportDate(iv);
       const type=(data.pilpIvs||[]).includes(iv)?'pilp':'iv';
+      const day=accueilRapportDate(iv,type);
       const numero=accueilRapportNumero(iv);
       const row={station:station,stationName:stationName,type:type,id:iv.id,
         recordId:reportEditionRecordId(station,type,iv.id),day:day,
-        deadline:compteRenduDeadline(iv),late:compteRenduLate(iv),
+        deadline:compteRenduDeadline(iv,type),late:compteRenduLate(iv,type),
         label:(iv._isRenfort?'Renfort':'Intervention')+' · '+(numero?numero+' · ':'')
           +(iv.n||iv.id)+(iv.com?' — '+iv.com:''),
         owner:[...new Set([iv.agr,iv._agr2].filter(Boolean))]
@@ -332,8 +332,8 @@ async function openReportAdminFinalize(row){
        ||server.data?.s!=='terminee'||server.data?._crValide===true)
       throw new Error('Ce rapport a changé ou n’est plus à finaliser. Actualisez le suivi.');
     if(!CU||!reportAdminScope())return;
-    const late=compteRenduLate(server.data),superadmin=isSuperAdmin();
-    const deadline=compteRenduDeadline(server.data);
+    const late=compteRenduLate(server.data,server.type),superadmin=isSuperAdmin();
+    const deadline=compteRenduDeadline(server.data,server.type);
     const originalAuthor=server.data._crAuteur||'Non encore rédigé';
     const disabled=late&&!superadmin;
     document.getElementById('mb').innerHTML='<div style="font-size:12px;line-height:1.5;margin-bottom:12px;">'

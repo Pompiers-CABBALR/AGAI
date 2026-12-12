@@ -840,8 +840,21 @@ function onCompteRenduDraftInput(field){
   writeCompteRenduDraft(field.dataset.ivId||'',field.value);
 }
 
-function compteRenduDeadline(iv){
-  const day=String(iv&&iv.h||'').replace(/\D/g,'').slice(0,8);
+function dernierDepartRapportPilp(iv,type){
+  if(!iv||(type?type!=='pilp':!isPilpIntervention(iv)))return '';
+  let day='';
+  for(const event of Array.isArray(iv.tl)?iv.tl:[]){
+    if(!event||event.s!=='en-cours')continue;
+    const date=String(event.h||'').slice(0,8);
+    if(/^20\d{6}$/.test(date)&&date>day)day=date;
+  }
+  return day;
+}
+function compteRenduReferenceDay(iv,type){
+  return dernierDepartRapportPilp(iv,type)||String(iv&&iv.h||'').replace(/\D/g,'').slice(0,8);
+}
+function compteRenduDeadline(iv,type){
+  const day=compteRenduReferenceDay(iv,type);
   if(!/^20\d{6}$/.test(day))return '';
   const year=Number(day.slice(0,4)),month=Number(day.slice(4,6)),date=Number(day.slice(6,8));
   const parsed=new Date(Date.UTC(year,month-1,date));
@@ -854,9 +867,9 @@ function compteRenduParisToday(){
   const value=key=>parts.find(part=>part.type===key)?.value||'';
   return value('year')+'-'+value('month')+'-'+value('day');
 }
-function compteRenduLate(iv){
-  const day=String(iv&&iv.h||'').replace(/\D/g,'').slice(0,8);
-  const deadline=compteRenduDeadline(iv);
+function compteRenduLate(iv,type){
+  const day=compteRenduReferenceDay(iv,type);
+  const deadline=compteRenduDeadline(iv,type);
   return day>='20261001'&&!!deadline&&compteRenduParisToday()>deadline;
 }
 
