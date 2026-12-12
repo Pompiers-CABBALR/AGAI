@@ -5971,7 +5971,9 @@ function rapportEditionNonEmis(caserne,type,id){
   const item=state.items[_rcId(caserne,type,id)];
   return !!item&&Number(item.count)===0;
 }
-function accueilRapportDate(iv){
+function accueilRapportDate(iv,type){
+  const depart=dernierDepartRapportPilp(iv,type);
+  if(depart)return depart;
   if(typeof statsInterventionDateKey==='function')return statsInterventionDateKey(iv);
   return String(iv&&iv.h||'').replace(/\D/g,'').slice(0,8);
 }
@@ -21689,7 +21691,7 @@ function exportAdminMonthlyExcel(){
 //   2. Si oui → un bandeau invite l'utilisateur à recharger (il garde la main).
 //   3. Le rechargement reste toujours manuel afin de ne jamais interrompre
 //      un départ, une intervention ou une consultation opérationnelle.
-const APP_VERSION='V202612_0013';
+const APP_VERSION='V202612_0014';
 const _VER_CHECK_MS=2*60*1000;      // contrôle toutes les 2 minutes
 let _verNouvelle=null;              // version détectée en ligne
 let _verReloading=false;
@@ -22995,8 +22997,21 @@ function onCompteRenduDraftInput(field){
   writeCompteRenduDraft(field.dataset.ivId||'',field.value);
 }
 
-function compteRenduDeadline(iv){
-  const day=String(iv&&iv.h||'').replace(/\D/g,'').slice(0,8);
+function dernierDepartRapportPilp(iv,type){
+  if(!iv||(type?type!=='pilp':!isPilpIntervention(iv)))return '';
+  let day='';
+  for(const event of Array.isArray(iv.tl)?iv.tl:[]){
+    if(!event||event.s!=='en-cours')continue;
+    const date=String(event.h||'').slice(0,8);
+    if(/^20\d{6}$/.test(date)&&date>day)day=date;
+  }
+  return day;
+}
+function compteRenduReferenceDay(iv,type){
+  return dernierDepartRapportPilp(iv,type)||String(iv&&iv.h||'').replace(/\D/g,'').slice(0,8);
+}
+function compteRenduDeadline(iv,type){
+  const day=compteRenduReferenceDay(iv,type);
   if(!/^20\d{6}$/.test(day))return '';
   const year=Number(day.slice(0,4)),month=Number(day.slice(4,6)),date=Number(day.slice(6,8));
   const parsed=new Date(Date.UTC(year,month-1,date));
@@ -23009,9 +23024,9 @@ function compteRenduParisToday(){
   const value=key=>parts.find(part=>part.type===key)?.value||'';
   return value('year')+'-'+value('month')+'-'+value('day');
 }
-function compteRenduLate(iv){
-  const day=String(iv&&iv.h||'').replace(/\D/g,'').slice(0,8);
-  const deadline=compteRenduDeadline(iv);
+function compteRenduLate(iv,type){
+  const day=compteRenduReferenceDay(iv,type);
+  const deadline=compteRenduDeadline(iv,type);
   return day>='20261001'&&!!deadline&&compteRenduParisToday()>deadline;
 }
 
@@ -32540,12 +32555,12 @@ function reportMonitorRows(scope){
     const stationName=CASERNES.find(function(c){return c.id===station;})?.nom||station;
     [].concat(data.ivs||[],data.pilpIvs||[]).forEach(function(iv){
       if(!iv||!iv.id||iv._lienPilpSourceId||iv._isPilip||iv.s!=='terminee')return;
-      const day=accueilRapportDate(iv);
       const type=(data.pilpIvs||[]).includes(iv)?'pilp':'iv';
+      const day=accueilRapportDate(iv,type);
       const numero=accueilRapportNumero(iv);
       const row={station:station,stationName:stationName,type:type,id:iv.id,
         recordId:reportEditionRecordId(station,type,iv.id),day:day,
-        deadline:compteRenduDeadline(iv),late:compteRenduLate(iv),
+        deadline:compteRenduDeadline(iv,type),late:compteRenduLate(iv,type),
         label:(iv._isRenfort?'Renfort':'Intervention')+' · '+(numero?numero+' · ':'')
           +(iv.n||iv.id)+(iv.com?' — '+iv.com:''),
         owner:[...new Set([iv.agr,iv._agr2].filter(Boolean))]
@@ -32715,8 +32730,8 @@ async function openReportAdminFinalize(row){
        ||server.data?.s!=='terminee'||server.data?._crValide===true)
       throw new Error('Ce rapport a changé ou n’est plus à finaliser. Actualisez le suivi.');
     if(!CU||!reportAdminScope())return;
-    const late=compteRenduLate(server.data),superadmin=isSuperAdmin();
-    const deadline=compteRenduDeadline(server.data);
+    const late=compteRenduLate(server.data,server.type),superadmin=isSuperAdmin();
+    const deadline=compteRenduDeadline(server.data,server.type);
     const originalAuthor=server.data._crAuteur||'Non encore rédigé';
     const disabled=late&&!superadmin;
     document.getElementById('mb').innerHTML='<div style="font-size:12px;line-height:1.5;margin-bottom:12px;">'
