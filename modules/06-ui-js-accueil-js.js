@@ -223,7 +223,9 @@ function rapportEditionNonEmis(caserne,type,id){
   const item=state.items[_rcId(caserne,type,id)];
   return !!item&&Number(item.count)===0;
 }
-function accueilRapportDate(iv){
+function accueilRapportDate(iv,type){
+  const depart=dernierDepartRapportPilp(iv,type);
+  if(depart)return depart;
   if(typeof statsInterventionDateKey==='function')return statsInterventionDateKey(iv);
   return String(iv&&iv.h||'').replace(/\D/g,'').slice(0,8);
 }
