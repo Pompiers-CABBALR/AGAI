@@ -7,13 +7,13 @@ const vm=require('node:vm');
 const root=path.join(__dirname,'..');
 const source=fs.readFileSync(path.join(root,'modules/16-email-js.js'),'utf8');
 const migration=fs.readFileSync(path.join(root,'supabase/migrations/20261022210000_report_finalization_deadline.sql'),'utf8');
-const functions=source.slice(source.indexOf('function compteRenduDeadline('),source.indexOf('function showCompteRenduModal('));
+const functions=source.slice(source.indexOf('function dernierDepartRapportPilp('),source.indexOf('function showCompteRenduModal('));
 
 function dateContext(today){
   class TestDate extends Date{
     constructor(...args){super(...(args.length?args:[today+'T12:00:00Z']));}
   }
-  const context={Date:TestDate,Intl};
+  const context={Date:TestDate,Intl,isPilpIntervention:iv=>iv.pilp===true};
   vm.createContext(context);
   vm.runInContext(functions,context);
   return context;
@@ -43,4 +43,18 @@ test('la validation serveur est contrôlée, attribuée et auditée',()=>{
   assert.match(migration,/select data into saved_data from public\.records where id=p_id/);
   assert.match(migration,/result := jsonb_set\(result,'\{data\}',saved_data,true\)/);
   assert.match(migration,/revoke all on agai_private\.report_finalization_audit/);
+});
+
+test('seuls les PILP prennent le dernier départ pour la date limite',()=>{
+  const ctx=dateContext('2027-01-05');
+  const iv={h:'202611020930',tl:[
+    {s:'en-cours',h:'202611211430'},
+    {s:'en-cours',h:'202612111200'},
+    {s:'terminee',h:'202701011200'}
+  ]};
+  assert.equal(ctx.compteRenduDeadline(iv,'iv'),'2026-12-05');
+  assert.equal(ctx.compteRenduDeadline(iv,'pilp'),'2027-01-05');
+  assert.equal(ctx.compteRenduLate({...iv,pilp:true}),false);
+  assert.equal(dateContext('2027-01-06').compteRenduLate(iv,'pilp'),true);
+  assert.equal(ctx.compteRenduDeadline({...iv,tl:[]},'pilp'),'2026-12-05');
 });
