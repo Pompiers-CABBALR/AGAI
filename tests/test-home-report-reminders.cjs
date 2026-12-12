@@ -6,7 +6,8 @@ const vm=require('node:vm');
 
 const root=path.join(__dirname,'..');
 const source=fs.readFileSync(path.join(root,'modules/06-ui-js-accueil-js.js'),'utf8');
-const section=source.slice(source.indexOf('const RAPPORTS_SUIVI_DEBUT='),source.indexOf('// ────────────────── MESSAGES ASTREINTE ACCUEIL'));
+const email=fs.readFileSync(path.join(root,'modules/16-email-js.js'),'utf8');
+const section=email.slice(email.indexOf('function dernierDepartRapportPilp('),email.indexOf('function compteRenduReferenceDay('))+source.slice(source.indexOf('const RAPPORTS_SUIVI_DEBUT='),source.indexOf('// ────────────────── MESSAGES ASTREINTE ACCUEIL'));
 assert.ok(section.includes('function collectAccueilReportReminders'));
 
 function setup(overrides={}){
