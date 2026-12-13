@@ -860,6 +860,7 @@ function showDispoRequestModal(wk,login){
       +'<select class="fi" id="dispo-req-kind" onchange="reqKindChanged(\''+wk+'\',\''+login+'\')">'
       +'<option value="renfort">Ajouter des disponibilités pour renforcer</option>'
       +'<option value="remplacement">Je ne peux pas assurer mes heures : demander un remplaçant</option>'
+      +'<option value="erreur">Disponibilité saisie par erreur : retirer des heures sans remplaçant</option>'
       +'</select></div>':'')
     // Valeur globale
     +(!ASTR_REPLACEMENT_ENABLED?'<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;padding:6px 10px;background:#F5F3FF;border-radius:8px;border:1px solid #DDD6FE;">'
@@ -888,6 +889,16 @@ function reqToggleVal(cb,key){
   if(sel)sel.style.display=cb.checked?'inline':'none';
   if(ASTR_REPLACEMENT_ENABLED)reqRefreshReplacementCandidates();
 }
+function astrDispoErrorSlotIsFuture(wk,login,key){
+  const parts=/^([0-6])_(\d{1,4})$/.exec(String(key||''));
+  const gran=dispoGranularityFor(login);
+  if(!parts||!gran||Number(parts[2])>=1440/gran)return false;
+  const start=new Date(wk.slice(0,4)+'-'+wk.slice(4,6)+'-'+wk.slice(6,8)+'T00:00:00');
+  if(Number.isNaN(start.getTime()))return false;
+  start.setDate(start.getDate()+Number(parts[1]));
+  start.setMinutes(astrScheduleForWeek(wk).weekStartHour*60+Number(parts[2])*gran);
+  return start.getTime()>Date.now();
+}
 function reqKindChanged(wk,login){
   if(!ASTR_REPLACEMENT_ENABLED)return;
   const kind=document.getElementById('dispo-req-kind')?.value||'renfort';
@@ -895,7 +906,9 @@ function reqKindChanged(wk,login){
   if(field)field.style.display=kind==='remplacement'?'':'none';
   document.querySelectorAll('input[name="req-slots"]').forEach(function(cb){
     const current=cb.dataset.current;
-    cb.disabled=cb.dataset.pending==='true'||(kind==='remplacement'?current!=='true':current==='true');
+    cb.disabled=cb.dataset.pending==='true'
+      ||(kind==='remplacement'||kind==='erreur'?current!=='true':current==='true')
+      ||kind==='erreur'&&!astrDispoErrorSlotIsFuture(wk,login,cb.value);
     if(cb.disabled){cb.checked=false;reqToggleVal(cb,cb.value);}
   });
   reqRefreshReplacementCandidates(wk,login);
@@ -1170,7 +1183,7 @@ function envoyerDispoRequest(wk,login){
   const slots=checkedSlots.map(function(cb){
     const key=cb.value;
     const sel=document.getElementById('val_'+key);
-    const newVal=ASTR_REPLACEMENT_ENABLED?(kind==='remplacement'?'false':'true'):(sel?sel.value:'true');
+    const newVal=ASTR_REPLACEMENT_ENABLED?(kind==='remplacement'||kind==='erreur'?'false':'true'):(sel?sel.value:'true');
     return {key:key,newVal:newVal};
   });
   if(slots.some(function(slot){return slot.newVal==='true'&&!personnelDispoKeyAllowed(wk,login,slot.key,gran);})){showToast('Disponibilité impossible pendant une absence ou une sortie du personnel.','warn');return;}
@@ -1180,6 +1193,15 @@ function envoyerDispoRequest(wk,login){
   if(kind==='remplacement'){
     const error=astrReplacementDraftError(wk,{login:login,replacementLogin:replacementLogin,slots:slots});
     if(error){showToast(error,'warn');return;}
+  }
+  if(kind==='erreur'){
+    if(wk<weekKey(getMondayOfWeek(0))){showToast('Une semaine passée ne peut pas être corrigée par cette demande.','warn');return;}
+    if(slots.some(function(slot){return !astrDispoErrorSlotIsFuture(wk,login,slot.key);})){
+      showToast('Une disponibilité déjà passée ne peut pas être retirée par cette demande.','warn');return;
+    }
+    if(slots.some(function(slot){return DISPOS[wk]?.[login]?.[slot.key]!==true;})){
+      showToast('Sélectionnez uniquement des heures actuellement disponibles.','warn');return;
+    }
   }
 
   // Grouper par jour pour affichage
@@ -1346,12 +1368,85 @@ async function astrRespondReplacementRequest(wk,req,reponse){
     :reponse==='refuse'?'Demande refusée et tracée.':'Relève validée et piquets mis à jour.','success');
 }
 
+async function astrRespondDispoErrorRequest(wk,req,reponse){
+  if(!USE_RECORDS||!CU||!CURRENT_CASERNE_ID||!_agaiAuthAccessToken()
+    ||CU.l!==astrReplacementStrongLead(wk)){
+    showToast('Seul le responsable de l’astreinte forte peut décider de cette correction.','warn');return;
+  }
+  const cid=CURRENT_CASERNE_ID;
+  const requestId=_rcId(cid,'dispoRequest',req.id);
+  const affectedIds=[requestId,_rcId(cid,'config','main'),
+    _rcId(cid,'dispo',wk+RC_SEP+req.login)];
+  let queuedRows;
+  try{queuedRows=await _rcOutboxGetRows();}
+  catch(error){showToast('File locale indisponible : aucune correction envoyée.','warn');return;}
+  const affected=new Set(affectedIds);
+  if(_rcSaving||_rcPulling||affectedIds.some(function(id){return _rcPendingDirty.has(id);})
+    ||queuedRows.some(function(row){return row&&affected.has(row.id);})){
+    showToast('Synchronisation en cours sur la demande ou les piquets. Attendez Sync OK.','warn');return;
+  }
+  let response;
+  try{
+    response=await _agaiFetchWithTimeout(SB_URL+'/rest/v1/rpc/agai_resolve_dispo_error',{
+      method:'POST',headers:_sbHeaders,
+      body:JSON.stringify({p_request_id:requestId,p_decision:reponse,
+        p_expected_piquets:PIQUETS[wk]||[]})
+    },45000);
+  }catch(error){
+    await _rcPull(true,false,true);
+    showToast('Réponse réseau incertaine : vérifiez la demande avant de réessayer.','warn');return;
+  }
+  if(!response.ok){
+    const detail=String(await response.text()||'');
+    if(/AGAI_DISPO_ERROR_(?:SOURCE_CHANGED|PIQUET_REVISION_CONFLICT|REVISION_CONFLICT)/.test(detail)){
+      await _rcPull(true,false,true);
+      showToast('La disponibilité ou les piquets ont changé. Vérifiez la demande actualisée.','warn');
+    }else if(/AGAI_DISPO_ERROR_PAST_SLOT/.test(detail)){
+      showToast('Les heures concernées ont déjà commencé : cette demande ne peut plus modifier le piquet.','warn');
+    }else showToast('Correction refusée par le serveur (HTTP '+response.status+'). Aucune donnée locale modifiée.','warn');
+    return;
+  }
+  let result;
+  try{result=await response.json();}
+  catch(error){await _rcPull(true,false,true);showToast('Réponse serveur illisible. Vérifiez la demande.','warn');return;}
+  if(!result||!result.request||result.request.id!==req.id||result.request.wk!==wk){
+    await _rcPull(true,false,true);showToast('Réponse serveur incomplète. Vérifiez la demande.','warn');return;
+  }
+  const index=(DISPO_REQUESTS[wk]||[]).findIndex(function(item){return item&&item.id===req.id;});
+  if(index>=0)DISPO_REQUESTS[wk][index]=result.request;
+  if(reponse==='accepte'){
+    if(!result.sourceDispo||!Array.isArray(result.piquets)){
+      await _rcPull(true,false,true);
+      showToast('Correction enregistrée ; vérification des piquets en cours.','info');return;
+    }
+    if(!DISPOS[wk])DISPOS[wk]={};
+    DISPOS[wk][req.login]=result.sourceDispo.slots;
+    PIQUETS[wk]=result.piquets;
+    if(Number.isSafeInteger(result.piquetRevision)&&result.piquetRevision>=0)
+      PIQUETS._replacementRevision=result.piquetRevision;
+    if(Array.isArray(result.piquetLog)){
+      if(!PIQUETS._log)PIQUETS._log={};
+      PIQUETS._log[wk]=result.piquetLog;
+    }
+    if(CD()){CD().dispos=DISPOS;CD().piquets=PIQUETS;}
+  }
+  try{_writeLocalCache(_buildDataObject());}catch(error){}
+  rAstrDispo();rAstrPiquets();
+  await _rcPull(true,false,true);
+  showToast(reponse==='accepte'
+    ?'Erreur corrigée : seules les heures demandées ont été retirées. Vérifiez les piquets à compléter.'
+    :'Demande refusée et tracée.','success');
+}
+
 function repondreDispoRequest(wk,reqId,reponse){
   if(!DISPO_REQUESTS[wk])return;
   const req=DISPO_REQUESTS[wk].find(function(r){return r.id===reqId;});
   if(!req)return;
   if(req.kind==='remplacement'&&ASTR_REPLACEMENT_ENABLED){
     astrRespondReplacementRequest(wk,req,reponse);return;
+  }
+  if(req.kind==='erreur'&&ASTR_REPLACEMENT_ENABLED){
+    astrRespondDispoErrorRequest(wk,req,reponse);return;
   }
   if(reponse==='accepte'&&req.replacementLogin){
     showToast('Relève non appliquée : la validation atomique avec les piquets doit être disponible sur le serveur. Aucune donnée modifiée.','warn');
@@ -1688,16 +1783,19 @@ function rAstrDispo(){
           const u=USERS.find(function(x){return x.l===r.login;});
           const replacement=USERS.find(function(user){return user&&user.l===r.replacementLogin;});
           const replacementFlow=ASTR_REPLACEMENT_ENABLED&&r.kind==='remplacement';
-          const mayDecide=!replacementFlow
-            ||r.statut==='en-attente'&&r.replacementLogin===CU.l
-            ||r.statut==='en-attente-responsable'&&astrReplacementStrongLead(wk)===CU.l;
+          const errorFlow=ASTR_REPLACEMENT_ENABLED&&r.kind==='erreur';
+          const mayDecide=errorFlow?r.statut==='en-attente'&&astrReplacementStrongLead(wk)===CU.l
+            :!replacementFlow||r.statut==='en-attente'&&r.replacementLogin===CU.l
+              ||r.statut==='en-attente-responsable'&&astrReplacementStrongLead(wk)===CU.l;
           const waitingFor=replacementFlow
             ?r.statut==='en-attente'?'En attente de l’accord du remplaçant.'
-              :'En attente du responsable de l’astreinte forte.':'';
+              :'En attente du responsable de l’astreinte forte.'
+            :errorFlow?'En attente du responsable de l’astreinte forte.':'';
           return '<div style="background:#fff;border-radius:8px;padding:8px 10px;margin-bottom:6px;border:1px solid #DDD6FE;">'
             +'<div style="display:flex;align-items:center;gap:8px;margin-bottom:4px;">'
             +'<span style="font-size:12px;font-weight:600;">'+escHtml(u?fullName(u):r.login)+'</span>'
             +'<span style="font-size:10px;color:var(--t2);">'+escHtml(r.dateDemande||'')+' \u00e0 '+escHtml(r.hDemande||'')+'</span></div>'
+            +(errorFlow?'<div style="font-size:11px;font-weight:600;color:#B45309;margin-bottom:5px;">Disponibilité saisie par erreur · sans remplaçant</div>':'')
             +(r.replacementLogin?'<div style="font-size:11px;font-weight:600;margin-bottom:5px;">Remplaçant proposé : '+escHtml(replacement?fullName(replacement):r.replacementLogin)+'</div>':'')
             +(r.motif?'<div style="font-size:11px;color:var(--t2);margin-bottom:6px;font-style:italic;">'+escHtml(r.motif)+'</div>':'')
             +(r.slotsDetail&&r.slotsDetail.length?'<div style="margin-bottom:6px;">'
@@ -1724,7 +1822,9 @@ function rAstrDispo(){
           const requester=USERS.find(function(user){return user&&user.l===r.login;});
           const replacement=USERS.find(function(user){return user&&user.l===r.replacementLogin;});
           return '<div style="font-size:11px;padding:6px 0;border-bottom:1px solid var(--brd);">'
-            +escHtml(requester?fullName(requester):r.login)+' → '+escHtml(r.statut)
+            +escHtml(requester?fullName(requester):r.login)+' · '
+            +escHtml(r.kind==='erreur'?'Erreur de disponibilité':r.kind==='remplacement'?'Remplacement':'Renfort')
+            +' → '+escHtml(r.statut)
             +(r.replacementLogin?' · remplaçant '+escHtml(replacement?fullName(replacement):r.replacementLogin):'')
             +(r.reponduPar?' · '+escHtml(r.reponduPar):'')
             +(r.dateReponse?' · '+escHtml(r.dateReponse):'')

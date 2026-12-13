@@ -77,6 +77,7 @@ function pendingAstreinteRequests(){
     .flatMap(function(wk){return (DISPO_REQUESTS[wk]||[]).filter(function(req){
       return req&&req.statut==='en-attente'&&(!req.caserneId||req.caserneId===CURRENT_CASERNE_ID)
         &&USERS.some(function(user){return user.l===req.login;})
+        &&(req.kind!=='erreur'||CU.l===astrReplacementStrongLead(wk))
         &&dispoRequestVisibleTo(req,wk,CU.l);
     }).map(function(req){return {wk,req};});});
 }
@@ -110,7 +111,8 @@ function renderAccueilDispoNotices(){
     +unread.slice(0,8).map(function(item){
       const idx=_accDispoNoticeState.items.indexOf(item);
       const user=USERS.find(function(u){return u.l===item.login;});
-      const label=item.kind==='remplacement'?'Remplacement':'Disponibilité';
+      const label=item.kind==='remplacement'?'Remplacement'
+        :item.kind==='erreur'?'Erreur de disponibilité':'Disponibilité';
       const wk=String(item.week||'');
       return '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:7px;padding:6px;background:#fff;border-radius:7px;">'
         +'<span>'+escHtml(label)+' · '+escHtml(user?fullName(user):item.login||'Agent')

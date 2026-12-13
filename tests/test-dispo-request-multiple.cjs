@@ -12,18 +12,24 @@ for(const filename of ['modules/12-astreintes-js.js','app.js']){
   assert.ok(start>=0&&end>start,filename);
   function setup(){
     let selected='0_0';
+    let requestKind='renfort';
     const requests={};
     const teams=[{id:'eq-personne',resp:'chef-personne',membres:['agent']},
       {id:'eq-forte',resp:'chef-forte',membres:['fort']}];
     const context={
-      document:{getElementById:id=>({value:id==='dispo-req-motif'?'motif':id==='val_'+selected?'true':''}),
+      document:{getElementById:id=>({value:id==='dispo-req-motif'?'motif'
+        :id==='dispo-req-kind'?requestKind:id==='val_'+selected?'true':''}),
         querySelectorAll:()=>[{value:selected}]},
-      DISPO_REQUESTS:requests,USERS:[{l:'agent'},{l:'fort'}],PIQUETS:{},
-      CURRENT_CASERNE_ID:'CIS05',PLANNING_ROTATIONS:{20261116:['eq-forte','eq-personne']},
+      DISPO_REQUESTS:requests,DISPOS:{20990105:{agent:{'0_0':true}}},
+      USERS:[{l:'agent'},{l:'fort'}],PIQUETS:{},
+      CURRENT_CASERNE_ID:'CIS05',PLANNING_ROTATIONS:{
+        20261116:['eq-forte','eq-personne'],20990105:['eq-forte','eq-personne']},
       getEquipeOfUser:login=>teams.find(team=>team.membres.includes(login)),
       getEquipeById:id=>teams.find(team=>team.id===id),
       ASTR_REPLACEMENT_ENABLED:false,dispoGranularityFor:()=>60,
       astrScheduleForWeek:()=>({weekStartHour:7}),personnelDispoKeyAllowed:()=>true,
+      astrDispoErrorSlotIsFuture:()=>true,
+      getMondayOfWeek:()=>new Date('2026-12-07'),weekKey:()=> '20261207',
       JOURS_FULL:['Lundi','Mardi','Mercredi','Jeudi','Vendredi','Samedi','Dimanche'],
       pad:value=>String(value).padStart(2,'0'),N:()=>new Date('2026-11-16T08:00:00'),
       getHHMM:()=> '08:00',getDS:()=> '16/11/2026',saveData:()=>{},cM:()=>{},rAstrDispo:()=>{},
@@ -33,7 +39,7 @@ for(const filename of ['modules/12-astreintes-js.js','app.js']){
     };
     vm.createContext(context);
     vm.runInContext(source.slice(start,end),context);
-    return {context,requests,select:key=>{selected=key;}};
+    return {context,requests,select:key=>{selected=key;},kind:value=>{requestKind=value;}};
   }
   test(filename+' : deux demandes distinctes restent ouvertes et arrivent aux deux responsables',()=>{
     const {context,requests,select}=setup();
@@ -65,5 +71,28 @@ for(const filename of ['modules/12-astreintes-js.js','app.js']){
     assert.equal(context.getDispoRequestsBadge('20261116'),1);
     requests['20261116'][0].statut='en-attente-responsable';
     assert.equal(context.getDispoRequestsBadge('20261116'),1);
+  });
+  test(filename+' : erreur de disponibilité sans remplaçant, adressée au responsable fort',()=>{
+    const {context,requests,kind}=setup();
+    context.ASTR_REPLACEMENT_ENABLED=true;
+    kind('erreur');
+    context.envoyerDispoRequest('20990105','agent');
+    const request=requests['20990105'][0];
+    assert.equal(request.kind,'erreur');
+    assert.equal(request.replacementLogin,'');
+    assert.equal(request.slots[0].newVal,'false');
+    assert.deepEqual(Array.from(request.notifiedLogins),['chef-personne','chef-forte']);
+  });
+  test(filename+' : une heure déjà passée n’est pas proposée comme erreur à retirer',()=>{
+    const helperStart=source.indexOf('function astrDispoErrorSlotIsFuture(');
+    const helperEnd=source.indexOf('function reqKindChanged(',helperStart);
+    assert.ok(helperStart>=0&&helperEnd>helperStart);
+    const context={dispoGranularityFor:()=>60,
+      astrScheduleForWeek:()=>({weekStartHour:7}),Date};
+    vm.createContext(context);
+    vm.runInContext(source.slice(helperStart,helperEnd),context);
+    assert.equal(context.astrDispoErrorSlotIsFuture('20990105','agent','0_0'),true);
+    assert.equal(context.astrDispoErrorSlotIsFuture('20200106','agent','0_0'),false);
+    assert.equal(context.astrDispoErrorSlotIsFuture('20990105','agent','bad'),false);
   });
 }
