@@ -14902,7 +14902,7 @@ function renderDispoAgentBlock(login,wk,isResp,isAdmin,pastDeadline,astrDispoWee
       const cursor=canEdit&&allowed?'pointer':'default';
       const oc=canEdit&&allowed?'toggleDispoCell(\''+wk+'\',\''+login+'\','+d+','+s+',this,\''+(eq?eq.color:'#22C55E')+'\')':'';
       const dragVal=isDispo?'true':isIndispo?'false':'null';
-      h+='<div class="dispo-cell'+(unavailable?(unavailable.kind==='formation'?' astr-formation':' astr-personnel-unavailable'):'')+'" style="display:flex;align-items:center;justify-content:center;font-size:9px;min-width:0;box-sizing:border-box;height:28px;background:'+bg+';cursor:'+cursor+';transition:background .1s;border-radius:3px;border:1px solid #fff;user-select:none;"'
+      h+='<div class="dispo-cell'+(unavailable?(unavailable.kind==='formation'?' astr-formation':' astr-personnel-unavailable'):'')+'" style="display:flex;align-items:center;justify-content:center;font-size:9px;min-width:0;box-sizing:border-box;height:28px;background:'+bg+';cursor:'+cursor+';transition:background .1s;border-radius:3px;border:1px solid #fff;user-select:none;touch-action:manipulation;"'
         +' title="'+escHtml(dispoDayLabel(wk,d,true)+' '+slotToLabelDay(d,s,agGran,wk)+(unavailable?' — '+unavailable.label:allowed?'':' — Indisponible durant la situation du personnel'))+'"'
         +' data-wk="'+wk+'" data-login="'+login+'" data-d="'+d+'" data-s="'+s+'" data-val="'+dragVal+'" data-personnel-allowed="'+(allowed?'true':'false')+'" data-can-edit="'+(canEdit&&allowed?'true':'false')+'"'
         +(oc?' onclick="'+oc+'"':'')+'>'+(unavailable?unavailable.code:'')+'</div>';
@@ -14984,6 +14984,16 @@ function rAstrDispo(){
     infoEl.innerHTML='<span style="color:#E24B4A;">&#x26A0; Deadline ('+dlLabel+') d\u00e9pass\u00e9e.'+(isResp||isAdmin?' Vous pouvez toujours modifier.':' Contactez votre responsable.')+'</span>';
   } else {
     infoEl.innerHTML='Non renseignés = gris clair. Disponible = vert, indisponible = rouge. Une indisponibilité du personnel est grisée avec « — » ; une formation est hachurée avec « FOR ». <strong>Deadline\u00a0: '+dlLabel+'.</strong>';
+  }
+  const myGroup=myEq?planningEquipeGroups(wk).find(function(group){return group.eq.id===myEq.id;}):null;
+  const teamTone=myGroup?.tone||'autre';
+  const teamLabel=teamTone==='forte'?'Astreinte forte':teamTone==='faible'?'Astreinte faible':'Hors astreinte';
+  const teamColors=teamTone==='forte'?['#FCE7F3','#9D174D','#F9A8D4']
+    :teamTone==='faible'?['#FEF3C7','#92400E','#FCD34D']:['#F3F4F6','#374151','#D1D5DB'];
+  infoEl.insertAdjacentHTML('afterbegin','<div style="display:inline-flex;align-items:center;gap:6px;max-width:100%;margin:0 0 7px;padding:5px 9px;border-radius:8px;background:'+teamColors[0]+';color:'+teamColors[1]+';border:1px solid '+teamColors[2]+';font-size:12px;font-weight:700;">'
+    +escHtml(myEq?myEq.nom:'Sans équipe')+' · '+teamLabel+'</div><br>');
+  if(!isDispoValidated(wk)&&(astrDispoWeek>0&&!pastDeadline||isResp||isAdmin||isSADispo)){
+    infoEl.insertAdjacentHTML('beforeend','<div style="margin-top:5px;font-size:11px;color:var(--t2);">Pour remettre un créneau en gris : double-touchez-le sur smartphone ou faites Ctrl + clic gauche sur ordinateur. Enregistrez ensuite vos disponibilités.</div>');
   }
 
   // Panneau demandes de modification en attente (resp/admin seulement)
@@ -15179,9 +15189,49 @@ function toggleDispoCell(wk,login,d,s,el,eqColor){
   el.style.background=next?'#22C55E':'#EF4444';
   el.dataset.val=String(next);
 }
+function clearDispoCell(wk,login,d,s,el){
+  if(!el||el.dataset.canEdit!=='true'||isDispoValidated(wk))return false;
+  const gran=dispoGranularityFor(login);
+  if(!personnelDispoSlotAllowed(wk,login,d,s,gran))return false;
+  const key=`${d}_${s}`;
+  const current=DISPOS[wk]?.[login]?.[key];
+  if(current!==true&&current!==false)return false;
+  if(!markDispoSlotsChanged(wk,login,[key]))return false;
+  delete DISPOS[wk][login][key];
+  el.style.background='#E5E7EB';
+  el.dataset.val='null';
+  _dispoTouchHandled=Date.now();
+  return true;
+}
 // ── Appui simple et glisser pour la saisie des disponibilités ──
 let _dragActive=false,_dragTargetVal=true,_dispoTouchHandled=0;
 let _dispoGestureCell=null,_dispoGestureX=0,_dispoGestureY=0,_dispoGestureMoved=false;
+let _dispoGestureTouch=false,_dispoPendingTouchTap=null;
+const DISPO_DOUBLE_TAP_MS=350;
+function _dispoCellKey(cell){
+  return [cell.dataset.wk,cell.dataset.login,cell.dataset.d,cell.dataset.s].join('|');
+}
+function _commitPendingDispoTap(){
+  const pending=_dispoPendingTouchTap;
+  if(!pending)return;
+  clearTimeout(pending.timer);
+  _dispoPendingTouchTap=null;
+  if(pending.cell.isConnected!==false)startDispoDrag(pending.cell);
+  _dragActive=false;
+}
+function _handleDispoTouchTap(cell){
+  const key=_dispoCellKey(cell);
+  if(_dispoPendingTouchTap&&_dispoPendingTouchTap.key===key){
+    clearTimeout(_dispoPendingTouchTap.timer);
+    _dispoPendingTouchTap=null;
+    clearDispoCell(cell.dataset.wk,cell.dataset.login,Number(cell.dataset.d),Number(cell.dataset.s),cell);
+    return;
+  }
+  _commitPendingDispoTap();
+  const pending={cell,key,timer:null};
+  pending.timer=setTimeout(function(){if(_dispoPendingTouchTap===pending)_commitPendingDispoTap();},DISPO_DOUBLE_TAP_MS);
+  _dispoPendingTouchTap=pending;
+}
 function startDispoDrag(el){
   if(el.dataset.canEdit!=='true')return;
   _jbEditLock=Date.now();
@@ -15217,18 +15267,20 @@ function _dispoCellAtPoint(x,y){
   if(cell&&cell.dataset&&cell.dataset.wk&&cell.dataset.login&&cell.dataset.d!==undefined&&cell.dataset.s!==undefined)return cell;
   return null;
 }
-function _beginDispoGesture(cell,x,y){
+function _beginDispoGesture(cell,x,y,isTouch){
   if(cell.dataset.canEdit!=='true')return;
   _dispoGestureCell=cell;
   _dispoGestureX=x;
   _dispoGestureY=y;
   _dispoGestureMoved=false;
+  _dispoGestureTouch=!!isTouch;
   _dragActive=false;
   _dispoTouchHandled=Date.now();
 }
 function _moveDispoGesture(x,y){
   if(!_dispoGestureCell)return;
   if(!_dispoGestureMoved&&Math.hypot(x-_dispoGestureX,y-_dispoGestureY)>=7){
+    _commitPendingDispoTap();
     _dispoGestureMoved=true;
     startDispoDrag(_dispoGestureCell);
   }
@@ -15239,11 +15291,15 @@ function _moveDispoGesture(x,y){
 }
 function _finishDispoGesture(cancelled){
   // Un appui sans déplacement modifie exactement le créneau touché.
-  if(_dispoGestureCell&&!_dispoGestureMoved&&!cancelled)startDispoDrag(_dispoGestureCell);
+  if(_dispoGestureCell&&!_dispoGestureMoved&&!cancelled){
+    if(_dispoGestureTouch)_handleDispoTouchTap(_dispoGestureCell);
+    else startDispoDrag(_dispoGestureCell);
+  }
   _dragActive=false;
   _dispoTouchHandled=Date.now();
   _dispoGestureCell=null;
   _dispoGestureMoved=false;
+  _dispoGestureTouch=false;
 }
 
 // Pointer Events : comportement commun aux versions récentes de Safari,
@@ -15254,8 +15310,12 @@ if(window.PointerEvent){
     if(!cell)return;
     if(e.pointerType==='mouse'&&e.button!==0)return;
     e.preventDefault();
+    if(e.pointerType==='mouse'&&e.ctrlKey){
+      clearDispoCell(cell.dataset.wk,cell.dataset.login,Number(cell.dataset.d),Number(cell.dataset.s),cell);
+      return;
+    }
     try{cell.setPointerCapture(e.pointerId);}catch(err){}
-    _beginDispoGesture(cell,e.clientX,e.clientY);
+    _beginDispoGesture(cell,e.clientX,e.clientY,e.pointerType==='touch');
   },{passive:false});
   document.addEventListener('pointermove',function(e){
     if(!_dispoGestureCell)return;
@@ -15271,7 +15331,7 @@ if(window.PointerEvent){
     const cell=_dispoCellAtPoint(t.clientX,t.clientY);
     if(!cell)return;
     e.preventDefault();
-    _beginDispoGesture(cell,t.clientX,t.clientY);
+    _beginDispoGesture(cell,t.clientX,t.clientY,true);
   },{passive:false});
   document.addEventListener('touchmove',function(e){
     if(!_dispoGestureCell)return;
@@ -21793,7 +21853,7 @@ function exportAdminMonthlyExcel(){
 //   2. Si oui → un bandeau invite l'utilisateur à recharger (il garde la main).
 //   3. Le rechargement reste toujours manuel afin de ne jamais interrompre
 //      un départ, une intervention ou une consultation opérationnelle.
-const APP_VERSION='V202612_0015';
+const APP_VERSION='V202612_0016';
 const _VER_CHECK_MS=2*60*1000;      // contrôle toutes les 2 minutes
 let _verNouvelle=null;              // version détectée en ligne
 let _verReloading=false;
