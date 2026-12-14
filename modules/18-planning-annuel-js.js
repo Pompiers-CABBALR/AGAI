@@ -4,6 +4,65 @@
 // ══════════════════════════════════════════════════════
 let gardeAnnee=new Date().getFullYear();
 
+// Une date civile affiche l'équipe qui prend la semaine à l'heure de relève
+// configurée pour la caserne. Le 1er janvier peut donc appartenir à la rotation
+// commencée en décembre de l'année précédente.
+function gardeWeekKeyForDay(date){
+  const d=new Date(date.getFullYear(),date.getMonth(),date.getDate(),12);
+  const startDay=ASTR_CONFIG.weekStartDay??1;
+  d.setDate(d.getDate()-((d.getDay()-startDay+7)%7));
+  return weekKey(d);
+}
+function gardeTeamsForWeek(wk){
+  const value=PLANNING_ROTATIONS[wk];
+  const slots=typeof value==='string'?[value]:Array.isArray(value)?value:[];
+  const teams=sortEquipes(EQUIPES);
+  const find=id=>teams.find(eq=>eq.id===id)||null;
+  const forte=find(slots[0]),faible=find(slots[1]);
+  // Le PDF d'une caserne à trois équipes nomme « Renfort » celle qui n'est
+  // ni forte ni faible. Une 3e affectation explicite prime si elle existe.
+  const renfort=find(slots[2])||(teams.length===3&&forte&&faible
+    ?teams.find(eq=>eq.id!==forte.id&&eq.id!==faible.id)||null:null);
+  return [forte,faible,renfort];
+}
+function gardeTeamShortLabel(eq){
+  const name=String(eq&&eq.nom||'').trim();
+  const words=name.split(/\s+/).filter(Boolean);
+  return words.length>1?words.map(word=>word[0]).join('').slice(0,3).toUpperCase():name.slice(0,3).toUpperCase();
+}
+function gardeMonthHTML(year,month,cache){
+  const monthName=new Intl.DateTimeFormat('fr-FR',{month:'long'}).format(new Date(year,month,1));
+  const dayFormatter=new Intl.DateTimeFormat('fr-FR',{weekday:'short'});
+  const dateFormatter=new Intl.DateTimeFormat('fr-FR',{weekday:'short',day:'2-digit',month:'2-digit'});
+  const count=new Date(year,month+1,0).getDate();
+  const today=new Date();
+  let rows='';
+  for(let day=1;day<=count;day++){
+    const date=new Date(year,month,day,12);
+    const wk=gardeWeekKeyForDay(date);
+    const teams=cache[wk]||(cache[wk]=gardeTeamsForWeek(wk));
+    const dateLabel=dateFormatter.format(date);
+    const current=date.toDateString()===today.toDateString();
+    const transition=date.getDay()===(ASTR_CONFIG.weekStartDay??1);
+    const hour=astrScheduleForWeek(wk).weekStartHour;
+    const detail=['Forte','Astreinte','Renfort'].map((role,i)=>role+' : '+(teams[i]?.nom||'non définie')).join(' · ');
+    rows+='<button type="button" class="annual-duty-row'+(current?' annual-duty-today':'')+(transition?' annual-duty-transition':'')+'" onclick="openGardeWeek(\''+wk+'\')" title="'+escHtml(dateLabel+' — '+detail+(transition?' · relève à '+pad(hour)+' h':''))+'" aria-label="'+escHtml(dateLabel+' — '+detail)+'">'
+      +'<span class="annual-duty-date">'+escHtml(dayFormatter.format(date))+' '+pad(day)+'</span>'
+      +teams.map(function(eq){
+        const color=eq&&/^#[0-9a-f]{6}$/i.test(eq.color||'')?eq.color:'#64748B';
+        return '<span class="annual-duty-team'+(eq?'':' annual-duty-empty')+'" style="--annual-team-color:'+color+';">'+(eq?escHtml(gardeTeamShortLabel(eq)):'—')+'</span>';
+      }).join('')+'</button>';
+  }
+  return '<section class="annual-duty-month" aria-label="'+escHtml(monthName+' '+year)+'">'
+    +'<h3>'+escHtml(monthName.charAt(0).toUpperCase()+monthName.slice(1))+'</h3>'
+    +'<div class="annual-duty-row annual-duty-columns"><span>Jour</span><span>Forte</span><span>Astr.</span><span>Renf.</span></div>'
+    +rows+'</section>';
+}
+function openGardeWeek(wk){
+  astrPlanningWeek=getWeekOffset(wk);
+  showAstrTab('planning',document.getElementById('astr-btn-planning'));
+}
+
 function rAstrGarde(){
   const body=document.getElementById('astr-garde-body');
   if(!body)return;
@@ -11,15 +70,8 @@ function rAstrGarde(){
   /* ── Construire les semaines de l'année ── */
   const semaines=[];
   const jan1=new Date(gardeAnnee,0,1);
-  const dow=jan1.getDay(); // 0=dim,1=lun
-  const firstMon=new Date(jan1);
-  firstMon.setDate(firstMon.getDate()+(dow===0?1:dow===1?0:8-dow));
-  // inclure la semaine avant jan1 si jan1 est milieu de semaine
-  const start0=new Date(firstMon);
-  if(jan1.getDay()!==1&&jan1.getDay()!==0){
-    start0.setDate(start0.getDate()-7);
-    if(start0.getFullYear()<gardeAnnee)start0.setDate(start0.getDate()+7);
-  }
+  const start0=new Date(jan1);
+  start0.setDate(start0.getDate()-((jan1.getDay()-(ASTR_CONFIG.weekStartDay??1)+7)%7));
   let d=new Date(start0);
   for(let n=0;n<60;n++){
     if(d.getFullYear()>gardeAnnee)break;
@@ -31,7 +83,7 @@ function rAstrGarde(){
     d.setDate(d.getDate()+7);
   }
 
-  const isAdmin=hasRight('Administration')||isRespEquipe();
+  const isAdmin=isAdminModeActive();
 
   /* ── Barre de navigation ── */
   let nav='<div style="background:#fff;border-radius:12px;padding:10px 14px;border:1px solid var(--brd);margin-bottom:12px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;">'
@@ -51,7 +103,6 @@ function rAstrGarde(){
 
   /* ── Tableau ── */
   // En-tête : colonnes dynamiques selon nb équipes (max 3 : slot1, slot2, slot3)
-  const colCount=Math.max(2, EQUIPES.length);
   // Slots : on stocke jusqu'à N équipes par semaine
   // PLANNING_ROTATIONS[wk] peut être string (1 équipe) ou objet {e1,e2,...}
 
@@ -62,18 +113,6 @@ function rAstrGarde(){
     if(Array.isArray(v))return v;
     return [];
   }
-  function setSlot(wk,idx,eqId){
-    let arr=getSlots(wk).slice();
-    while(arr.length<=idx)arr.push('');
-    arr[idx]=eqId||'';
-    // Nettoyer les vides en fin
-    while(arr.length&&!arr[arr.length-1])arr.pop();
-    PLANNING_ROTATIONS[wk]=arr.length===1?arr[0]:(arr.length?arr:[]);
-    if(CD())CD().planningRotations=PLANNING_ROTATIONS;
-    saveData();
-    rAstrGarde();
-  }
-
   const slotLabels=['Astr. Forte','Astreinte'];
   const today=new Date();
 
@@ -110,7 +149,12 @@ function rAstrGarde(){
       +'</tr>';
   });
 
+  const rotationCache=Object.create(null);
+  const months=Array.from({length:12},(_,month)=>gardeMonthHTML(gardeAnnee,month,rotationCache)).join('');
   body.innerHTML=nav
+    +'<div class="annual-duty-note">Planning de '+escHtml(CC()?.nom||'la caserne')+' · chaque case montre l’équipe prévue pour la journée, selon la relève définie pour cette semaine. Touchez un jour pour ouvrir son planning.</div>'
+    +'<div class="annual-duty-grid">'+months+'</div>'
+    +(isAdmin?'<details class="annual-duty-editor"><summary>Modifier les affectations hebdomadaires</summary>'
     +'<div style="background:#fff;border-radius:12px;overflow:hidden;border:1px solid var(--brd);">'
     +'<table style="width:100%;border-collapse:collapse;">'
     +'<thead><tr style="background:#f5f5f5;">'
@@ -118,10 +162,11 @@ function rAstrGarde(){
     +thSlots
     +'</tr></thead>'
     +'<tbody>'+rows+'</tbody>'
-    +'</table></div>';
+    +'</table></div></details>':'');
 }
 
 function setGardeSlot(wk,si,eqId){
+  if(!isAdminModeActive())return;
   const v=PLANNING_ROTATIONS[wk];
   let arr=Array.isArray(v)?v.slice():(v?[v]:[]);
   while(arr.length<=si)arr.push('');
@@ -136,6 +181,7 @@ function setGardeSlot(wk,si,eqId){
   rAstrGarde();
 }
 function setEquipeSemaine(wk,eqId){
+  if(!isAdminModeActive())return;
   if(!PLANNING_ROTATIONS)window.PLANNING_ROTATIONS={};
   if(eqId)PLANNING_ROTATIONS[wk]=eqId;
   else delete PLANNING_ROTATIONS[wk];
@@ -145,6 +191,7 @@ function setEquipeSemaine(wk,eqId){
 }
 
 function remplirGardeAuto(){
+  if(!isAdminModeActive())return;
   if(!EQUIPES.length){showToast('Créez d\'abord des équipes.','warn');return;}
 
   // Lire les 3 premières semaines pour déduire le pattern (slot 0 et slot 1)
@@ -212,6 +259,7 @@ function remplirGardeAuto(){
 }
 
 function effacerPlanningAnnee(){
+  if(!isAdminModeActive())return;
   confirmModal('Effacer tout le planning '+gardeAnnee+' ? Cette action est irréversible.',function(){
   // Construire la liste des semaines de l'année (même logique)
   const jan1=new Date(gardeAnnee,0,1);

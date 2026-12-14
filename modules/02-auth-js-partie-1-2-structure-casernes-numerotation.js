@@ -1253,7 +1253,7 @@ function applyNavRights(){
       showAstrTab('planning',document.getElementById('astr-btn-planning'));
   }
   const gardeBtn=document.getElementById('astr-btn-garde');
-  if(gardeBtn)gardeBtn.style.display=isAdminActive?'':'none';
+  if(gardeBtn)gardeBtn.style.display=''; // consultation annuelle pour tout le personnel
   const navGlobal=document.getElementById('nav-global');
   if(navGlobal)navGlobal.classList.toggle('hidden',!isSuperAdmin());
   const navFormation=document.getElementById('nav-formation');

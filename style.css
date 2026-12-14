@@ -1417,3 +1417,22 @@ html.appel-nature-fallback .app,html.appel-nature-fallback .cnt{height:auto;over
     line-height:1.2;
   }
 }
+/* Planning annuel des équipes : grille mensuelle inspirée du planning papier. */
+.annual-duty-note{margin:0 0 12px;padding:10px 12px;border:1px solid #bfdbfe;border-radius:10px;background:#eff6ff;color:#1e3a8a;font-size:13px;line-height:1.45}
+.annual-duty-grid{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:10px;align-items:start}
+.annual-duty-month{min-width:0;background:#fff;border:1px solid var(--brd);border-radius:10px;overflow:hidden}
+.annual-duty-month h3{margin:0;padding:9px 10px;background:#f1f5f9;color:#0f172a;font-size:15px}
+.annual-duty-row{width:100%;display:grid;grid-template-columns:minmax(47px,1.2fr) repeat(3,minmax(30px,1fr));gap:3px;align-items:center;padding:2px 6px;border:0;border-bottom:1px solid #e5e7eb;background:#fff;color:#0f172a;text-align:center;font:inherit;min-height:26px}
+button.annual-duty-row{cursor:pointer}
+button.annual-duty-row:hover,button.annual-duty-row:focus-visible{background:#eff6ff;outline:2px solid #2563eb;outline-offset:-2px}
+.annual-duty-columns{background:#e2e8f0;font-size:11px;font-weight:700;color:#334155;min-height:28px}
+.annual-duty-date{text-align:left;font-size:12px;white-space:nowrap}
+.annual-duty-team{min-width:0;border:1px solid var(--annual-team-color);border-radius:4px;background:color-mix(in srgb,var(--annual-team-color) 25%,white);font-size:11px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:2px}
+.annual-duty-empty{border-color:transparent;background:#f8fafc;color:#94a3b8}
+.annual-duty-transition{border-top:2px solid #64748b}
+.annual-duty-today{box-shadow:inset 3px 0 #2563eb}
+.annual-duty-editor{margin-top:16px;background:#fff;border:1px solid var(--brd);border-radius:10px;padding:10px}
+.annual-duty-editor summary{cursor:pointer;font-weight:700;padding:4px}
+@media(max-width:1699px){.annual-duty-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:899px){.annual-duty-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:599px){.annual-duty-grid{grid-template-columns:minmax(0,1fr)}.annual-duty-month h3{font-size:17px}.annual-duty-row{min-height:32px}.annual-duty-date,.annual-duty-team{font-size:13px}}
