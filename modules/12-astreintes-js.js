@@ -792,6 +792,7 @@ function showDispoSub(sub,btn){
 // ── Demandes de modification de dispos ──
 function showDispoRequestModal(wk,login){
   const u=USERS.find(x=>x.l===login);
+  const strongDuty=astrDispoErrorRequesterIsStrong(wk,login);
   const gran=dispoGranularityFor(login);
   const mon=new Date(wk.slice(0,4)+'-'+wk.slice(4,6)+'-'+wk.slice(6,8));
   const MOIS_FR=['janv.','f\u00e9vr.','mars','avr.','mai','juin','juil.','ao\u00fbt','sept.','oct.','nov.','d\u00e9c.'];
@@ -860,8 +861,9 @@ function showDispoRequestModal(wk,login){
       +'<select class="fi" id="dispo-req-kind" onchange="reqKindChanged(\''+wk+'\',\''+login+'\')">'
       +'<option value="renfort">Ajouter des disponibilités pour renforcer</option>'
       +'<option value="remplacement">Je ne peux pas assurer mes heures : demander un remplaçant</option>'
-      +'<option value="erreur">Disponibilité saisie par erreur : retirer des heures sans remplaçant</option>'
+      +'<option value="erreur"'+(strongDuty?' disabled':'')+'>Disponibilité saisie par erreur : retirer des heures sans remplaçant</option>'
       +'</select></div>':'')
+    +(ASTR_REPLACEMENT_ENABLED&&strongDuty?'<div style="font-size:11px;color:#9A3412;margin:-5px 0 8px;">Astreinte forte : si vous ne pouvez pas assurer vos heures, choisissez un remplaçant.</div>':'')
     // Valeur globale
     +(!ASTR_REPLACEMENT_ENABLED?'<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;padding:6px 10px;background:#F5F3FF;border-radius:8px;border:1px solid #DDD6FE;">'
     +'<span style="font-size:11px;font-weight:600;color:#5B21B6;">Appliquer \u00e0 tous les cr\u00e9neaux coch\u00e9s :</span>'
@@ -899,9 +901,20 @@ function astrDispoErrorSlotIsFuture(wk,login,key){
   start.setMinutes(astrScheduleForWeek(wk).weekStartHour*60+Number(parts[2])*gran);
   return start.getTime()>Date.now();
 }
+function astrDispoErrorRequesterIsStrong(wk,login){
+  const rotation=PLANNING_ROTATIONS[wk];
+  const strongTeamId=Array.isArray(rotation)?rotation[0]:typeof rotation==='string'?rotation:'';
+  const members=strongTeamId?getEquipeById(strongTeamId,wk)?.membres:[];
+  return Array.isArray(members)&&members.includes(login);
+}
 function reqKindChanged(wk,login){
   if(!ASTR_REPLACEMENT_ENABLED)return;
-  const kind=document.getElementById('dispo-req-kind')?.value||'renfort';
+  const kindSelect=document.getElementById('dispo-req-kind');
+  let kind=kindSelect?.value||'renfort';
+  if(kind==='erreur'&&astrDispoErrorRequesterIsStrong(wk,login)){
+    kind='remplacement';if(kindSelect)kindSelect.value=kind;
+    showToast('En astreinte forte, choisissez une demande avec remplaçant.','warn');
+  }
   const field=document.getElementById('dispo-req-replacement-field');
   if(field)field.style.display=kind==='remplacement'?'':'none';
   document.querySelectorAll('input[name="req-slots"]').forEach(function(cb){
@@ -1195,6 +1208,9 @@ function envoyerDispoRequest(wk,login){
     if(error){showToast(error,'warn');return;}
   }
   if(kind==='erreur'){
+    if(astrDispoErrorRequesterIsStrong(wk,login)){
+      showToast('En astreinte forte, choisissez une demande avec remplaçant.','warn');return;
+    }
     if(wk<weekKey(getMondayOfWeek(0))){showToast('Une semaine passée ne peut pas être corrigée par cette demande.','warn');return;}
     if(slots.some(function(slot){return !astrDispoErrorSlotIsFuture(wk,login,slot.key);})){
       showToast('Une disponibilité déjà passée ne peut pas être retirée par cette demande.','warn');return;
@@ -1403,6 +1419,9 @@ async function astrRespondDispoErrorRequest(wk,req,reponse){
       showToast('La disponibilité ou les piquets ont changé. Vérifiez la demande actualisée.','warn');
     }else if(/AGAI_DISPO_ERROR_PAST_SLOT/.test(detail)){
       showToast('Les heures concernées ont déjà commencé : cette demande ne peut plus modifier le piquet.','warn');
+    }else if(/AGAI_DISPO_ERROR_STRONG_REQUIRES_REPLACEMENT/.test(detail)){
+      await _rcPull(true,false,true);
+      showToast('Astreinte forte : cette erreur doit passer par une demande avec remplaçant.','warn');
     }else showToast('Correction refusée par le serveur (HTTP '+response.status+'). Aucune donnée locale modifiée.','warn');
     return;
   }

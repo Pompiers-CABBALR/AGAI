@@ -57,6 +57,7 @@ test('correction sans remplaçant : décision du responsable fort, retrait parti
           and permit.old_data is not distinct from p_old_data
           and permit.next_data is not distinct from p_next_data) $$;`);
     await db.exec(fs.readFileSync(path.join(root,'supabase/migrations/20261213170000_dispo_error_without_replacement.sql'),'utf8'));
+    await db.exec(fs.readFileSync(path.join(root,'supabase/migrations/20261214191542_dispo_error_strong_week_guard.sql'),'utf8'));
     const actor=login=>db.query("select set_config('agai.test_login',$1,false)",[login]);
     const read=id=>db.query('select data from public.records where id=$1',[id])
       .then(result=>result.rows[0].data);
@@ -101,5 +102,23 @@ test('correction sans remplaçant : décision du responsable fort, retrait parti
     assert.equal((await read('CIS05__dispo__'+week+'__chef')).slots['0_14'],false);
     await assert.rejects(db.query('select public.agai_resolve_dispo_error($1,$2,$3::jsonb)',
       [requestId,'accepte',JSON.stringify([piquet])]),/AGAI_DISPO_ERROR_INVALID_REQUEST/);
+    const detachedId='CIS05__dispoRequest__dr_hors_piquet';
+    await db.exec('alter table public.records disable trigger test_replacement_write_guard');
+    try{
+      await db.query('insert into public.records(id,caserne,type,data) values($1,$2,$3,$4::jsonb)',
+        [detachedId,'CIS05','dispoRequest',JSON.stringify(Object.assign({},request,
+          {id:'dr_hors_piquet',login:'autre'}))]);
+      await db.query('insert into public.records(id,caserne,type,data) values($1,$2,$3,$4::jsonb)',
+        ['CIS05__dispo__'+week+'__autre','CIS05','dispo',JSON.stringify({wk:week,login:'autre',slots:{'0_14':true}})]);
+    }finally{await db.exec('alter table public.records enable trigger test_replacement_write_guard');}
+    await actor('chef-autre');
+    await assert.rejects(db.query('select public.agai_resolve_dispo_error($1,$2,$3::jsonb)',
+      [detachedId,'accepte',JSON.stringify(result.piquets)]),/AGAI_DISPO_ERROR_STRONG_LEAD_REQUIRED/);
+    await actor('chef-fort');
+    const detached=(await db.query('select public.agai_resolve_dispo_error($1,$2,$3::jsonb) as result',
+      [detachedId,'accepte',JSON.stringify(result.piquets)])).rows[0].result;
+    assert.equal(detached.request.statut,'accepte');
+    assert.equal((await read('CIS05__dispo__'+week+'__autre')).slots['0_14'],false);
+    assert.deepEqual(detached.piquets,result.piquets);
   }finally{await db.close();}
 });

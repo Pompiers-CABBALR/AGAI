@@ -29,6 +29,7 @@ for(const filename of ['modules/12-astreintes-js.js','app.js']){
       ASTR_REPLACEMENT_ENABLED:false,dispoGranularityFor:()=>60,
       astrScheduleForWeek:()=>({weekStartHour:7}),personnelDispoKeyAllowed:()=>true,
       astrDispoErrorSlotIsFuture:()=>true,
+      astrDispoErrorRequesterIsStrong:()=>false,
       getMondayOfWeek:()=>new Date('2026-12-07'),weekKey:()=> '20261207',
       JOURS_FULL:['Lundi','Mardi','Mercredi','Jeudi','Vendredi','Samedi','Dimanche'],
       pad:value=>String(value).padStart(2,'0'),N:()=>new Date('2026-11-16T08:00:00'),
@@ -82,6 +83,16 @@ for(const filename of ['modules/12-astreintes-js.js','app.js']){
     assert.equal(request.replacementLogin,'');
     assert.equal(request.slots[0].newVal,'false');
     assert.deepEqual(Array.from(request.notifiedLogins),['chef-personne','chef-forte']);
+  });
+  test(filename+' : un agent de l’astreinte forte doit demander un remplaçant',()=>{
+    const {context,requests,kind}=setup();
+    context.ASTR_REPLACEMENT_ENABLED=true;
+    context.astrDispoErrorRequesterIsStrong=()=>true;
+    kind('erreur');
+    context.envoyerDispoRequest('20990105','agent');
+    assert.equal(requests['20990105'],undefined);
+    assert.match(context.lastToast,/astreinte forte.*remplaçant/i);
+    assert.match(source,/value="erreur"'\+\(strongDuty\?' disabled'/);
   });
   test(filename+' : une heure déjà passée n’est pas proposée comme erreur à retirer',()=>{
     const helperStart=source.indexOf('function astrDispoErrorSlotIsFuture(');
