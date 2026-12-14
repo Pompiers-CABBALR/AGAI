@@ -13466,6 +13466,17 @@ function planningEquipeGroups(wKey){
   sortEquipes(EQUIPES).forEach(eq=>add(eq.id,'autre'));
   return groups;
 }
+function dispoOtherTeamHeading(eq,count,tone){
+  const duty=tone==='forte'
+    ?{label:'Astreinte forte',background:'#FCE7F3',color:'#9D174D',border:'#F9A8D4'}
+    :tone==='faible'
+      ?{label:'Astreinte',background:'#FEF3C7',color:'#92400E',border:'#FCD34D'}
+      :null;
+  return '<div style="font-size:11px;font-weight:700;color:'+eq.color+';text-transform:uppercase;letter-spacing:.5px;margin:14px 0 8px;padding:4px 8px;border-left:3px solid '+eq.color+';background:'+eq.color+'18;border-radius:0 6px 6px 0;">'
+    +escHtml(eq.nom)+' ('+count+')'
+    +(duty?' <span style="display:inline-block;margin-left:7px;padding:2px 6px;border:1px solid '+duty.border+';border-radius:6px;background:'+duty.background+';color:'+duty.color+';text-transform:none;letter-spacing:0;white-space:nowrap;">'+duty.label+'</span>':'')
+    +'</div>';
+}
 
 // ── Planning rotation : assigner équipe par semaine ──
 function getEquipeSemaine(wKey){
@@ -15092,6 +15103,7 @@ function rAstrDispo(){
     // Rendu direct avec séparateurs : sans équipe puis autres équipes
     const myEqId=myEq?myEq.id:null;
     const autresEqs=EQUIPES.filter(e=>e.id!==myEqId).map(e=>equipeForWeek(e,wk));
+    const dutyByTeam=new Map(planningEquipeGroups(wk).map(function(group){return [group.eq.id,group.tone];}));
     const sansEqLogins=sortByGradeThenName(USERS.filter(u=>!getEquipeOfUser(u.l,wk)&&u.l!==CU.l)).map(u=>u.l);
 
     let html='';
@@ -15102,7 +15114,7 @@ function rAstrDispo(){
     autresEqs.forEach(function(eq){
       const membres=sortByGradeThenName(eq.membres.map(l=>USERS.find(u=>u.l===l)).filter(Boolean));
       if(!membres.length)return;
-      html+='<div style="font-size:11px;font-weight:700;color:'+eq.color+';text-transform:uppercase;letter-spacing:.5px;margin:14px 0 8px;padding:4px 8px;border-left:3px solid '+eq.color+';background:'+eq.color+'18;border-radius:0 6px 6px 0;">'+eq.nom+' ('+membres.length+')</div>';
+      html+=dispoOtherTeamHeading(eq,membres.length,dutyByTeam.get(eq.id));
       membres.forEach(function(u){html+=renderDispoAgentBlock(u.l,wk,isResp,isAdmin,pastDeadline,astrDispoWeek,myEq);});
     });
     if(!html)html='<div style="padding:20px;text-align:center;font-size:13px;color:var(--t2);">Aucun agent \u00e0 afficher.</div>';
@@ -21872,7 +21884,7 @@ function exportAdminMonthlyExcel(){
 //   2. Si oui → un bandeau invite l'utilisateur à recharger (il garde la main).
 //   3. Le rechargement reste toujours manuel afin de ne jamais interrompre
 //      un départ, une intervention ou une consultation opérationnelle.
-const APP_VERSION='V202612_0017';
+const APP_VERSION='V202612_0018';
 const _VER_CHECK_MS=2*60*1000;      // contrôle toutes les 2 minutes
 let _verNouvelle=null;              // version détectée en ligne
 let _verReloading=false;
