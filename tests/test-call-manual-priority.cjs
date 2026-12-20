@@ -28,7 +28,7 @@ for(const file of ['modules/07-appel-js.js','app.js']){
 }
 
 test('la migration refuse une priorité sans motif côté serveur',()=>{
-  const sql=fs.readFileSync('supabase/migrations/20261220195853_call_manual_priority_guard.sql','utf8');
+  const sql=fs.readFileSync('supabase/migrations/20261220214047_call_manual_priority_guard_20261220.sql','utf8');
   assert.match(sql,/new\.data->>'_prioritaire'/);
   assert.match(sql,/new\.data->>'_prioriteMotif'/);
   assert.match(sql,/before insert or update of data,deleted,type on public\.records/);

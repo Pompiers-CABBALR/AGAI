@@ -4,7 +4,7 @@ const path=require('node:path');
 const test=require('node:test');
 const {PGlite}=require('@electric-sql/pglite');
 
-const migration=fs.readFileSync(path.join(__dirname,'../../supabase/migrations/20261220195853_call_manual_priority_guard.sql'),'utf8');
+const migration=fs.readFileSync(path.join(__dirname,'../../supabase/migrations/20261220214047_call_manual_priority_guard_20261220.sql'),'utf8');
 
 test('la priorité manuelle exige un motif et conserve les anciennes fiches',async()=>{
   const db=new PGlite();
