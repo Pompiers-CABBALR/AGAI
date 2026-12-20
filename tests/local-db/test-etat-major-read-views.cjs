@@ -4,7 +4,7 @@ const path=require('node:path');
 const test=require('node:test');
 const {PGlite}=require('@electric-sql/pglite');
 
-const migration=fs.readFileSync(path.join(__dirname,'../../supabase/migrations/20261220202028_etat_major_staffing_training_read.sql'),'utf8');
+const migration=fs.readFileSync(path.join(__dirname,'../../supabase/migrations/20261220221832_etat_major_staffing_training_read_20261220.sql'),'utf8');
 
 test('les effectifs et formateurs restent des vues minimales réservées aux rôles État-Major',async()=>{
   const db=new PGlite();
