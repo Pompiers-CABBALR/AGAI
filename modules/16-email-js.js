@@ -1273,6 +1273,9 @@ function genRapportInterventionHTML(ivId) {
   // gh_text = '' sauf pour D\u00e9part/Retour
   const rows_data=[];
   rows_data.push(['',dateLongue]);
+  if(iv._prioritaire&&iv._prioriteMotif){
+    rows_data.push(['','<strong>Intervention prioritaire — justification :</strong> '+escHtml(iv._prioriteMotif)]);
+  }
   if(iv._isRenfort){
     // Modèle dédié au rapport de renfort.
     const casSrc=iv._caserneSourceNom||iv._caserneSource||'';

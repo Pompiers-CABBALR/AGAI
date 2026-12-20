@@ -526,12 +526,9 @@ async function reportEditionVerifyServerCopy(recordId,record,updatedAt){
      ||JSON.stringify(reportEditionCanonical(server.data))!==JSON.stringify(reportEditionCanonical(record)))
     throw new Error('La fiche locale ne correspond pas à la copie du serveur. Attendez la synchronisation, puis actualisez avant toute édition.');
 }
-function reportEditionStamp(html,result){
-  const label=result.kind==='original'?'ORIGINAL':'DUPLICATA';
-  const stamp='<div style="font:700 12pt Arial,sans-serif;text-align:right;color:#111;padding:4px 10mm;background:white;">'
-    +label+' N° '+Number(result.number)+' · '+escHtml(String(result.issuedAt||''))+'</div>';
-  return String(html).replace(/<button\b[^>]*onclick=["']window\.print\(\)["'][^>]*>[\s\S]*?<\/button>/gi,'')
-    .replace(/<body([^>]*)>/i,'<body$1>'+stamp);
+function reportEditionStamp(html){
+  // Le serveur conserve le numéro et l'historique de l'édition ; le document reste sans bandeau.
+  return String(html).replace(/<button\b[^>]*onclick=["']window\.print\(\)["'][^>]*>[\s\S]*?<\/button>/gi,'');
 }
 async function reportEditionOpen(kind,id){
   if(_reportEditionBusy.has(kind+id))return;

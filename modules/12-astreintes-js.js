@@ -5024,7 +5024,7 @@ function showComplementModal(id){
     +(isPilpIntervention(iv)?'<div class="fg"><div class="fgl">Autres requérants PILP</div><div id="compl-extra-req"></div><button type="button" class="btn sm" onclick="addAdditionalRequesterField(\'compl-extra-req\')">+ Ajouter un requérant</button></div>':'')
     +'<div class="fg"><div class="fgl">Disponibilité du requérant <span style="font-size:10px;color:var(--t2);">(optionnel)</span></div><div id="compl-dispo-list"></div><button type="button" class="btn sm" onclick="renderComplementAvailabilityPeriods([])">Effacer toutes les disponibilités / indisponibilités</button></div>'
     +'<div class="fg"><div class="fgl">Coordonnées GPS <span style="font-size:10px;color:var(--t2);">(optionnel, point précis pour Maps)</span></div><div class="appel-requerant-grid"><input class="fi" id="compl-lat" type="text" inputmode="decimal" value="'+escHtml(gps[0]??'')+'" placeholder="Latitude" aria-label="Latitude GPS"><input class="fi" id="compl-lon" type="text" inputmode="decimal" value="'+escHtml(gps[1]??'')+'" placeholder="Longitude" aria-label="Longitude GPS"></div></div>'
-    +'<label class="appel-erp" style="margin-bottom:10px;"><input type="checkbox" id="compl-erp"'+((iv._erp||iv._urgence)?' checked':'')+'><span><strong>Établissement recevant du public (ERP)</strong><br><span style="font-size:11px;color:var(--t2);">L\u2019intervention sera signalée comme prioritaire dans les listes et sur sa fiche.</span></span></label>'
+    +'<label class="appel-erp" style="margin-bottom:10px;"><input type="checkbox" id="compl-erp"'+((iv._erp||iv._urgence&&!iv._prioritaire)?' checked':'')+'><span><strong>Établissement recevant du public (ERP)</strong><br><span style="font-size:11px;color:var(--t2);">L\u2019intervention sera signalée comme prioritaire dans les listes et sur sa fiche.</span></span></label>'
     +'<div class="fg"><div class="fgl">Information complémentaire <span style="font-size:10px;color:var(--t2);">(optionnel)</span></div>'
     +'<textarea class="fi" id="compl-info-val" rows="4" placeholder="ex. Le requérant signale que le nid est en hauteur, prévoir une échelle."></textarea></div>'
     +'<div id="compl-info-err" style="font-size:12px;color:#E24B4A;display:none;margin-bottom:8px;"></div>'
@@ -5049,7 +5049,7 @@ function saveComplementInfo(id){
   const periods=readComplementAvailabilityPeriods(),availabilityError=validateComplementAvailability(periods);
   if(availabilityError){err.style.display='block';err.textContent=availabilityError;return;}
   const reqDispo=reqAvailabilityFromPeriods(periods),oldPhones=getInterventionPhones(iv),oldLabel=iv.reqDispo&&iv.reqDispo.label||'',newLabel=reqDispo&&reqDispo.label||'';
-  const erp=!!document.getElementById('compl-erp')?.checked,oldErp=!!(iv._erp||iv._urgence);
+  const erp=!!document.getElementById('compl-erp')?.checked,oldErp=!!(iv._erp||iv._urgence&&!iv._prioritaire);
   const additional=isPilpIntervention(iv)?readAdditionalRequesterFields('compl-extra-req'):(iv._additionalRequesters||[]);
   const phonesChanged=JSON.stringify(oldPhones)!==JSON.stringify(phones),availabilityChanged=oldLabel!==newLabel,erpChanged=oldErp!==erp;
   const requestersChanged=JSON.stringify(iv._additionalRequesters||[])!==JSON.stringify(additional),gpsChanged=JSON.stringify(interventionGpsCoordinates(iv))!==JSON.stringify(gps.coordinates);
@@ -5061,7 +5061,7 @@ function saveComplementInfo(id){
   if(requestersChanged)notes.push('Autres requérants : '+(additional.join(' · ')||'aucun'));
   if(gpsChanged)notes.push(gps.coordinates?'Position GPS mise à jour : '+gps.coordinates.join(', '):'Position GPS supprimée');
   if(erpChanged)notes.push(erp?'Intervention signalée comme prioritaire — ERP':'Signalement ERP retiré');
-  iv.tel=phones[0]||'';iv.tels=phones;iv.reqDispo=reqDispo;iv._additionalRequesters=additional;iv._gpsCoordinates=gps.coordinates;iv._erp=erp;iv._urgence=erp;
+  iv.tel=phones[0]||'';iv.tels=phones;iv.reqDispo=reqDispo;iv._additionalRequesters=additional;iv._gpsCoordinates=gps.coordinates;iv._erp=erp;iv._urgence=erp||!!iv._prioritaire;
   if(!iv._appelDetails||typeof iv._appelDetails!=='object')iv._appelDetails={};
   if(reqDispo)iv._appelDetails['Disponibilité du requérant']=reqDispo.label;else delete iv._appelDetails['Disponibilité du requérant'];
   if(erp)iv._appelDetails['Établissement recevant du public']='Oui — prioritaire';else delete iv._appelDetails['Établissement recevant du public'];

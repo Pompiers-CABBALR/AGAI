@@ -173,7 +173,7 @@ for (const file of ['modules/07-appel-js.js', 'app.js']) {
       renderAdditionalRequesterFields: () => {}, resetAppelPhones: () => {},
       resetReqAvailability: () => {}, resetAppelAnimals: () => {},
       resetAppelNids: () => {}, rc: () => {}, rNatures: () => {},
-      NAT: [], toggleErpUrgence: () => {}
+      NAT: [], toggleErpUrgence: () => {}, toggleAppelPriority: () => {}
     };
     vm.runInNewContext(source.slice(start, end) + '\nglobalThis.reset=rF;', context);
     context.reset();
@@ -200,7 +200,7 @@ for (const file of ['modules/07-appel-js.js', 'app.js']) {
   const end = source.indexOf('function annulerAppel(', start);
   assert.ok(start >= 0 && end > start);
 
-  function callHarness({ pilp = false, durable = true, switchDuringQueue = false } = {}) {
+  function callHarness({ pilp = false, durable = true, switchDuringQueue = false, priority = false } = {}) {
     const calls = { reset: 0, save: 0, clearKey: 0, rows: [], toasts: [] };
     const timers = [];
     const banner = { style: {}, dataset: {}, innerHTML: '' };
@@ -208,7 +208,10 @@ for (const file of ['modules/07-appel-js.js', 'app.js']) {
       fa: { value: '1 rue du test' }, fa2: { value: '' },
       fo: { value: 'Prise d’appel' }, fr: { value: 'Requérant' },
       'chk-pilp-direct': { checked: pilp }, 'chk-sdis': { checked: false },
-      'chk-erp': { checked: false }, cm: banner
+      'chk-erp': { checked: false },
+      'chk-prioritaire': { checked: priority },
+      'appel-priorite-motif': { value: priority ? 'Personne vulnérable exposée' : '' },
+      cm: banner
     };
     const station = { ivs: [], pilpIvs: [] };
     const context = {
@@ -250,6 +253,15 @@ for (const file of ['modules/07-appel-js.js', 'app.js']) {
   }
 
   for (const pilp of [false, true]) {
+    test(`${file}: ${pilp ? 'PILP' : 'appel'} transmet la priorité et son motif`, async () => {
+      const h = callHarness({ pilp, priority: true });
+      await h.context.createCall();
+      const row = pilp ? h.station.pilpIvs[0] : h.station.ivs[0];
+      assert.equal(row._prioritaire, true);
+      assert.equal(row._urgence, true);
+      assert.equal(row._prioriteMotif, 'Personne vulnérable exposée');
+    });
+
     test(`${file}: ${pilp ? 'PILP' : 'appel'} reste en attente avant acquittement serveur`, async () => {
       const h = callHarness({ pilp });
       await h.context.createCall();

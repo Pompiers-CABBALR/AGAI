@@ -98,6 +98,10 @@ test('activé : émission unique avant ouverture, puis un seul bouton d’impres
   assert.equal(typeof env.confirm(),'function');
   await env.confirm()();
   assert.equal(env.calls.filter(x=>x.url?.endsWith('agai_issue_report_edition')).length,1);
+  const opened=env.calls.find(x=>x&&typeof x.html==='string');
+  assert.ok(opened);
+  assert.doesNotMatch(opened.html,/ORIGINAL\s+N[°º]|DUPLICATA\s+N[°º]/);
+  assert.doesNotMatch(opened.html,/onclick="window\.print\(\)"/);
   assert.equal(env.button.dataset.reportEditionType,'iv');
   env.context._onIframePrint();
   env.context._onIframePrint();
