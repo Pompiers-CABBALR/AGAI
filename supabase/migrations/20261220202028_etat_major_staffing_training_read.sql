@@ -56,7 +56,7 @@ declare result jsonb;
 begin
   select * into actor from agai_private.current_access();
   if not found or not actor.can_login
-     or actor.app_role not in ('responsable_formation','chef_corps','superadmin') then
+     or actor.app_role not in ('responsable_formation','superadmin') then
     raise exception 'AGAI_TRAINING_ROSTER_FORBIDDEN' using errcode = '42501';
   end if;
 

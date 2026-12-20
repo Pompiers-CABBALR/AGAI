@@ -43,6 +43,7 @@ test('les effectifs et formateurs restent des vues minimales réservées aux rô
     assert.equal(byStation.CIS05.arrets,1);
     assert.equal(byStation.CIS02.disponibilites,1);
     assert.doesNotMatch(JSON.stringify(staffing),/secret@example|"nom"/);
+    await assert.rejects(db.query('select public.agai_training_roster()'),/AGAI_TRAINING_ROSTER_FORBIDDEN/);
 
     await db.query("select set_config('agai.test_role','responsable_formation',false)");
     await assert.rejects(db.query('select public.agai_staffing_overview()'),/AGAI_STAFFING_READ_FORBIDDEN/);

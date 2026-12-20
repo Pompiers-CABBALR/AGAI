@@ -30486,7 +30486,7 @@ function rFormFormateurs(){
 async function refreshEtatMajorTrainers(){
   const panel=document.getElementById('etat-major-trainers-panel');
   if(!panel)return;
-  const allowed=CU&&['responsable_formation','chef_corps','superadmin'].includes(CU.appRole);
+  const allowed=CU&&['responsable_formation','superadmin'].includes(CU.appRole);
   panel.style.display=allowed?'':'none';
   if(!allowed)return;
   panel.innerHTML='<div class="panel-title">👨‍🏫 Formateurs par caserne</div><div>Chargement…</div>';

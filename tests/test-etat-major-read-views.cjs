@@ -49,6 +49,10 @@ for(const file of ['modules/20-formations-js.js','app.js']){
     await ctx.refreshEtatMajorTrainers();
     assert.equal(panel.style.display,'none');
     assert.equal(calls,0);
+    ctx.CU={l:'chef',appRole:'chef_corps'};
+    await ctx.refreshEtatMajorTrainers();
+    assert.equal(panel.style.display,'none');
+    assert.equal(calls,0);
     ctx.CU={l:'formateur',appRole:'responsable_formation'};
     await ctx.refreshEtatMajorTrainers();
     assert.equal(calls,1);
