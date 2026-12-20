@@ -61,7 +61,7 @@ begin
   end if;
 
   select coalesce(jsonb_agg(jsonb_build_object(
-    'caserne_id',r.caserne,'login',r.data->>'l',
+    'caserne_id',r.caserne,
     'nom',coalesce(r.data->>'nom',''),
     'prenom',coalesce(r.data->>'prenom',''),
     'grade',coalesce(r.data->>'grade',''),

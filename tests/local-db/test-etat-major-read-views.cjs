@@ -49,7 +49,7 @@ test('les effectifs et formateurs restent des vues minimales réservées aux rô
     const trainers=(await db.query('select public.agai_training_roster() as data')).rows[0].data;
     assert.equal(trainers.length,2);
     assert.deepEqual(trainers.map(row=>row.caserne_id).sort(),['CIS02','CIS05']);
-    assert.doesNotMatch(JSON.stringify(trainers),/secret@example/);
+    assert.doesNotMatch(JSON.stringify(trainers),/secret@example|"login"/);
   }finally{await db.close();}
 });
 
