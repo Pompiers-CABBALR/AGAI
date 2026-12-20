@@ -201,6 +201,45 @@ function rFormFormateurs(){
   if(btn){btn.style.display='';btn.textContent='+ Nouvelle formation';}
   rFormFormList();
   rFormFormRecap();
+  refreshEtatMajorTrainers();
+}
+
+async function refreshEtatMajorTrainers(){
+  const panel=document.getElementById('etat-major-trainers-panel');
+  if(!panel)return;
+  const allowed=CU&&['responsable_formation','chef_corps','superadmin'].includes(CU.appRole);
+  panel.style.display=allowed?'':'none';
+  if(!allowed)return;
+  panel.innerHTML='<div class="panel-title">👨‍🏫 Formateurs par caserne</div><div>Chargement…</div>';
+  const login=CU.l;
+  try{
+    const rows=await etatMajorReadRpc('agai_training_roster');
+    if(!CU||CU.l!==login||!document.getElementById('etat-major-trainers-panel'))return;
+    const byStation=new Map();
+    (Array.isArray(rows)?rows:[]).forEach(function(person){
+      if(!byStation.has(person.caserne_id))byStation.set(person.caserne_id,[]);
+      byStation.get(person.caserne_id).push(person);
+    });
+    panel.innerHTML='<div class="panel-title">👨‍🏫 Formateurs par caserne <button type="button" class="btn sm" onclick="refreshEtatMajorTrainers()">Actualiser</button></div>'
+      +'<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:10px;">'
+      +sortedCasernesForDisplay(OP_CASERNES()).map(function(station){
+        const trainers=byStation.get(station.id)||[];
+        return '<div style="border:1px solid var(--brd);border-radius:8px;padding:9px;">'
+          +'<strong>'+escHtml(station.nom)+'</strong>'
+          +(trainers.length?trainers.map(function(person){
+            const functions=Array.isArray(person.fonctions)?person.fonctions.join(', '):'';
+            return '<div style="font-size:12px;border-top:1px solid var(--brd);margin-top:5px;padding-top:5px;">'
+              +escHtml([person.grade,person.nom,person.prenom].filter(Boolean).join(' '))
+              +(functions?'<div style="font-size:11px;color:var(--t2);">'+escHtml(functions)+'</div>':'')+'</div>';
+          }).join(''):'<div style="font-size:11px;color:var(--t2);margin-top:5px;">Aucun formateur déclaré</div>')
+          +'</div>';
+      }).join('')+'</div>';
+  }catch(error){
+    if(!CU||CU.l!==login||!document.getElementById('etat-major-trainers-panel'))return;
+    panel.innerHTML='<div class="panel-title">👨‍🏫 Formateurs par caserne</div>'
+      +'<div style="color:#B45309;">Liste indisponible. Vérifiez la connexion avant de la consulter. '
+      +'<button type="button" class="btn sm" onclick="refreshEtatMajorTrainers()">Réessayer</button></div>';
+  }
 }
 
 function rFormStagList(){

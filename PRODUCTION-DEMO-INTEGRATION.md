@@ -26,4 +26,4 @@
 - Exécuter les tests de l'application assemblée, les tests de base et un essai fonctionnel sur appareils ; suivre les erreurs de synchronisation après chaque lot.
 - Publier par lots réversibles avec critères de retour arrière. Ne pas supprimer de données existantes par migration.
 
-Le premier lot de code local couvre uniquement la priorité manuelle et le retrait du bandeau d'impression. Le reste de cette liste n'est pas encore implémenté en production.
+Le premier lot de code local couvre la priorité manuelle et le retrait du bandeau d'impression. Un deuxième lot local ajoute la lecture limitée des effectifs et des formateurs par caserne. Les accès opérationnels multi-casernes, le déplacement du responsable formation vers l'État-Major et les autres éléments ne sont pas encore implémentés en production.
