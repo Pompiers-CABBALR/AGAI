@@ -1239,7 +1239,7 @@ function renderInterventionRow(iv, ag, tireur) {
       ${hasAdministrativeAccount()&&operationalStartOffsiteConfirmed(iv._departGeoControle)?'<span class="bdg" style="background:#FFF7ED;color:#92400E;font-size:10px;">'+(typeof offsiteReviewFor==='function'&&offsiteReviewFor(iv)?'✓ Départ contrôlé':'⚠️ Départ hors caserne')+'</span>':''}
       ${isPilp ? '<span class="bdg bpilp" style="font-size:10px;">PILP</span>' : ''}
       ${isRenfortUT ? '<span class="bdg" style="background:#7C3AED;color:#fff;font-size:10px;">Renfort UT</span>' : isRenfortInternal ? '<span class="bdg" style="background:#047857;color:#fff;font-size:10px;">Renfort interne</span>' : ''}
-      ${iv._urgence ? '<span class="bdg" style="background:#B91C1C;color:#fff;font-size:10px;font-weight:700;">PRIORITAIRE — ERP</span>' : ''}
+      ${iv._urgence ? '<span class="bdg" style="background:#B91C1C;color:#fff;font-size:10px;font-weight:700;">'+(iv._erp||!iv._prioritaire?'PRIORITAIRE — ERP':'PRIORITAIRE')+'</span>' : ''}
       ${iv._sdis ? '<span class="bdg" style="background:#1D4ED8;color:#fff;font-size:10px;font-weight:700;">SDIS</span>' : ''}
       ${writingCredit ? '<span class="bdg" style="background:#F0FDFA;color:#0F766E;font-size:10px;" title="Clôture opérationnelle '+escHtml(iv._hFin)+' conservée">⏱ Fin après rapport '+escHtml(writingCredit.endTime)+'</span>' : ''}
       ${(iv._heureDebutModifiee&&hasAdministrativeAccount()||iv._heureFinModifiee&&hasAdministrativeAccount())&&!iv._sdis ? '<span class="bdg" title="Horaire corrigé — consulter la traçabilité" style="background:#FFF7ED;color:#9A3412;border:1px solid #FDBA74;font-size:10px;font-weight:700;">&#x23F1; Horaire corrigé</span>' : ''}
@@ -1953,7 +1953,7 @@ function oM(id){
     ${legacyOffsiteInfo}
     ${reportCreditInfo}
     ${pilpReadOnly?'<div style="background:#EFF6FF;border:1px solid #93C5FD;border-radius:8px;padding:8px 12px;font-size:12px;font-weight:600;color:#1D4ED8;margin-bottom:10px;">👁️ Consultation PILP en lecture seule</div>':''}
-    ${iv._urgence?'<div style="background:#FEE2E2;border:2px solid #B91C1C;border-radius:8px;padding:10px 12px;font-size:14px;font-weight:800;color:#991B1B;margin-bottom:10px;text-align:center;">PRIORITAIRE — ÉTABLISSEMENT RECEVANT DU PUBLIC (ERP)</div>':''}
+    ${iv._urgence?'<div style="background:#FEE2E2;border:2px solid #B91C1C;border-radius:8px;padding:10px 12px;font-size:14px;font-weight:800;color:#991B1B;margin-bottom:10px;text-align:center;">'+(iv._erp?'PRIORITAIRE — ÉTABLISSEMENT RECEVANT DU PUBLIC (ERP)':'INTERVENTION PRIORITAIRE')+(iv._prioriteMotif?'<div style="font-size:12px;font-weight:500;overflow-wrap:anywhere;">Motif : '+escHtml(iv._prioriteMotif)+'</div>':'')+'</div>':''}
     ${iv._sdis?'<div style="background:#DBEAFE;border:1px solid #93C5FD;border-radius:8px;padding:8px 12px;font-size:13px;font-weight:700;color:#1D4ED8;margin-bottom:10px;text-align:center;">&#x1F691; INTERVENTION SDIS</div>':''}
     ${iv._historicalEntry&&hasAdministrativeAccount()?'<div style="background:#FFF7ED;border:1px solid #FDBA74;border-radius:8px;padding:10px;margin-bottom:10px;font-size:11px;line-height:1.5;">Saisie historique le '+escHtml(iv._historicalEntry.createdAt||'')+' par '+escHtml(iv._historicalEntry.createdBy||'')+' · Motif : '+escHtml(iv._historicalEntry.reason||'')+'</div>':''}
     ${iv._avisPassage?'<div style="background:#F3EAF8;border:2px solid #9B59B6;border-radius:8px;padding:8px 12px;font-size:13px;font-weight:700;color:#6C3483;margin-bottom:10px;text-align:center;">🟣 Un avis de passage a été laissé'+(getAvisPassageDateTimeLabel(iv)?' le '+escHtml(getAvisPassageDateTimeLabel(iv)):'')+(iv._avisPassageClasse?' — classé':'')+' pour cette intervention</div>':''}
@@ -2845,7 +2845,7 @@ function creerSuiteApresCloture(iv,followup,h,allocation){
     req:iv.req||'',tel:tels[0]||'',tels,_additionalRequesters:Array.isArray(iv._additionalRequesters)?iv._additionalRequesters.slice():[],
     reqDispo:null,_nidsAppel:Array.isArray(iv._nidsAppel)?JSON.parse(JSON.stringify(iv._nidsAppel)):[],
     _appelDetails:iv._appelDetails?JSON.parse(JSON.stringify(iv._appelDetails)):null,
-    _erp:!!iv._erp,_urgence:!!iv._urgence,agr:null,eng:null,
+    _erp:!!iv._erp,_prioritaire:!!iv._prioritaire,_prioriteMotif:iv._prioritaire?String(iv._prioriteMotif||''):'',_urgence:!!iv._urgence,agr:null,eng:null,
     _followupSourceId:iv.id,_followupReason:followup.motif,_followupDetails:followup.detail,
     avisIds:[],rappels:0,tl:[Object.assign(mkTL('en-attente',h,CU.l),{note})]};
   if(pilp){

@@ -285,6 +285,11 @@ try {
           <input type="checkbox" id="chk-erp" onchange="toggleErpUrgence()"/>
           <span><strong>Établissement recevant du public (ERP)</strong><br><span style="font-size:11px;color:var(--t2);">Cochez si l'adresse est un ERP.</span><span class="appel-erp-urgence" id="erp-urgence-msg">Intervention automatiquement classée prioritaire</span></span>
         </label>
+        <label class="appel-erp">
+          <input type="checkbox" id="chk-prioritaire" onchange="toggleAppelPriority()"/>
+          <span><strong>Intervention prioritaire pour une autre raison</strong><br><span style="font-size:11px;color:var(--t2);">Signalez une situation nécessitant un traitement prioritaire, même hors ERP.</span></span>
+        </label>
+        <div class="fg" id="appel-priorite-wrap" style="display:none;"><label class="fgl" for="appel-priorite-motif">Justification de la priorité *</label><textarea class="fta" id="appel-priorite-motif" maxlength="1000" placeholder="Ex. : guêpes dans l’habitation d’une personne âgée" oninput="validateAppelPriority()"></textarea><div class="ferr" id="appel-priorite-error" style="display:none;">Expliquez pourquoi cette intervention est prioritaire.</div></div>
         <div class="fg"><div class="fgl">Observations</div><textarea class="fta" id="fo" placeholder="Détails..."></textarea></div>
         <label style="display:flex;align-items:center;gap:10px;padding:10px 12px;background:#EFF6FF;border:1px solid #BFDBFE;border-radius:10px;cursor:pointer;margin-bottom:10px;"><input type="checkbox" id="chk-sdis" style="width:18px;height:18px;accent-color:#1D4ED8;"/><span style="font-size:13px;font-weight:600;color:#1D4ED8;">🚒 Intervention SDIS</span></label>
         <div class="vbann" id="vb2">⚠️ Remplir tous les champs obligatoires.</div>

@@ -595,6 +595,11 @@ function reprendreAvisPassage(id){
   document.getElementById('fa2').value=source.addrComp||parts.slice(1).join(' — ');
   document.getElementById('fr').value=source.req||'';
   document.getElementById('fo').value=source.det||source.obs||'';
+  const erpInput=document.getElementById('chk-erp');if(erpInput)erpInput.checked=!!source._erp;
+  toggleErpUrgence();
+  const priorityInput=document.getElementById('chk-prioritaire');if(priorityInput)priorityInput.checked=!!source._prioritaire;
+  const priorityReason=document.getElementById('appel-priorite-motif');if(priorityReason)priorityReason.value=source._prioriteMotif||'';
+  toggleAppelPriority();
   const phones=getInterventionPhones(source);
   if(phones.length)document.getElementById('ft').value=phones[0];
   phones.slice(1).forEach(function(phone){addAppelPhone();const fields=document.querySelectorAll('#appel-phones [data-appel-phone]');fields[fields.length-1].value=phone;});
@@ -1006,11 +1011,24 @@ function toggleErpUrgence(){
   const checked=!!document.getElementById('chk-erp')?.checked;
   const msg=document.getElementById('erp-urgence-msg');if(msg)msg.style.display=checked?'block':'none';
 }
+function toggleAppelPriority(){
+  const checked=!!document.getElementById('chk-prioritaire')?.checked;
+  const wrap=document.getElementById('appel-priorite-wrap');if(wrap)wrap.style.display=checked?'':'none';
+  validateAppelPriority();
+}
+function validateAppelPriority(){
+  const checked=!!document.getElementById('chk-prioritaire')?.checked;
+  const motif=document.getElementById('appel-priorite-motif');
+  const valid=!checked||!!motif?.value.trim();
+  const error=document.getElementById('appel-priorite-error');if(error)error.style.display=valid?'none':'block';
+  if(motif)motif.setAttribute('aria-invalid',valid?'false':'true');
+  return valid;
+}
 function getInterventionPhones(iv){
   const vals=Array.isArray(iv&&iv.tels)&&iv.tels.length?iv.tels:iv&&iv.tel?[iv.tel]:[];
   return [...new Set(vals.map(v=>String(v||'').trim()).filter(Boolean))];
 }
-function vF(){let ok=true;[['a','ea'],['r','er'],['t','et']].forEach(([id,eid])=>{const el=document.getElementById('f'+id);if(!el.value.trim()){ok=false;el.classList.add('err');document.getElementById(eid).style.display='block';}});if(!selC2){ok=false;document.getElementById('ci').classList.add('err');document.getElementById('ec').style.display='block';}if(!validateReqAvailability())ok=false;if(!validateAppelAnimals())ok=false;if(!validateAppelNids())ok=false;if(!ok)document.getElementById('vb2').style.display='block';return ok;}
+function vF(){let ok=true;[['a','ea'],['r','er'],['t','et']].forEach(([id,eid])=>{const el=document.getElementById('f'+id);if(!el.value.trim()){ok=false;el.classList.add('err');document.getElementById(eid).style.display='block';}});if(!selC2){ok=false;document.getElementById('ci').classList.add('err');document.getElementById('ec').style.display='block';}if(!validateReqAvailability())ok=false;if(!validateAppelAnimals())ok=false;if(!validateAppelNids())ok=false;if(!validateAppelPriority())ok=false;if(!ok)document.getElementById('vb2').style.display='block';return ok;}
 
 // ────────────────── ENREGISTRER APPEL ──────────────────
 // Capture les détails contextuels saisis dans les sous-menus de la prise d'appel.
@@ -1055,6 +1073,7 @@ function _captureAppelDetails(){
   const reqDispo=getReqAvailability();
   if(reqDispo)d['Disponibilité du requérant']=reqDispo.label;
   if(document.getElementById('chk-erp')?.checked)d['Établissement recevant du public']='Oui — prioritaire';
+  if(document.getElementById('chk-prioritaire')?.checked)d['Priorité signalée']=document.getElementById('appel-priorite-motif').value.trim();
   return Object.keys(d).length?d:null;
 }
 
@@ -1161,6 +1180,8 @@ async function enr(){
   const reqDispo=getReqAvailability();
   const additionalRequesters=readAdditionalRequesterFields('appel-extra-req');
   const erp=!!document.getElementById('chk-erp')?.checked;
+  const prioritaire=!!document.getElementById('chk-prioritaire')?.checked;
+  const prioriteMotif=prioritaire?document.getElementById('appel-priorite-motif').value.trim():'';
   const animauxAppel=getAppelAnimals();
   if(pilpDirect&&natureAppel==='Nid de frelons asiatiques'){
     const primaryNid=nidsAppel[0]||{};
@@ -1169,7 +1190,7 @@ async function enr(){
       id:nextPilpId(annee),ivRef:null,_numApl:numApl,_aplReservationKey:allocation.actionKey,
       // Aucun numéro d'intervention tant que la PILP reste en attente.
       n:'Nid de frelons asiatiques — PILP',addr,_addrBase:addrBase,_addressCoordinates:addrSelectedCoords?addrSelectedCoords.slice():null,_gpsCoordinates:gps.coordinates,com,h,
-      req:document.getElementById('fr').value.trim(),tel:tels[0]||'',tels,_additionalRequesters:additionalRequesters,reqDispo,_nidsAppel:nidsAppel,_erp:erp,_urgence:erp,
+      req:document.getElementById('fr').value.trim(),tel:tels[0]||'',tels,_additionalRequesters:additionalRequesters,reqDispo,_nidsAppel:nidsAppel,_erp:erp,_prioritaire:prioritaire,_prioriteMotif:prioriteMotif,_urgence:erp||prioritaire,
       op:CU.l,localisation:primaryNid.localisation||null,hauteur:Number.isFinite(primaryHeight)?primaryHeight:null,reconnaissanceFaite:false,_pilpReconnaissanceChef:null,axeTir:null,_axeTirEtat:'a-verifier',_pilpPeriode:'a-determiner',_pilpPeriodePrecision:'',_pilpPlanningUpdatedAt:Date.now(),_pilpPlanningUpdatedBy:CU.l,obs:det,
       _appelDetails:Object.assign({},appelDetails||{},{'Hauteur déclarée':Number.isFinite(primaryHeight)?primaryHeight+' m':'Non renseignée','Reconnaissance':'Non réalisée'}),
       // Une PILP en attente reste libre : l'opérateur qui prend l'appel
@@ -1196,7 +1217,7 @@ async function enr(){
   }
   // Enregistrement normal — id = numéro APL, numéro INT attribué à la clôture
   const newIv={id:makeInterventionRecordId(numApl),_numApl:numApl,_aplReservationKey:allocation.actionKey,
-    n:natureAppel,_natureAppelInitiale:selNat,addr,_addrBase:addrBase,_addressCoordinates:addrSelectedCoords?addrSelectedCoords.slice():null,_gpsCoordinates:gps.coordinates,com,h,op:CU.l,s:'en-attente',det,eng:null,_sdis:document.getElementById('chk-sdis')?.checked||false,_erp:erp,_urgence:erp,_animauxAppel:animauxAppel,_nidsAppel:nidsAppel,
+    n:natureAppel,_natureAppelInitiale:selNat,addr,_addrBase:addrBase,_addressCoordinates:addrSelectedCoords?addrSelectedCoords.slice():null,_gpsCoordinates:gps.coordinates,com,h,op:CU.l,s:'en-attente',det,eng:null,_sdis:document.getElementById('chk-sdis')?.checked||false,_erp:erp,_prioritaire:prioritaire,_prioriteMotif:prioriteMotif,_urgence:erp||prioritaire,_animauxAppel:animauxAppel,_nidsAppel:nidsAppel,
     req:document.getElementById('fr').value.trim(),tel:tels[0]||'',tels,_additionalRequesters:additionalRequesters,reqDispo,
     obs:'',agr:null,rappels:exIv.length+exPilp.length,avisIds:exIv.concat(exPilp).map(iv=>iv.id),_appelDetails:appelDetails,
     tl:[mkTL('en-attente',h,CU.l)]};
@@ -1281,6 +1302,9 @@ function rF(){
   const sdis=document.getElementById('chk-sdis');if(sdis)sdis.checked=false;
   const erp=document.getElementById('chk-erp');if(erp)erp.checked=false;
   toggleErpUrgence();
+  const priority=document.getElementById('chk-prioritaire');if(priority)priority.checked=false;
+  const reason=document.getElementById('appel-priorite-motif');if(reason)reason.value='';
+  toggleAppelPriority();
 }
 function updateH(){document.getElementById('hv').textContent=hoA?getH(hoA):getH(N());}
 function cpH(){const v=document.getElementById('hv').textContent;if(navigator.clipboard)navigator.clipboard.writeText(v).catch(()=>{});const b=document.querySelector('.cpbtn');if(b){b.textContent='✅';setTimeout(()=>b.textContent='&#x1F4CB; Copier',1500);}}

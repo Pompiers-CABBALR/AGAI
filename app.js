@@ -7244,6 +7244,11 @@ function reprendreAvisPassage(id){
   document.getElementById('fa2').value=source.addrComp||parts.slice(1).join(' — ');
   document.getElementById('fr').value=source.req||'';
   document.getElementById('fo').value=source.det||source.obs||'';
+  const erpInput=document.getElementById('chk-erp');if(erpInput)erpInput.checked=!!source._erp;
+  toggleErpUrgence();
+  const priorityInput=document.getElementById('chk-prioritaire');if(priorityInput)priorityInput.checked=!!source._prioritaire;
+  const priorityReason=document.getElementById('appel-priorite-motif');if(priorityReason)priorityReason.value=source._prioriteMotif||'';
+  toggleAppelPriority();
   const phones=getInterventionPhones(source);
   if(phones.length)document.getElementById('ft').value=phones[0];
   phones.slice(1).forEach(function(phone){addAppelPhone();const fields=document.querySelectorAll('#appel-phones [data-appel-phone]');fields[fields.length-1].value=phone;});
@@ -7655,11 +7660,24 @@ function toggleErpUrgence(){
   const checked=!!document.getElementById('chk-erp')?.checked;
   const msg=document.getElementById('erp-urgence-msg');if(msg)msg.style.display=checked?'block':'none';
 }
+function toggleAppelPriority(){
+  const checked=!!document.getElementById('chk-prioritaire')?.checked;
+  const wrap=document.getElementById('appel-priorite-wrap');if(wrap)wrap.style.display=checked?'':'none';
+  validateAppelPriority();
+}
+function validateAppelPriority(){
+  const checked=!!document.getElementById('chk-prioritaire')?.checked;
+  const motif=document.getElementById('appel-priorite-motif');
+  const valid=!checked||!!motif?.value.trim();
+  const error=document.getElementById('appel-priorite-error');if(error)error.style.display=valid?'none':'block';
+  if(motif)motif.setAttribute('aria-invalid',valid?'false':'true');
+  return valid;
+}
 function getInterventionPhones(iv){
   const vals=Array.isArray(iv&&iv.tels)&&iv.tels.length?iv.tels:iv&&iv.tel?[iv.tel]:[];
   return [...new Set(vals.map(v=>String(v||'').trim()).filter(Boolean))];
 }
-function vF(){let ok=true;[['a','ea'],['r','er'],['t','et']].forEach(([id,eid])=>{const el=document.getElementById('f'+id);if(!el.value.trim()){ok=false;el.classList.add('err');document.getElementById(eid).style.display='block';}});if(!selC2){ok=false;document.getElementById('ci').classList.add('err');document.getElementById('ec').style.display='block';}if(!validateReqAvailability())ok=false;if(!validateAppelAnimals())ok=false;if(!validateAppelNids())ok=false;if(!ok)document.getElementById('vb2').style.display='block';return ok;}
+function vF(){let ok=true;[['a','ea'],['r','er'],['t','et']].forEach(([id,eid])=>{const el=document.getElementById('f'+id);if(!el.value.trim()){ok=false;el.classList.add('err');document.getElementById(eid).style.display='block';}});if(!selC2){ok=false;document.getElementById('ci').classList.add('err');document.getElementById('ec').style.display='block';}if(!validateReqAvailability())ok=false;if(!validateAppelAnimals())ok=false;if(!validateAppelNids())ok=false;if(!validateAppelPriority())ok=false;if(!ok)document.getElementById('vb2').style.display='block';return ok;}
 
 // ────────────────── ENREGISTRER APPEL ──────────────────
 // Capture les détails contextuels saisis dans les sous-menus de la prise d'appel.
@@ -7704,6 +7722,7 @@ function _captureAppelDetails(){
   const reqDispo=getReqAvailability();
   if(reqDispo)d['Disponibilité du requérant']=reqDispo.label;
   if(document.getElementById('chk-erp')?.checked)d['Établissement recevant du public']='Oui — prioritaire';
+  if(document.getElementById('chk-prioritaire')?.checked)d['Priorité signalée']=document.getElementById('appel-priorite-motif').value.trim();
   return Object.keys(d).length?d:null;
 }
 
@@ -7810,6 +7829,8 @@ async function enr(){
   const reqDispo=getReqAvailability();
   const additionalRequesters=readAdditionalRequesterFields('appel-extra-req');
   const erp=!!document.getElementById('chk-erp')?.checked;
+  const prioritaire=!!document.getElementById('chk-prioritaire')?.checked;
+  const prioriteMotif=prioritaire?document.getElementById('appel-priorite-motif').value.trim():'';
   const animauxAppel=getAppelAnimals();
   if(pilpDirect&&natureAppel==='Nid de frelons asiatiques'){
     const primaryNid=nidsAppel[0]||{};
@@ -7818,7 +7839,7 @@ async function enr(){
       id:nextPilpId(annee),ivRef:null,_numApl:numApl,_aplReservationKey:allocation.actionKey,
       // Aucun numéro d'intervention tant que la PILP reste en attente.
       n:'Nid de frelons asiatiques — PILP',addr,_addrBase:addrBase,_addressCoordinates:addrSelectedCoords?addrSelectedCoords.slice():null,_gpsCoordinates:gps.coordinates,com,h,
-      req:document.getElementById('fr').value.trim(),tel:tels[0]||'',tels,_additionalRequesters:additionalRequesters,reqDispo,_nidsAppel:nidsAppel,_erp:erp,_urgence:erp,
+      req:document.getElementById('fr').value.trim(),tel:tels[0]||'',tels,_additionalRequesters:additionalRequesters,reqDispo,_nidsAppel:nidsAppel,_erp:erp,_prioritaire:prioritaire,_prioriteMotif:prioriteMotif,_urgence:erp||prioritaire,
       op:CU.l,localisation:primaryNid.localisation||null,hauteur:Number.isFinite(primaryHeight)?primaryHeight:null,reconnaissanceFaite:false,_pilpReconnaissanceChef:null,axeTir:null,_axeTirEtat:'a-verifier',_pilpPeriode:'a-determiner',_pilpPeriodePrecision:'',_pilpPlanningUpdatedAt:Date.now(),_pilpPlanningUpdatedBy:CU.l,obs:det,
       _appelDetails:Object.assign({},appelDetails||{},{'Hauteur déclarée':Number.isFinite(primaryHeight)?primaryHeight+' m':'Non renseignée','Reconnaissance':'Non réalisée'}),
       // Une PILP en attente reste libre : l'opérateur qui prend l'appel
@@ -7845,7 +7866,7 @@ async function enr(){
   }
   // Enregistrement normal — id = numéro APL, numéro INT attribué à la clôture
   const newIv={id:makeInterventionRecordId(numApl),_numApl:numApl,_aplReservationKey:allocation.actionKey,
-    n:natureAppel,_natureAppelInitiale:selNat,addr,_addrBase:addrBase,_addressCoordinates:addrSelectedCoords?addrSelectedCoords.slice():null,_gpsCoordinates:gps.coordinates,com,h,op:CU.l,s:'en-attente',det,eng:null,_sdis:document.getElementById('chk-sdis')?.checked||false,_erp:erp,_urgence:erp,_animauxAppel:animauxAppel,_nidsAppel:nidsAppel,
+    n:natureAppel,_natureAppelInitiale:selNat,addr,_addrBase:addrBase,_addressCoordinates:addrSelectedCoords?addrSelectedCoords.slice():null,_gpsCoordinates:gps.coordinates,com,h,op:CU.l,s:'en-attente',det,eng:null,_sdis:document.getElementById('chk-sdis')?.checked||false,_erp:erp,_prioritaire:prioritaire,_prioriteMotif:prioriteMotif,_urgence:erp||prioritaire,_animauxAppel:animauxAppel,_nidsAppel:nidsAppel,
     req:document.getElementById('fr').value.trim(),tel:tels[0]||'',tels,_additionalRequesters:additionalRequesters,reqDispo,
     obs:'',agr:null,rappels:exIv.length+exPilp.length,avisIds:exIv.concat(exPilp).map(iv=>iv.id),_appelDetails:appelDetails,
     tl:[mkTL('en-attente',h,CU.l)]};
@@ -7930,6 +7951,9 @@ function rF(){
   const sdis=document.getElementById('chk-sdis');if(sdis)sdis.checked=false;
   const erp=document.getElementById('chk-erp');if(erp)erp.checked=false;
   toggleErpUrgence();
+  const priority=document.getElementById('chk-prioritaire');if(priority)priority.checked=false;
+  const reason=document.getElementById('appel-priorite-motif');if(reason)reason.value='';
+  toggleAppelPriority();
 }
 function updateH(){document.getElementById('hv').textContent=hoA?getH(hoA):getH(N());}
 function cpH(){const v=document.getElementById('hv').textContent;if(navigator.clipboard)navigator.clipboard.writeText(v).catch(()=>{});const b=document.querySelector('.cpbtn');if(b){b.textContent='✅';setTimeout(()=>b.textContent='&#x1F4CB; Copier',1500);}}
@@ -9175,7 +9199,7 @@ function renderInterventionRow(iv, ag, tireur) {
       ${hasAdministrativeAccount()&&operationalStartOffsiteConfirmed(iv._departGeoControle)?'<span class="bdg" style="background:#FFF7ED;color:#92400E;font-size:10px;">'+(typeof offsiteReviewFor==='function'&&offsiteReviewFor(iv)?'✓ Départ contrôlé':'⚠️ Départ hors caserne')+'</span>':''}
       ${isPilp ? '<span class="bdg bpilp" style="font-size:10px;">PILP</span>' : ''}
       ${isRenfortUT ? '<span class="bdg" style="background:#7C3AED;color:#fff;font-size:10px;">Renfort UT</span>' : isRenfortInternal ? '<span class="bdg" style="background:#047857;color:#fff;font-size:10px;">Renfort interne</span>' : ''}
-      ${iv._urgence ? '<span class="bdg" style="background:#B91C1C;color:#fff;font-size:10px;font-weight:700;">PRIORITAIRE — ERP</span>' : ''}
+      ${iv._urgence ? '<span class="bdg" style="background:#B91C1C;color:#fff;font-size:10px;font-weight:700;">'+(iv._erp||!iv._prioritaire?'PRIORITAIRE — ERP':'PRIORITAIRE')+'</span>' : ''}
       ${iv._sdis ? '<span class="bdg" style="background:#1D4ED8;color:#fff;font-size:10px;font-weight:700;">SDIS</span>' : ''}
       ${writingCredit ? '<span class="bdg" style="background:#F0FDFA;color:#0F766E;font-size:10px;" title="Clôture opérationnelle '+escHtml(iv._hFin)+' conservée">⏱ Fin après rapport '+escHtml(writingCredit.endTime)+'</span>' : ''}
       ${(iv._heureDebutModifiee&&hasAdministrativeAccount()||iv._heureFinModifiee&&hasAdministrativeAccount())&&!iv._sdis ? '<span class="bdg" title="Horaire corrigé — consulter la traçabilité" style="background:#FFF7ED;color:#9A3412;border:1px solid #FDBA74;font-size:10px;font-weight:700;">&#x23F1; Horaire corrigé</span>' : ''}
@@ -9889,7 +9913,7 @@ function oM(id){
     ${legacyOffsiteInfo}
     ${reportCreditInfo}
     ${pilpReadOnly?'<div style="background:#EFF6FF;border:1px solid #93C5FD;border-radius:8px;padding:8px 12px;font-size:12px;font-weight:600;color:#1D4ED8;margin-bottom:10px;">👁️ Consultation PILP en lecture seule</div>':''}
-    ${iv._urgence?'<div style="background:#FEE2E2;border:2px solid #B91C1C;border-radius:8px;padding:10px 12px;font-size:14px;font-weight:800;color:#991B1B;margin-bottom:10px;text-align:center;">PRIORITAIRE — ÉTABLISSEMENT RECEVANT DU PUBLIC (ERP)</div>':''}
+    ${iv._urgence?'<div style="background:#FEE2E2;border:2px solid #B91C1C;border-radius:8px;padding:10px 12px;font-size:14px;font-weight:800;color:#991B1B;margin-bottom:10px;text-align:center;">'+(iv._erp?'PRIORITAIRE — ÉTABLISSEMENT RECEVANT DU PUBLIC (ERP)':'INTERVENTION PRIORITAIRE')+(iv._prioriteMotif?'<div style="font-size:12px;font-weight:500;overflow-wrap:anywhere;">Motif : '+escHtml(iv._prioriteMotif)+'</div>':'')+'</div>':''}
     ${iv._sdis?'<div style="background:#DBEAFE;border:1px solid #93C5FD;border-radius:8px;padding:8px 12px;font-size:13px;font-weight:700;color:#1D4ED8;margin-bottom:10px;text-align:center;">&#x1F691; INTERVENTION SDIS</div>':''}
     ${iv._historicalEntry&&hasAdministrativeAccount()?'<div style="background:#FFF7ED;border:1px solid #FDBA74;border-radius:8px;padding:10px;margin-bottom:10px;font-size:11px;line-height:1.5;">Saisie historique le '+escHtml(iv._historicalEntry.createdAt||'')+' par '+escHtml(iv._historicalEntry.createdBy||'')+' · Motif : '+escHtml(iv._historicalEntry.reason||'')+'</div>':''}
     ${iv._avisPassage?'<div style="background:#F3EAF8;border:2px solid #9B59B6;border-radius:8px;padding:8px 12px;font-size:13px;font-weight:700;color:#6C3483;margin-bottom:10px;text-align:center;">🟣 Un avis de passage a été laissé'+(getAvisPassageDateTimeLabel(iv)?' le '+escHtml(getAvisPassageDateTimeLabel(iv)):'')+(iv._avisPassageClasse?' — classé':'')+' pour cette intervention</div>':''}
@@ -10781,7 +10805,7 @@ function creerSuiteApresCloture(iv,followup,h,allocation){
     req:iv.req||'',tel:tels[0]||'',tels,_additionalRequesters:Array.isArray(iv._additionalRequesters)?iv._additionalRequesters.slice():[],
     reqDispo:null,_nidsAppel:Array.isArray(iv._nidsAppel)?JSON.parse(JSON.stringify(iv._nidsAppel)):[],
     _appelDetails:iv._appelDetails?JSON.parse(JSON.stringify(iv._appelDetails)):null,
-    _erp:!!iv._erp,_urgence:!!iv._urgence,agr:null,eng:null,
+    _erp:!!iv._erp,_prioritaire:!!iv._prioritaire,_prioriteMotif:iv._prioritaire?String(iv._prioriteMotif||''):'',_urgence:!!iv._urgence,agr:null,eng:null,
     _followupSourceId:iv.id,_followupReason:followup.motif,_followupDetails:followup.detail,
     avisIds:[],rappels:0,tl:[Object.assign(mkTL('en-attente',h,CU.l),{note})]};
   if(pilp){
@@ -18244,7 +18268,7 @@ function showComplementModal(id){
     +(isPilpIntervention(iv)?'<div class="fg"><div class="fgl">Autres requérants PILP</div><div id="compl-extra-req"></div><button type="button" class="btn sm" onclick="addAdditionalRequesterField(\'compl-extra-req\')">+ Ajouter un requérant</button></div>':'')
     +'<div class="fg"><div class="fgl">Disponibilité du requérant <span style="font-size:10px;color:var(--t2);">(optionnel)</span></div><div id="compl-dispo-list"></div><button type="button" class="btn sm" onclick="renderComplementAvailabilityPeriods([])">Effacer toutes les disponibilités / indisponibilités</button></div>'
     +'<div class="fg"><div class="fgl">Coordonnées GPS <span style="font-size:10px;color:var(--t2);">(optionnel, point précis pour Maps)</span></div><div class="appel-requerant-grid"><input class="fi" id="compl-lat" type="text" inputmode="decimal" value="'+escHtml(gps[0]??'')+'" placeholder="Latitude" aria-label="Latitude GPS"><input class="fi" id="compl-lon" type="text" inputmode="decimal" value="'+escHtml(gps[1]??'')+'" placeholder="Longitude" aria-label="Longitude GPS"></div></div>'
-    +'<label class="appel-erp" style="margin-bottom:10px;"><input type="checkbox" id="compl-erp"'+((iv._erp||iv._urgence)?' checked':'')+'><span><strong>Établissement recevant du public (ERP)</strong><br><span style="font-size:11px;color:var(--t2);">L\u2019intervention sera signalée comme prioritaire dans les listes et sur sa fiche.</span></span></label>'
+    +'<label class="appel-erp" style="margin-bottom:10px;"><input type="checkbox" id="compl-erp"'+((iv._erp||iv._urgence&&!iv._prioritaire)?' checked':'')+'><span><strong>Établissement recevant du public (ERP)</strong><br><span style="font-size:11px;color:var(--t2);">L\u2019intervention sera signalée comme prioritaire dans les listes et sur sa fiche.</span></span></label>'
     +'<div class="fg"><div class="fgl">Information complémentaire <span style="font-size:10px;color:var(--t2);">(optionnel)</span></div>'
     +'<textarea class="fi" id="compl-info-val" rows="4" placeholder="ex. Le requérant signale que le nid est en hauteur, prévoir une échelle."></textarea></div>'
     +'<div id="compl-info-err" style="font-size:12px;color:#E24B4A;display:none;margin-bottom:8px;"></div>'
@@ -18269,7 +18293,7 @@ function saveComplementInfo(id){
   const periods=readComplementAvailabilityPeriods(),availabilityError=validateComplementAvailability(periods);
   if(availabilityError){err.style.display='block';err.textContent=availabilityError;return;}
   const reqDispo=reqAvailabilityFromPeriods(periods),oldPhones=getInterventionPhones(iv),oldLabel=iv.reqDispo&&iv.reqDispo.label||'',newLabel=reqDispo&&reqDispo.label||'';
-  const erp=!!document.getElementById('compl-erp')?.checked,oldErp=!!(iv._erp||iv._urgence);
+  const erp=!!document.getElementById('compl-erp')?.checked,oldErp=!!(iv._erp||iv._urgence&&!iv._prioritaire);
   const additional=isPilpIntervention(iv)?readAdditionalRequesterFields('compl-extra-req'):(iv._additionalRequesters||[]);
   const phonesChanged=JSON.stringify(oldPhones)!==JSON.stringify(phones),availabilityChanged=oldLabel!==newLabel,erpChanged=oldErp!==erp;
   const requestersChanged=JSON.stringify(iv._additionalRequesters||[])!==JSON.stringify(additional),gpsChanged=JSON.stringify(interventionGpsCoordinates(iv))!==JSON.stringify(gps.coordinates);
@@ -18281,7 +18305,7 @@ function saveComplementInfo(id){
   if(requestersChanged)notes.push('Autres requérants : '+(additional.join(' · ')||'aucun'));
   if(gpsChanged)notes.push(gps.coordinates?'Position GPS mise à jour : '+gps.coordinates.join(', '):'Position GPS supprimée');
   if(erpChanged)notes.push(erp?'Intervention signalée comme prioritaire — ERP':'Signalement ERP retiré');
-  iv.tel=phones[0]||'';iv.tels=phones;iv.reqDispo=reqDispo;iv._additionalRequesters=additional;iv._gpsCoordinates=gps.coordinates;iv._erp=erp;iv._urgence=erp;
+  iv.tel=phones[0]||'';iv.tels=phones;iv.reqDispo=reqDispo;iv._additionalRequesters=additional;iv._gpsCoordinates=gps.coordinates;iv._erp=erp;iv._urgence=erp||!!iv._prioritaire;
   if(!iv._appelDetails||typeof iv._appelDetails!=='object')iv._appelDetails={};
   if(reqDispo)iv._appelDetails['Disponibilité du requérant']=reqDispo.label;else delete iv._appelDetails['Disponibilité du requérant'];
   if(erp)iv._appelDetails['Établissement recevant du public']='Oui — prioritaire';else delete iv._appelDetails['Établissement recevant du public'];
@@ -23623,6 +23647,9 @@ function genRapportInterventionHTML(ivId) {
   // gh_text = '' sauf pour D\u00e9part/Retour
   const rows_data=[];
   rows_data.push(['',dateLongue]);
+  if(iv._prioritaire&&iv._prioriteMotif){
+    rows_data.push(['','<strong>Intervention prioritaire — justification :</strong> '+escHtml(iv._prioriteMotif)]);
+  }
   if(iv._isRenfort){
     // Modèle dédié au rapport de renfort.
     const casSrc=iv._caserneSourceNom||iv._caserneSource||'';
@@ -33165,12 +33192,9 @@ async function reportEditionVerifyServerCopy(recordId,record,updatedAt){
      ||JSON.stringify(reportEditionCanonical(server.data))!==JSON.stringify(reportEditionCanonical(record)))
     throw new Error('La fiche locale ne correspond pas à la copie du serveur. Attendez la synchronisation, puis actualisez avant toute édition.');
 }
-function reportEditionStamp(html,result){
-  const label=result.kind==='original'?'ORIGINAL':'DUPLICATA';
-  const stamp='<div style="font:700 12pt Arial,sans-serif;text-align:right;color:#111;padding:4px 10mm;background:white;">'
-    +label+' N° '+Number(result.number)+' · '+escHtml(String(result.issuedAt||''))+'</div>';
-  return String(html).replace(/<button\b[^>]*onclick=["']window\.print\(\)["'][^>]*>[\s\S]*?<\/button>/gi,'')
-    .replace(/<body([^>]*)>/i,'<body$1>'+stamp);
+function reportEditionStamp(html){
+  // Le serveur conserve le numéro et l'historique de l'édition ; le document reste sans bandeau.
+  return String(html).replace(/<button\b[^>]*onclick=["']window\.print\(\)["'][^>]*>[\s\S]*?<\/button>/gi,'');
 }
 async function reportEditionOpen(kind,id){
   if(_reportEditionBusy.has(kind+id))return;
