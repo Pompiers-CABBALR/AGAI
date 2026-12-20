@@ -1,0 +1,67 @@
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const vm=require('node:vm');
+
+const escape=value=>String(value).replace(/&/g,'&amp;').replace(/</g,'&lt;')
+  .replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+const sample={id:'11111111-1111-4111-8111-111111111111',caserne_id:'CIS02',
+  session_date:'2099-01-30',program_year:2099,program_month:2,status:'confirmed',
+  start_time:'08:00:00',end_time:'12:00:00',lieu:'',updated_at:'2098-01-01T10:00:00Z'};
+
+for(const file of ['modules/30-fmpa-plan-js.js','app.js']){
+  const source=fs.readFileSync(file,'utf8');
+  const moduleSource=file==='app.js'?source.slice(source.indexOf('// Programme prévisionnel distinct')):source;
+  test(`${file}: le calendrier distingue la date réelle du mois de programme et échappe les noms`,()=>{
+    const root={innerHTML:'',querySelector:()=>null};
+    const context={Date,Intl,CU:{l:'agent',appRole:'personnel',caserneId:'CIS02'},
+      CURRENT_CASERNE_ID:'CIS02',CASERNES:[{id:'CIS02',nom:'UT <Divion>'},
+        {id:'CIS05',nom:'UT Lapugnoy'}],
+      document:{getElementById:id=>id==='fmpa-plan-root'?root:null},
+      sortedCasernesForDisplay:items=>items,isSuperAdmin:()=>false,escHtml:escape,
+      showToast:()=>{}};
+    vm.createContext(context);
+    vm.runInContext(moduleSource,context);
+    context.__sample=sample;
+    vm.runInContext('FMPA_PLAN_YEAR=2099;FMPA_PLAN_THEMES=[{program_month:2,theme:"Secourisme"}];FMPA_PLAN_DATES=[__sample];',context);
+    context.fmpaPlanRender();
+    assert.match(root.innerHTML,/FMPA de février/);
+    assert.match(root.innerHTML,/30 janvier 2099/);
+    assert.match(root.innerHTML,/&lt;Divion&gt;/);
+    assert.doesNotMatch(root.innerHTML,/<Divion>/);
+    assert.doesNotMatch(root.innerHTML,/fmpa-new-station/);
+    assert.doesNotMatch(root.innerHTML,/fmpa-request-date/);
+    context.CU.appRole='chef_centre';
+    context.fmpaPlanRender();
+    assert.match(root.innerHTML,/fmpa-request-date/);
+    assert.doesNotMatch(root.innerHTML,/fmpa-new-station/);
+    context.CU.appRole='administrateur_caserne';
+    context.CU.fonction='Chef de centre';
+    context.fmpaPlanRender();
+    assert.match(root.innerHTML,/fmpa-request-date/);
+    context.CU.caserneId='CIS05';
+    context.fmpaPlanRender();
+    assert.doesNotMatch(root.innerHTML,/fmpa-request-date/);
+    context.CU.caserneId='CIS02';
+    context.CU.appRole='responsable_formation';
+    context.fmpaPlanRender();
+    assert.match(root.innerHTML,/fmpa-new-station/);
+    assert.match(root.innerHTML,/Choisir la caserne/);
+  });
+  test(`${file}: un pull ne remplace pas une saisie FMPA active`,async()=>{
+    const active={tagName:'INPUT'};
+    const root={innerHTML:'saisie en cours',querySelector:selector=>selector==='.fmpa-plan-content'?{}:null,
+      querySelectorAll:()=>[],contains:element=>element===active};
+    let reads=0;
+    const context={Date,Intl,CU:{appRole:'chef_centre'},
+      CURRENT_CASERNE_ID:'CIS02',CASERNES:[],
+      document:{activeElement:active,getElementById:()=>root},
+      isSuperAdmin:()=>false,escHtml:escape,showToast:()=>{},
+      _agaiAuthAccessToken:()=>{reads++;return 'token';}};
+    vm.createContext(context);
+    vm.runInContext(moduleSource,context);
+    await context.rFmpaPlan();
+    assert.equal(reads,0);
+    assert.equal(root.innerHTML,'saisie en cours');
+  });
+}
