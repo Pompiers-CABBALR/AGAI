@@ -4,7 +4,7 @@
 
 ## Écart constaté
 
-- Production examinée : V202612_0019. Démonstration examinée : V202612_0054.
+- Production examinée : V202612_0020. Démonstration examinée : V202612_0054.
 - Cinq modules de démonstration n'existent pas en production : accès État-Major multi-casernes, notifications web, calendrier FMPA, équipages prévisionnels du week-end, paramètres d'astreinte par caserne.
 - Vingt modules communs ont divergé. Une copie globale écraserait des règles de synchronisation, de droits et d'interventions propres à la production.
 - La démonstration conserve encore la photo de nid dans `_frelonData.photo` et dans le rapport PDF. L'envoi sans stockage n'est pas implémenté dans cette source.
@@ -26,4 +26,4 @@
 - Exécuter les tests de l'application assemblée, les tests de base et un essai fonctionnel sur appareils ; suivre les erreurs de synchronisation après chaque lot.
 - Publier par lots réversibles avec critères de retour arrière. Ne pas supprimer de données existantes par migration.
 
-Le premier lot de code local couvre uniquement la priorité manuelle et le retrait du bandeau d'impression. Le reste de cette liste n'est pas encore implémenté en production.
+Le premier lot (priorité manuelle et retrait du bandeau d'impression) est publié en V202612_0020. Le deuxième lot de cette branche ajoute la lecture limitée des effectifs et des formateurs par caserne ; il n'est pas encore publié. Les accès opérationnels multi-casernes, le déplacement du responsable formation vers l'État-Major et les autres éléments ne sont pas encore implémentés en production.

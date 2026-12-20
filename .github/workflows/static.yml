@@ -41,7 +41,7 @@ jobs:
         working-directory: tests/local-db
         run: |
           pnpm install --frozen-lockfile
-          node --test test-intervention-conflict-review.cjs test-dispo-error.cjs test-dispo-error-strong-week.cjs test-call-manual-priority.cjs
+          node --test test-intervention-conflict-review.cjs test-dispo-error.cjs test-dispo-error-strong-week.cjs test-call-manual-priority.cjs test-etat-major-read-views.cjs
   upload:
     needs: verify
     runs-on: ubuntu-latest

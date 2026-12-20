@@ -4337,8 +4337,49 @@ const MOIS_NOMS=['Janvier','F\u00e9vrier','Mars','Avril','Mai','Juin','Juillet',
 function renderChefCorps(){
   const body=document.getElementById('gv-body');
   if(!body)return;
-  body.innerHTML='<div id="cc-nav"></div><div id="cc-body"></div>';
+  body.innerHTML='<div id="cc-nav"></div><div id="cc-body"></div><div id="cc-staffing" aria-live="polite"></div>';
   renderChefCorpsBody();
+  refreshChefCorpsStaffing();
+}
+
+async function etatMajorReadRpc(name){
+  const token=typeof _agaiAuthAccessToken==='function'?_agaiAuthAccessToken():'';
+  if(!token)throw new Error('Session absente');
+  const response=await _agaiAuthFetchWithTimeout(SB_URL.replace(/\/$/,'')+'/rest/v1/rpc/'+name,{
+    method:'POST',headers:{apikey:SB_KEY,Authorization:'Bearer '+token,'Content-Type':'application/json'},
+    body:'{}'
+  },10000);
+  if(!response.ok)throw new Error('Lecture refusée (HTTP '+response.status+')');
+  return response.json();
+}
+async function refreshChefCorpsStaffing(){
+  const panel=document.getElementById('cc-staffing');
+  if(!panel)return;
+  panel.innerHTML='<div class="panel" style="margin-top:12px;">Chargement des effectifs…</div>';
+  const login=CU&&CU.l;
+  try{
+    const data=await etatMajorReadRpc('agai_staffing_overview');
+    if(!CU||CU.l!==login||!document.getElementById('cc-staffing'))return;
+    const byStation=new Map((Array.isArray(data)?data:[]).map(function(item){return [item.caserne_id,item];}));
+    const stations=sortedCasernesForDisplay(OP_CASERNES());
+    panel.innerHTML='<div class="panel" style="margin-top:12px;">'
+      +'<div class="panel-title">👥 Effectifs des casernes <button type="button" class="btn sm" onclick="refreshChefCorpsStaffing()">Actualiser</button></div>'
+      +'<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:8px;">'
+      +stations.map(function(station){
+        const row=byStation.get(station.id)||{};
+        const count=function(key){return Math.max(0,Number(row[key])||0);};
+        const color=/^#[0-9a-f]{6}$/i.test(station.couleur||'')?station.couleur:'#64748B';
+        return '<div style="border:1px solid var(--brd);border-left:4px solid '+color+';border-radius:8px;padding:9px;">'
+          +'<strong>'+escHtml(station.nom)+'</strong><div style="font-size:12px;margin-top:5px;">'
+          +'Actifs : '+count('actifs')+' · Arrêt de travail : '+count('arrets')
+          +' · Mise en disponibilité : '+count('disponibilites')
+          +(count('autres')?' · Autres situations : '+count('autres'):'')+'</div></div>';
+      }).join('')+'</div></div>';
+  }catch(error){
+    if(!CU||CU.l!==login||!document.getElementById('cc-staffing'))return;
+    panel.innerHTML='<div class="panel" style="margin-top:12px;color:#B45309;">Effectifs indisponibles. Vérifiez la connexion avant de les consulter. '
+      +'<button type="button" class="btn sm" onclick="refreshChefCorpsStaffing()">Réessayer</button></div>';
+  }
 }
 
 function getIvsForCC(){
@@ -21908,7 +21949,7 @@ function exportAdminMonthlyExcel(){
 //   2. Si oui → un bandeau invite l'utilisateur à recharger (il garde la main).
 //   3. Le rechargement reste toujours manuel afin de ne jamais interrompre
 //      un départ, une intervention ou une consultation opérationnelle.
-const APP_VERSION='V202612_0020';
+const APP_VERSION='V202612_0021';
 const _VER_CHECK_MS=2*60*1000;      // contrôle toutes les 2 minutes
 let _verNouvelle=null;              // version détectée en ligne
 let _verReloading=false;
@@ -30439,6 +30480,45 @@ function rFormFormateurs(){
   if(btn){btn.style.display='';btn.textContent='+ Nouvelle formation';}
   rFormFormList();
   rFormFormRecap();
+  refreshEtatMajorTrainers();
+}
+
+async function refreshEtatMajorTrainers(){
+  const panel=document.getElementById('etat-major-trainers-panel');
+  if(!panel)return;
+  const allowed=CU&&['responsable_formation','superadmin'].includes(CU.appRole);
+  panel.style.display=allowed?'':'none';
+  if(!allowed)return;
+  panel.innerHTML='<div class="panel-title">👨‍🏫 Formateurs par caserne</div><div>Chargement…</div>';
+  const login=CU.l;
+  try{
+    const rows=await etatMajorReadRpc('agai_training_roster');
+    if(!CU||CU.l!==login||!document.getElementById('etat-major-trainers-panel'))return;
+    const byStation=new Map();
+    (Array.isArray(rows)?rows:[]).forEach(function(person){
+      if(!byStation.has(person.caserne_id))byStation.set(person.caserne_id,[]);
+      byStation.get(person.caserne_id).push(person);
+    });
+    panel.innerHTML='<div class="panel-title">👨‍🏫 Formateurs par caserne <button type="button" class="btn sm" onclick="refreshEtatMajorTrainers()">Actualiser</button></div>'
+      +'<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:10px;">'
+      +sortedCasernesForDisplay(OP_CASERNES()).map(function(station){
+        const trainers=byStation.get(station.id)||[];
+        return '<div style="border:1px solid var(--brd);border-radius:8px;padding:9px;">'
+          +'<strong>'+escHtml(station.nom)+'</strong>'
+          +(trainers.length?trainers.map(function(person){
+            const functions=Array.isArray(person.fonctions)?person.fonctions.join(', '):'';
+            return '<div style="font-size:12px;border-top:1px solid var(--brd);margin-top:5px;padding-top:5px;">'
+              +escHtml([person.grade,person.nom,person.prenom].filter(Boolean).join(' '))
+              +(functions?'<div style="font-size:11px;color:var(--t2);">'+escHtml(functions)+'</div>':'')+'</div>';
+          }).join(''):'<div style="font-size:11px;color:var(--t2);margin-top:5px;">Aucun formateur déclaré</div>')
+          +'</div>';
+      }).join('')+'</div>';
+  }catch(error){
+    if(!CU||CU.l!==login||!document.getElementById('etat-major-trainers-panel'))return;
+    panel.innerHTML='<div class="panel-title">👨‍🏫 Formateurs par caserne</div>'
+      +'<div style="color:#B45309;">Liste indisponible. Vérifiez la connexion avant de la consulter. '
+      +'<button type="button" class="btn sm" onclick="refreshEtatMajorTrainers()">Réessayer</button></div>';
+  }
 }
 
 function rFormStagList(){

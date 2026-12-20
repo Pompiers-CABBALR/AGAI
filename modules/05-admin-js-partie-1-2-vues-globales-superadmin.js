@@ -1451,8 +1451,49 @@ const MOIS_NOMS=['Janvier','F\u00e9vrier','Mars','Avril','Mai','Juin','Juillet',
 function renderChefCorps(){
   const body=document.getElementById('gv-body');
   if(!body)return;
-  body.innerHTML='<div id="cc-nav"></div><div id="cc-body"></div>';
+  body.innerHTML='<div id="cc-nav"></div><div id="cc-body"></div><div id="cc-staffing" aria-live="polite"></div>';
   renderChefCorpsBody();
+  refreshChefCorpsStaffing();
+}
+
+async function etatMajorReadRpc(name){
+  const token=typeof _agaiAuthAccessToken==='function'?_agaiAuthAccessToken():'';
+  if(!token)throw new Error('Session absente');
+  const response=await _agaiAuthFetchWithTimeout(SB_URL.replace(/\/$/,'')+'/rest/v1/rpc/'+name,{
+    method:'POST',headers:{apikey:SB_KEY,Authorization:'Bearer '+token,'Content-Type':'application/json'},
+    body:'{}'
+  },10000);
+  if(!response.ok)throw new Error('Lecture refusée (HTTP '+response.status+')');
+  return response.json();
+}
+async function refreshChefCorpsStaffing(){
+  const panel=document.getElementById('cc-staffing');
+  if(!panel)return;
+  panel.innerHTML='<div class="panel" style="margin-top:12px;">Chargement des effectifs…</div>';
+  const login=CU&&CU.l;
+  try{
+    const data=await etatMajorReadRpc('agai_staffing_overview');
+    if(!CU||CU.l!==login||!document.getElementById('cc-staffing'))return;
+    const byStation=new Map((Array.isArray(data)?data:[]).map(function(item){return [item.caserne_id,item];}));
+    const stations=sortedCasernesForDisplay(OP_CASERNES());
+    panel.innerHTML='<div class="panel" style="margin-top:12px;">'
+      +'<div class="panel-title">👥 Effectifs des casernes <button type="button" class="btn sm" onclick="refreshChefCorpsStaffing()">Actualiser</button></div>'
+      +'<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:8px;">'
+      +stations.map(function(station){
+        const row=byStation.get(station.id)||{};
+        const count=function(key){return Math.max(0,Number(row[key])||0);};
+        const color=/^#[0-9a-f]{6}$/i.test(station.couleur||'')?station.couleur:'#64748B';
+        return '<div style="border:1px solid var(--brd);border-left:4px solid '+color+';border-radius:8px;padding:9px;">'
+          +'<strong>'+escHtml(station.nom)+'</strong><div style="font-size:12px;margin-top:5px;">'
+          +'Actifs : '+count('actifs')+' · Arrêt de travail : '+count('arrets')
+          +' · Mise en disponibilité : '+count('disponibilites')
+          +(count('autres')?' · Autres situations : '+count('autres'):'')+'</div></div>';
+      }).join('')+'</div></div>';
+  }catch(error){
+    if(!CU||CU.l!==login||!document.getElementById('cc-staffing'))return;
+    panel.innerHTML='<div class="panel" style="margin-top:12px;color:#B45309;">Effectifs indisponibles. Vérifiez la connexion avant de les consulter. '
+      +'<button type="button" class="btn sm" onclick="refreshChefCorpsStaffing()">Réessayer</button></div>';
+  }
 }
 
 function getIvsForCC(){
