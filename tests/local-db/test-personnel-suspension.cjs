@@ -5,7 +5,7 @@ const test = require('node:test');
 const {PGlite} = require('@electric-sql/pglite');
 
 const migration = fs.readFileSync(path.join(__dirname,
-  '../../supabase/migrations/20261221155656_personnel_suspension_support.sql'), 'utf8');
+  '../../supabase/migrations/20261221160641_personnel_suspension_support.sql'), 'utf8');
 
 test('la suspension est enregistrée, tracée et bloque les droits pendant sa période', async () => {
   const db = new PGlite();

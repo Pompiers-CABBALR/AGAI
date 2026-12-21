@@ -1,5 +1,6 @@
 -- La suspension est deja proposee dans le suivi du personnel et prise en compte
 -- par current_access/RLS. Aligner les contraintes et les fonctions d'acces.
+-- Version alignee sur l'historique de migration de la base de production.
 begin;
 set local lock_timeout = '2s';
 set local statement_timeout = '30s';
