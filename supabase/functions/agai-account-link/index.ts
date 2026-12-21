@@ -12,6 +12,11 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 })
 
 const normalizeLogin = (value: unknown) => String(value ?? '').trim().toLowerCase()
+// La fonction État-Major est distincte du rattachement opérationnel : le
+// responsable formation peut conserver sa caserne d'origine et ses engagements.
+const isEtatMajorOperationalRole = (role: string, home: string) =>
+  (role === 'chef_corps' && home === 'EMAJ')
+  || (role === 'responsable_formation' && (home === 'EMAJ' || /^CIS[0-9]{2,}$/.test(home)))
 // La connexion et chaque vérification de session appliquent le statut serveur.
 // Ce verrou est déployé avant la fermeture de l'ancien accès anonyme.
 const personnelEnforcement = true
@@ -217,8 +222,7 @@ Deno.serve(async (req) => {
   }
 
   if (mode === 'my_admin_stations') {
-    const operational = callerStation === 'EMAJ'
-      && ['chef_corps', 'responsable_formation'].includes(callerRole)
+    const operational = isEtatMajorOperationalRole(callerRole, callerStation)
     if (callerRole !== 'administrateur_caserne' && !operational)
       return json({ error: 'forbidden' }, 403)
     const { data: link, error: linkError } = await admin.from('agai_auth_links')
@@ -237,8 +241,7 @@ Deno.serve(async (req) => {
   let effectiveStation = callerStation
   const requestedStation = String(req.headers.get('x-agai-admin-caserne') ?? '').trim()
   if (requestedStation && requestedStation !== callerStation) {
-    const operational = callerStation === 'EMAJ'
-      && ['chef_corps', 'responsable_formation'].includes(callerRole)
+    const operational = isEtatMajorOperationalRole(callerRole, callerStation)
     if (callerRole !== 'administrateur_caserne' && !operational)
       return json({ error: 'forbidden' }, 403)
     const granted = await admin.from(operational
@@ -307,8 +310,8 @@ Deno.serve(async (req) => {
     if (!targetLogin) return json({ error: 'invalid_target' }, 400)
     const { data: target, error: targetError } = await admin.from('agai_identity_credentials')
       .select('login,caserne_id,app_role,active').eq('login', targetLogin).maybeSingle()
-    if (targetError || !target?.active || target.caserne_id !== 'EMAJ'
-      || !['chef_corps', 'responsable_formation'].includes(target.app_role))
+    if (targetError || !target?.active
+      || !isEtatMajorOperationalRole(target.app_role, target.caserne_id))
       return json({ error: 'invalid_etat_major_target' }, 400)
     const { data: targetLink, error: targetLinkError } = await admin.from('agai_auth_links')
       .select('caserne_id,app_role,auth_user_id').eq('login', targetLogin).maybeSingle()
@@ -323,7 +326,8 @@ Deno.serve(async (req) => {
     }
     const targetStation = String(payload.caserneId ?? '').trim()
     const enabled = payload.enabled === true
-    if (!/^CIS[0-9]{2,}$/.test(targetStation)) return json({ error: 'invalid_station' }, 400)
+    if (!/^CIS[0-9]{2,}$/.test(targetStation) || targetStation === target.caserne_id)
+      return json({ error: 'invalid_station' }, 400)
     const { data: currentGrant, error: grantReadError } = await admin.from('agai_etat_major_station_grants')
       .select('active').eq('login', targetLogin).eq('caserne_id', targetStation).maybeSingle()
     if (grantReadError) return json({ error: 'etat_major_station_service_unavailable' }, 503)

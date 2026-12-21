@@ -623,7 +623,9 @@ let _agaiAdminStationOptionsLoading=false;
 let _agaiAdminStationSwitching=false;
 function _agaiCanSwitchStation(){
   return !!(CU&&(CU.appRole==='administrateur_caserne'&&isAdminModeActive()
-    ||CU.caserneId==='EMAJ'&&['chef_corps','responsable_formation'].includes(CU.appRole)));
+    ||CU.appRole==='chef_corps'&&CU.caserneId==='EMAJ'
+    ||CU.appRole==='responsable_formation'
+      &&(CU.caserneId==='EMAJ'||/^CIS[0-9]{2,}$/.test(CU.caserneId))));
 }
 function _agaiAdminStationEdgeHeaders(headers){
   const scoped=Object.assign({},headers);

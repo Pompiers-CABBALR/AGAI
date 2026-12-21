@@ -4253,7 +4253,9 @@ async function _rcPull(silent,deferViewsUntilLogin,skipPendingPush){
     // Le changement de caserne ne doit jamais effacer la copie et la file
     // locale d'une autre caserne qui n'était pas incluse dans ce pull ciblé.
     if(CU&&(CU.appRole==='administrateur_caserne'
-      ||CU.caserneId==='EMAJ'&&['chef_corps','responsable_formation'].includes(CU.appRole)))Object.keys(CASERNE_DATA||{}).forEach(function(cid){
+      ||CU.appRole==='chef_corps'&&CU.caserneId==='EMAJ'
+      ||CU.appRole==='responsable_formation'
+        &&(CU.caserneId==='EMAJ'||/^CIS[0-9]{2,}$/.test(CU.caserneId))))Object.keys(CASERNE_DATA||{}).forEach(function(cid){
       if(!Object.prototype.hasOwnProperty.call(data.CASERNE_DATA,cid))data.CASERNE_DATA[cid]=CASERNE_DATA[cid];
     });
     _applyDataObject(data);

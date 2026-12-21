@@ -2088,7 +2088,9 @@ let _agaiAdminStationOptionsLoading=false;
 let _agaiAdminStationSwitching=false;
 function _agaiCanSwitchStation(){
   return !!(CU&&(CU.appRole==='administrateur_caserne'&&isAdminModeActive()
-    ||CU.caserneId==='EMAJ'&&['chef_corps','responsable_formation'].includes(CU.appRole)));
+    ||CU.appRole==='chef_corps'&&CU.caserneId==='EMAJ'
+    ||CU.appRole==='responsable_formation'
+      &&(CU.caserneId==='EMAJ'||/^CIS[0-9]{2,}$/.test(CU.caserneId))));
 }
 function _agaiAdminStationEdgeHeaders(headers){
   const scoped=Object.assign({},headers);
@@ -3400,16 +3402,20 @@ function renderSuperAdminOperationalStations(){
     +(rows.length?rows.map(function(account){
       const login=escHtml(account.login), home=account.caserneId;
       const stations=Array.isArray(account.operationalStations)?account.operationalStations:[];
-      const eligible=manageable&&home==='EMAJ'&&account.linkStatus==='linked';
+      const eligible=manageable&&account.linkStatus==='linked'
+        &&(account.appRole==='chef_corps'&&home==='EMAJ'
+          ||account.appRole==='responsable_formation'
+            &&(home==='EMAJ'||/^CIS[0-9]{2,}$/.test(home)));
+      const exercise=Array.from(new Set([...(home!=='EMAJ'?[home]:[]),...stations]));
       return '<div style="border-top:1px solid #E2E8F0;padding:10px 0;font-size:12px;">'
         +'<strong>'+escHtml([account.firstName,account.lastName].filter(Boolean).join(' ')||account.login)+'</strong> · '+escHtml(account.appRole==='chef_corps'?'Chef de corps':'Responsable formation')
-        +' · rattachement '+escHtml(stationName(home))
-        +(stations.length?' · exercice : '+stations.map(function(id){return escHtml(stationName(id));}).join(', '):' · aucune caserne d’exercice accordée')
+        +' · fonction État-Major · rattachement '+escHtml(stationName(home))
+        +(exercise.length?' · exercice : '+exercise.map(function(id){return escHtml(stationName(id));}).join(', '):' · aucune caserne d’exercice accordée')
         +(eligible?' <select aria-label="Casernes d’exercice de '+login+'" data-sa-operational-login="'+login+'" onchange="saRequestOperationalStationGrant(this)"><option value="">Choisir une caserne…</option>'
-          +sortedCasernesForDisplay(CASERNES.filter(function(station){return /^CIS[0-9]{2,}$/.test(station.id);})).map(function(station){
+          +sortedCasernesForDisplay(CASERNES.filter(function(station){return station.id!==home&&/^CIS[0-9]{2,}$/.test(station.id);})).map(function(station){
             return '<option value="'+escHtml(station.id)+'">'+(stations.includes(station.id)?'✓ Retirer · ':'+ Ajouter · ')+escHtml(station.nom)+'</option>';
           }).join('')+'</select> <button class="btn sm" data-sa-operational-history="'+login+'" onclick="saShowOperationalStationHistory(this.dataset.saOperationalHistory)">Historique</button>'
-          :'<span style="color:#92400E;"> · attribution indisponible tant que le compte n’est pas rattaché à l’État-Major et lié au serveur</span>')
+          :'<span style="color:#92400E;"> · attribution indisponible tant que le compte et son rôle ne sont pas liés au serveur</span>')
         +'</div>';
     }).join(''):'<p style="font-size:12px;color:#64748B;">Chargement des comptes État-Major…</p>')
     +'</div>';
@@ -3420,7 +3426,11 @@ function saRequestOperationalStationGrant(select){
   select.value='';
   const account=(SUPERADMIN_ACCESS_AUDIT?.accounts||[]).find(function(item){return item.login===login;});
   const station=CASERNES.find(function(item){return item.id===stationId;});
-  if(!account||!station||account.caserneId!=='EMAJ'||account.linkStatus!=='linked'||!SUPERADMIN_ACCESS_AUDIT?.operationalGrantsAvailable)return;
+  if(!account||!station||station.id===account.caserneId||account.linkStatus!=='linked'
+    ||!(account.appRole==='chef_corps'&&account.caserneId==='EMAJ'
+      ||account.appRole==='responsable_formation'
+        &&(account.caserneId==='EMAJ'||/^CIS[0-9]{2,}$/.test(account.caserneId)))
+    ||!SUPERADMIN_ACCESS_AUDIT?.operationalGrantsAvailable)return;
   const enabled=!(account.operationalStations||[]).includes(stationId);
   confirmModal((enabled?'Accorder':'Retirer')+' à <strong>'+escHtml(login)+'</strong> l’accès opérationnel à <strong>'+escHtml(station.nom)+'</strong> ?',function(){saSetOperationalStationGrant(login,stationId,enabled);});
 }
@@ -28350,7 +28360,9 @@ async function _rcPull(silent,deferViewsUntilLogin,skipPendingPush){
     // Le changement de caserne ne doit jamais effacer la copie et la file
     // locale d'une autre caserne qui n'était pas incluse dans ce pull ciblé.
     if(CU&&(CU.appRole==='administrateur_caserne'
-      ||CU.caserneId==='EMAJ'&&['chef_corps','responsable_formation'].includes(CU.appRole)))Object.keys(CASERNE_DATA||{}).forEach(function(cid){
+      ||CU.appRole==='chef_corps'&&CU.caserneId==='EMAJ'
+      ||CU.appRole==='responsable_formation'
+        &&(CU.caserneId==='EMAJ'||/^CIS[0-9]{2,}$/.test(CU.caserneId))))Object.keys(CASERNE_DATA||{}).forEach(function(cid){
       if(!Object.prototype.hasOwnProperty.call(data.CASERNE_DATA,cid))data.CASERNE_DATA[cid]=CASERNE_DATA[cid];
     });
     _applyDataObject(data);

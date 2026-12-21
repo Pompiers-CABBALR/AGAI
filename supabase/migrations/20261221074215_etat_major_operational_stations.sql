@@ -47,8 +47,11 @@ begin
     select 1 from public.agai_identity_credentials c
     join public.agai_auth_links l on l.login=c.login
       and l.caserne_id=c.caserne_id and l.app_role=c.app_role
-    where c.login=new.login and c.active and c.caserne_id='EMAJ'
-      and c.app_role in ('chef_corps','responsable_formation')
+    where c.login=new.login and c.active
+      and (c.app_role='chef_corps' and c.caserne_id='EMAJ'
+        or c.app_role='responsable_formation'
+          and (c.caserne_id='EMAJ' or c.caserne_id ~ '^CIS[0-9]{2,}$'))
+      and c.caserne_id<>new.caserne_id
   ) then raise exception 'AGAI_EM_SCOPE_TARGET_INVALID'; end if;
   if not exists (
     select 1 from public.agai_identity_credentials c
@@ -112,8 +115,10 @@ as $function$
         select 1 from public.agai_admin_station_grants g
         where g.login=c.login and g.caserne_id=requested.caserne_id and g.active
       ))
-      or (c.caserne_id='EMAJ'
-        and c.app_role in ('chef_corps','responsable_formation') and exists (
+      or ((c.app_role='chef_corps' and c.caserne_id='EMAJ'
+        or c.app_role='responsable_formation'
+          and (c.caserne_id='EMAJ' or c.caserne_id ~ '^CIS[0-9]{2,}$'))
+        and exists (
         select 1 from public.agai_etat_major_station_grants g
         where g.login=c.login and g.caserne_id=requested.caserne_id and g.active
       )))
@@ -121,24 +126,29 @@ as $function$
 $function$;
 
 -- La lecture Realtime ne transmet pas l'en-tête de caserne sélectionnée.
-create function agai_private.can_read_etat_major_station(p_caserne text)
+-- Une caserne d'exercice donne accès aux interventions, jamais aux fiches
+-- individuelles, journaux de connexion ou paramètres de cette caserne.
+create function agai_private.can_read_etat_major_record(p_caserne text,p_type text)
 returns boolean language sql stable security definer set search_path = ''
 as $function$
   select exists (
     select 1 from agai_private.current_access() actor
-    join public.agai_etat_major_station_grants g
-      on g.login=actor.login and g.caserne_id=p_caserne
+    join public.agai_identity_credentials c on c.login=actor.login
     where actor.app_role in ('chef_corps','responsable_formation')
-      and actor.can_login and g.active
+      and actor.can_login and
+      (p_caserne=c.caserne_id or
+        (p_type in ('iv','pilp','renfort') and exists (
+          select 1 from public.agai_etat_major_station_grants g
+          where g.login=actor.login and g.caserne_id=p_caserne and g.active)))
   );
 $function$;
-revoke execute on function agai_private.can_read_etat_major_station(text)
+revoke execute on function agai_private.can_read_etat_major_record(text,text)
   from public, anon;
-grant execute on function agai_private.can_read_etat_major_station(text)
+grant execute on function agai_private.can_read_etat_major_record(text,text)
   to authenticated;
 create policy agai_records_etat_major_station_select on public.records
   for select to authenticated
-  using (agai_private.can_read_etat_major_station(caserne));
+  using (agai_private.can_read_etat_major_record(caserne,type));
 
 -- Le tableau de bord du chef de corps utilise depuis V24 une RPC agrégée.
 -- Fermer ici l'ancienne lecture nominative globale, que les clients plus
@@ -147,7 +157,11 @@ alter policy agai_records_auth_select on public.records
   using (exists (
     select 1 from agai_private.current_access() actor
     where actor.can_login and
-      (caserne=actor.caserne_id or caserne='_GLOBAL' or actor.app_role='superadmin')
+      (caserne='_GLOBAL' or actor.app_role='superadmin'
+        or (actor.app_role in ('chef_corps','responsable_formation')
+          and agai_private.can_read_etat_major_record(caserne,type))
+        or (actor.app_role not in ('chef_corps','responsable_formation')
+          and caserne=actor.caserne_id))
   ));
 
 -- Une caserne d'exercice ne devient jamais la caserne du compte ou de sa
@@ -157,12 +171,15 @@ returns trigger language plpgsql security definer set search_path = ''
 as $function$
 declare actor record; home_station text;
 begin
-  if new.type='login' then
-    select * into actor from agai_private.current_access();
-    if actor.app_role in ('chef_corps','responsable_formation') then
-      select c.caserne_id into home_station
-      from public.agai_identity_credentials c where c.login=actor.login;
-      if new.caserne<>home_station then raise exception 'AGAI_EM_LOGIN_HOME_ONLY'; end if;
+  select * into actor from agai_private.current_access();
+  if actor.app_role in ('chef_corps','responsable_formation') then
+    select c.caserne_id into home_station
+    from public.agai_identity_credentials c where c.login=actor.login;
+    if new.caserne<>home_station then
+      if new.type='login' then raise exception 'AGAI_EM_LOGIN_HOME_ONLY'; end if;
+      if new.type not in ('iv','pilp','renfort') then
+        raise exception 'AGAI_EM_RECORD_SCOPE_FORBIDDEN';
+      end if;
     end if;
   end if;
   return new;
