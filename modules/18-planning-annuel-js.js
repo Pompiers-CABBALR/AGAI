@@ -79,6 +79,10 @@ function gardeTeamShortLabel(eq){
   return words.length>1?words.map(word=>word[0]).join('').slice(0,3).toUpperCase():name.slice(0,3).toUpperCase();
 }
 function gardeMonthHTML(year,month,cache){
+  const rankLabel=typeof agaiDutyRankLabel==='function'?agaiDutyRankLabel:
+    index=>index===0?'Forte':'Astreinte';
+  const customTerms=typeof agaiStationUsesStrongWeak==='function'
+    ?agaiStationUsesStrongWeak(CURRENT_CASERNE_ID):true;
   const monthName=new Intl.DateTimeFormat('fr-FR',{month:'long'}).format(new Date(year,month,1));
   const dayFormatter=new Intl.DateTimeFormat('fr-FR',{weekday:'short'});
   const dateFormatter=new Intl.DateTimeFormat('fr-FR',{weekday:'short',day:'2-digit',month:'2-digit'});
@@ -93,7 +97,7 @@ function gardeMonthHTML(year,month,cache){
     const current=date.toDateString()===today.toDateString();
     const transition=date.getDay()===(ASTR_CONFIG.weekStartDay??1);
     const hour=astrScheduleForWeek(wk).weekStartHour;
-    const detail=['Forte','Astreinte','Renfort'].map((role,i)=>role+' : '+(teams[i]?.nom||'non définie')).join(' · ');
+    const detail=[rankLabel(0),rankLabel(1),'Renfort'].map((role,i)=>role+' : '+(teams[i]?.nom||'non définie')).join(' · ');
     const dateKey=year+'-'+pad(month+1)+'-'+pad(day);
     const calendar=typeof gardeCalendarDayInfo==='function'
       ?gardeCalendarDayInfo(dateKey):{html:'',detail:''};
@@ -108,7 +112,7 @@ function gardeMonthHTML(year,month,cache){
   }
   return '<section class="annual-duty-month" aria-label="'+escHtml(monthName+' '+year)+'">'
     +'<h3>'+escHtml(monthName.charAt(0).toUpperCase()+monthName.slice(1))+'</h3>'
-    +'<div class="annual-duty-row annual-duty-columns"><span>Jour</span><span>Forte</span><span>Astr.</span><span>Renf.</span></div>'
+    +'<div class="annual-duty-row annual-duty-columns"><span>Jour</span><span>'+(customTerms?'Forte':'Principale')+'</span><span>'+(customTerms?'Astr.':'Second.')+'</span><span>Renf.</span></div>'
     +rows+'</section>';
 }
 function openGardeWeek(wk){
@@ -168,7 +172,7 @@ function rAstrGarde(){
     if(Array.isArray(v))return v;
     return [];
   }
-  const slotLabels=['Astr. Forte','Astreinte'];
+  const slotLabels=typeof agaiDutyRankLabel==='function'?[agaiDutyRankLabel(0),agaiDutyRankLabel(1)]:['Astr. Forte','Astreinte'];
   const today=new Date();
 
   let thSlots='';
