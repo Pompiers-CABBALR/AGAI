@@ -18,6 +18,7 @@ const AGAI_NOTIFICATION_ROLES=[
   ['personnel','Tout le personnel'],['administrateur_caserne','Administrateurs'],
   ['chef_centre','Chefs de centre'],['adjoint_chef_centre','Adjoints'],
   ['responsable_equipe','Responsables d’équipe'],['chef_agres','Chefs d’agrès'],
+  ['tireur_pilp','Tireurs PILP'],
   ['astreinte_telephonique','Permanence téléphonique'],
   ['responsable_formation','Responsable formation'],['chef_corps','Chef de corps'],
   ['superadmin','Superadministrateurs']
@@ -31,7 +32,7 @@ let AGAI_NOTIFICATION_SW=null;
 function agaiNotificationWorker(){
   if(AGAI_NOTIFICATION_SW)return AGAI_NOTIFICATION_SW;
   if(typeof navigator==='undefined'||!('serviceWorker' in navigator))return Promise.resolve(null);
-  AGAI_NOTIFICATION_SW=navigator.serviceWorker.register('agai-push-sw.js?v=V202612_0036',{scope:'/AGAI/'})
+  AGAI_NOTIFICATION_SW=navigator.serviceWorker.register('agai-push-sw.js?v=V202612_0037',{scope:'/AGAI/'})
     .catch(function(){return null;});
   return AGAI_NOTIFICATION_SW;
 }

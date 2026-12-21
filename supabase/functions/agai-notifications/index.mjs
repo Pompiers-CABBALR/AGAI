@@ -123,7 +123,7 @@ function currentAccessStatus(row,date = new Date()) {
     ? row.status : 'actif';
 }
 function crewLogins(intervention) {
-  const found = new Set([intervention?.agr,intervention?._agr2].filter(Boolean));
+  const found = new Set([intervention?.agr,intervention?._agr2,intervention?.tireur].filter(Boolean));
   for (const list of [intervention?._equipage1,intervention?._equipage2])
     for (const member of Array.isArray(list) ? list : [])
       if (member?.login) found.add(member.login);
@@ -136,6 +136,7 @@ function rolesFor(link, profile, teamLeads, phoneLogin) {
   if (functionName.includes('adjoint au chef')) roles.add('adjoint_chef_centre');
   else if (functionName.includes('chef de centre')) roles.add('chef_centre');
   if (functionName.includes('chef d’agrès') || functionName.includes("chef d'agrès")) roles.add('chef_agres');
+  if (Array.isArray(profile?.rights) && profile.rights.includes('Tireur PILP')) roles.add('tireur_pilp');
   if (teamLeads.has(link.login) || functionName.includes("chef d'équipe")) roles.add('responsable_equipe');
   if (phoneLogin === link.login) roles.add('astreinte_telephonique');
   return roles;
