@@ -15,7 +15,7 @@ function renderGrid(source,month){
   const grid={style:{setProperty(name,value){properties[name]=value;}},innerHTML:''};
   const context={
     document:{getElementById(id){return id==='astrtel-grid'?grid:null;}},
-    astrTelAnnee:2026,astrTelMois:month,USERS:[],
+    astrTelAnnee:2026,astrTelMois:month,USERS:[],astrTelRosterUsers:()=>[],
     astrTelNbJours(y,m){return new Date(y,m+1,0).getDate();},
     getJoursFeries(){return new Set();},
     isChefOuAdjoint(){return false;},isAdminModeActive(){return false;},isSuperAdmin(){return false;},

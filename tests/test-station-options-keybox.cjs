@@ -7,6 +7,8 @@ const root=path.join(__dirname,'..');
 const source=fs.readFileSync(path.join(root,'modules/32-station-options-js.js'),'utf8');
 const optionsSql=fs.readFileSync(path.join(root,'supabase/migrations/20261221100442_station_options_secure.sql'),'utf8');
 const keyboxSql=fs.readFileSync(path.join(root,'supabase/migrations/20261221100603_station_keybox_vault.sql'),'utf8');
+const stationAdminSql=fs.readFileSync(path.join(root,'supabase/migrations/20261221114000_keybox_station_admin_only.sql'),'utf8');
+const html=fs.readFileSync(path.join(root,'index.html'),'utf8');
 
 function context(){
   const c={CURRENT_CASERNE_ID:'CIS05',CU:{caserneId:'CIS05',appRole:'utilisateur'},
@@ -41,6 +43,9 @@ test('le code n’entre pas dans la synchronisation locale et la lecture est exp
   assert.match(keyboxSql,/actor\.can_login/);
   assert.match(keyboxSql,/actor\.can_operate/);
   assert.doesNotMatch(keyboxSql,/insert into public\.records/);
+  assert.match(html,/id="agai-keybox-home" hidden/);
+  assert.match(html,/onclick="agaiKeyboxRead\('home'\)"/);
+  assert.match(source,/\['agai-keybox-value','agai-keybox-home-value'\]/);
 });
 test('seul un admin avec pouvoir actif voit la saisie du code',()=>{
   const c=context();
@@ -61,6 +66,20 @@ test('seul un admin avec pouvoir actif voit la saisie du code',()=>{
   c.CU.appRole='utilisateur';
   c.agaiKeyboxProfileRender();
   assert.equal(editor.hidden,true);
+  const home={hidden:true};
+  c.document.getElementById=id=>id==='agai-keybox-home'?home:null;
+  c.agaiKeyboxHomeRender();
+  assert.equal(home.hidden,false);
+  vm.runInContext('AGAI_STATION_OPTIONS.CIS05.keybox_enabled=false',c);
+  c.agaiKeyboxHomeRender();
+  assert.equal(home.hidden,true);
+});
+test('seul un administrateur de cette caserne peut modifier le code sur le serveur',()=>{
+  assert.match(stationAdminSql,/actor\.app_role<>'administrateur_caserne'/);
+  assert.match(stationAdminSql,/actor\.caserne_id is distinct from p_station/);
+  assert.match(stationAdminSql,/link\.caserne_id=p_station/);
+  assert.match(source,/CU\.appRole==='administrateur_caserne'/);
+  assert.doesNotMatch(source,/isSuperAdmin\(\)\|\|CU\.appRole==='administrateur_caserne'/);
 });
 test('options et seuils sont désactivés par défaut et contrôlés côté serveur',()=>{
   assert.match(optionsSql,/notifications_enabled boolean not null default false/);

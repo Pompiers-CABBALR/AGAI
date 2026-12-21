@@ -1162,6 +1162,10 @@ function findActiveDuplicateIntervention(nature,address,commune,excludeId){
 }
 function mkTL(s,h,who){return {s,h,who};}
 function hasFormationRight(){
+  // La consultation du calendrier FMPA est ouverte à tout personnel connecté.
+  return !!CU;
+}
+function hasFormationManageRight(){
   if(!CU)return false;
   if(isAdminModeActive()||isSuperAdmin())return true;
   if(CU.rights&&CU.rights.includes('Formation'))return true;

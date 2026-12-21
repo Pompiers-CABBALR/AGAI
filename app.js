@@ -1321,6 +1321,10 @@ function findActiveDuplicateIntervention(nature,address,commune,excludeId){
 }
 function mkTL(s,h,who){return {s,h,who};}
 function hasFormationRight(){
+  // La consultation du calendrier FMPA est ouverte à tout personnel connecté.
+  return !!CU;
+}
+function hasFormationManageRight(){
   if(!CU)return false;
   if(isAdminModeActive()||isSuperAdmin())return true;
   if(CU.rights&&CU.rights.includes('Formation'))return true;
@@ -3358,6 +3362,7 @@ function refreshSuperAdminStationRoster(){
     if(target)target.innerHTML=renderSuperAdminStationRoster(station);
   });
   refreshSuperAdminStationAdmins();
+  refreshSuperAdminTrainingLead();
 }
 function superAdminStationRosterLoadFailed(){
   if(SUPERADMIN_ALL_STATIONS_LOADED)return;
@@ -3474,6 +3479,7 @@ async function loadSuperAdminAccessAudit(){
     const result=await response.json();
     if(!Array.isArray(result.accounts))throw new Error('invalid_response');
     SUPERADMIN_ACCESS_AUDIT=result;
+    refreshSuperAdminTrainingLead();
     const adminPanel=document.getElementById('sa-admin-overview');
     if(adminPanel)adminPanel.innerHTML=renderSuperAdminAdminOverview();
     refreshSuperAdminStationAdmins();
@@ -3495,12 +3501,43 @@ async function loadSuperAdminAccessAudit(){
 function superAdminSortedCasernes(){
   return sortedCasernesForDisplay(OP_CASERNES());
 }
+function renderSuperAdminTrainingLead(){
+  const server=SUPERADMIN_ACCESS_AUDIT?.accounts?.find(function(account){return account.appRole==='responsable_formation';});
+  let lead=server&&{login:server.login,prenom:server.firstName,nom:server.lastName,caserneId:server.caserneId};
+  if(!lead){
+    for(const station of OP_CASERNES()){
+      const user=(CASERNE_DATA[station.id]?.users||[]).find(function(item){return item.responsableFormation===true;});
+      if(user){lead={login:user.l,prenom:user.prenom,nom:user.nom,caserneId:station.id};break;}
+    }
+  }
+  const station=lead&&CASERNES.find(function(item){return item.id===lead.caserneId;});
+  return '<div style="background:#fff;border:1px solid #DBEAFE;border-radius:10px;padding:10px;margin-bottom:10px;">'
+    +'<div style="font-size:10px;font-weight:700;color:#1D4ED8;text-transform:uppercase;margin-bottom:4px;">Responsable formation · gestion État-Major</div>'
+    +(lead?'<div style="font-size:13px;font-weight:600;">'+escHtml([lead.prenom,lead.nom].filter(Boolean).join(' ')||lead.login)+'</div>'
+      +'<div style="font-size:11px;color:#64748B;">Rattachement opérationnel conservé : '+escHtml(station?.nom||lead.caserneId)+'</div>'
+      :'<div style="font-size:11px;color:#64748B;">'+(SUPERADMIN_ALL_STATIONS_LOADED||SUPERADMIN_ACCESS_AUDIT?'Aucun responsable formation désigné.':'Vérification du responsable formation…')+'</div>')
+    +'<button type="button" class="btn sm" style="margin-top:8px;" onclick="saOpenEtatMajorTrainers()">📋 Liste des formateurs</button></div>';
+}
+function refreshSuperAdminTrainingLead(){
+  const target=document.getElementById('sa-training-lead-card');
+  if(target)target.innerHTML=renderSuperAdminTrainingLead();
+}
+function saOpenEtatMajorTrainers(){
+  if(!isSuperAdmin())return;
+  saAccederEtatMajor();
+  const nav=document.getElementById('nav-formation');
+  if(nav)showT('formation',nav);
+  const btn=document.getElementById('form-btn-repertoire');
+  if(btn)showFormTab('repertoire',btn);
+}
 function renderSuperAdmin(){
   // Lecture seule : ouvrir la superadministration ne déclenche aucune
   // réparation ni écriture automatique vers Supabase.
   const body=document.getElementById('gv-body');
   if(typeof weekendForecastSettingsLoad==='function')weekendForecastSettingsLoad();
   if(typeof agaiStationOptionsLoad==='function')agaiStationOptionsLoad();
+  if(typeof agaiChiefPhoneGrantsLoad==='function')agaiChiefPhoneGrantsLoad();
+  if(typeof agaiStationPhotoRecipientsLoad==='function')agaiStationPhotoRecipientsLoad();
   // Section gestion des comptes (admins casernes + chef de corps)
   const sa=getSuperAdminAccount();
   const cc=getChefCorpsAccount();
@@ -3594,6 +3631,7 @@ function renderSuperAdmin(){
           <button class="btn sm" style="font-size:11px;" onclick="saSaveEmail('${c.id}')">&#x1F4BE; OK</button>
         </div>
       </div>
+      ${agaiStationPhotoRecipientFields(c.id)}
       <div style="margin-top:10px;border-top:1px solid #f0f0f0;padding-top:10px;">
         <div style="font-size:11px;font-weight:600;color:#666;margin-bottom:6px;">&#x1F4F1; PORTABLE D’ASTREINTE</div>
         <div style="display:flex;gap:6px;align-items:center;">
@@ -3644,6 +3682,8 @@ function renderSuperAdmin(){
       <div style="font-size:13px;font-weight:600;">${cc?escHtml(fullName(cc)):'Aucun chef de corps désigné'}</div>
       ${cc?`<div style="font-size:11px;color:#64748B;font-family:monospace;margin-top:2px;">${escHtml(cc.l||'')}</div>`:''}
     </div>
+    <div id="sa-training-lead-card">${renderSuperAdminTrainingLead()}</div>
+    <div id="sa-chief-phone-card">${agaiChiefPhoneGrantCard()}</div>
     <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;font-size:12px;">
       <div style="background:#fff;border-radius:8px;padding:8px;text-align:center;"><div style="font-size:22px;font-weight:700;color:${etatMajor.couleur};">${(etatMajorData.ivs||[]).filter(isInterventionComptabilisee).length}</div><div style="color:#666;">Interventions</div></div>
       <div style="background:#fff;border-radius:8px;padding:8px;text-align:center;"><div style="font-size:22px;font-weight:700;">${(etatMajorData.activites||[]).length}</div><div style="color:#666;">Activités</div></div>
@@ -5856,8 +5896,21 @@ function openAccueilInterventionFilter(scope,status){
   showSubtab(scope,subtab,true);
   showT('interv',nav);
 }
+function accOpenEtatMajorTrainers(){
+  if(!CU||CU.appRole!=='responsable_formation')return;
+  const nav=document.getElementById('nav-formation');
+  if(nav)showT('formation',nav);
+  const button=document.getElementById('form-btn-repertoire');
+  if(button)showFormTab('repertoire',button);
+}
 function rAccueil(){
   if(!CU)return;
+  const training=document.getElementById('acc-etat-major-formation');
+  if(training)training.hidden=CU.appRole!=='responsable_formation';
+  if(typeof agaiChiefPhoneDutiesRender==='function')agaiChiefPhoneDutiesRender();
+  if(typeof agaiChiefPhoneDutiesLoad==='function')agaiChiefPhoneDutiesLoad();
+  if(typeof agaiKeyboxHomeRender==='function')agaiKeyboxHomeRender();
+  if(typeof agaiStationOptionsLoad==='function')agaiStationOptionsLoad();
   const h=N().getHours();
   const salut=h>=18?'Bonsoir':h>=12?'Bon après-midi':'Bonjour';
   const prenomAff=CU.prenom||(CU.nom||CU.l);
@@ -20087,6 +20140,8 @@ function canViewIndemnitesStatistics(){
 }
 
 function rStats(){
+  if(typeof CURRENT_CASERNE_ID!=='undefined'&&CURRENT_CASERNE_ID==='EMAJ'&&stVue==='indemnites'
+    &&typeof agaiChiefPhoneHoursLoad==='function')agaiChiefPhoneHoursLoad();
   // Nav fixée en haut
   const nav=document.getElementById('stats-nav');
   if(nav){
@@ -20275,7 +20330,22 @@ function indemnityAgentDailyDetailHTML(login){
   return '<div style="margin-top:12px;border:2px solid #111;border-radius:10px;overflow:hidden;"><div style="display:flex;justify-content:space-between;gap:10px;align-items:center;background:#F8FAFC;padding:9px 11px;border-bottom:2px solid #111;"><strong>Détail journalier — '+escHtml(detail.label)+'</strong><span style="font-size:11px;color:#475569;">'+detail.days.length+' jour'+(detail.days.length>1?'s':'')+'</span></div>'+(rows?'<div style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;font-size:12px;"><thead><tr style="background:#fff;border-bottom:1px solid #CBD5E1;"><th style="padding:6px 8px;text-align:left;">Date</th><th style="padding:6px 8px;text-align:center;">Heures</th><th style="padding:6px 8px;text-align:right;">Montant</th><th style="padding:6px 8px;text-align:left;">Répartition</th></tr></thead><tbody>'+rows+'</tbody></table></div>':'<div style="padding:14px;text-align:center;color:#64748B;">Aucune heure indemnisable sur cette période.</div>')+'</div>';
 }
 
+function statsIndemnityAgents(){
+  const agents=(USERS||[]).filter(function(user){return user&&user.l;}).slice();
+  if(CURRENT_CASERNE_ID==='EMAJ'){
+    const chief=typeof getChefCorpsAccount==='function'?getChefCorpsAccount():null;
+    if(chief?.l&&!agents.some(function(user){return user.l===chief.l;}))agents.push(chief);
+  }
+  return agents;
+}
 function rStatsIndemnites(){
+  if(CURRENT_CASERNE_ID==='EMAJ'&&getChefCorpsAccount()?.l
+    &&typeof AGAI_CHIEF_PHONE_HOURS_STATUS!=='undefined'
+    &&AGAI_CHIEF_PHONE_HOURS_STATUS!=='ready')
+    return '<div style="padding:20px;">Heures téléphoniques État-Major '
+      +(AGAI_CHIEF_PHONE_HOURS_STATUS==='error'
+        ?'indisponibles. <button class="btn" onclick="agaiChiefPhoneHoursLoad(true)">Réessayer</button>'
+        :'en cours de chargement…')+'</div>';
   const periodState=indemnityPeriodRows(CURRENT_CASERNE_ID);
   if(!periodState||periodState.status==='loading')return '<div style="padding:20px;">Chargement des périodes d’indemnités…</div>';
   if(periodState.status==='error')return '<div style="padding:20px;color:#991B1B;">'+escHtml(periodState.error)+' <button class="btn" onclick="delete indemnityPeriodsByStation[indemnityPeriodCacheKey(CURRENT_CASERNE_ID,stAnnee)];rStatsContent()">Réessayer</button></div>';
@@ -20304,7 +20374,7 @@ function rStatsIndemnites(){
   ];
   // Un superadministrateur rattaché à la caserne reste un agent opérationnel :
   // son statut d’administration ne doit pas l’exclure de ses indemnités.
-  const agents=[...(USERS||[])].filter(function(u){return u&&u.l;}).sort(function(a,b){return fullName(a).localeCompare(fullName(b),'fr');});
+  const agents=statsIndemnityAgents().sort(function(a,b){return fullName(a).localeCompare(fullName(b),'fr');});
   const rates=getStatsTaux();
   function emptyValue(){return {minutes:0,amount:0};}
   function emptyRow(user){const values={};categories.forEach(function(c){values[c.key]=emptyValue();});return {user:user,values:values,daily:{},unknownGrade:false};}
@@ -21553,7 +21623,7 @@ function adminMonthlyData(period){
   const fmpas=(fmpaGetData()||[]).filter(function(f){return (f.date||'').startsWith(period.prefixDate);});
   const stag=(formStagGetData()||[]).filter(function(f){return overlaps(f.ddebut,f.dfin);});
   const form=(formFormGetData()||[]).filter(function(f){return overlaps(f.ddebut,f.dfin);});
-  const astreintesTel=(USERS||[]).map(function(u){
+  const astreintesTel=statsIndemnityAgents().map(function(u){
     return {login:u.l,heures:astrTelTotalMois(u.l,period.year,period.month-1)};
   }).filter(function(a){return a.login&&a.heures>0;});
   return {interventions,renforts,activites,fmpas,stag,form,astreintesTel};
@@ -21999,7 +22069,7 @@ function exportAdminMonthlyExcel(){
 //   2. Si oui → un bandeau invite l'utilisateur à recharger (il garde la main).
 //   3. Le rechargement reste toujours manuel afin de ne jamais interrompre
 //      un départ, une intervention ou une consultation opérationnelle.
-const APP_VERSION='V202612_0028';
+const APP_VERSION='V202612_0029';
 const _VER_CHECK_MS=2*60*1000;      // contrôle toutes les 2 minutes
 let _verNouvelle=null;              // version détectée en ligne
 let _verReloading=false;
@@ -30398,17 +30468,26 @@ function rFormation() {
   const repertoire=document.getElementById('form-btn-repertoire');
   const canRead=!!(CU&&['responsable_formation','superadmin'].includes(CU.appRole));
   if(repertoire)repertoire.style.display=canRead?'':'none';
+  const canManage=hasFormationManageRight();
+  ['fmpa','stagiaires','formateurs'].forEach(function(tab){
+    const button=document.getElementById('form-btn-'+tab);
+    if(button)button.style.display=canManage?'':'none';
+  });
   // Conserver le sous-onglet actif si possible, sinon calendrier par défaut.
   const activeBtn=document.querySelector('#form-subtabs .btn.pr');
   if(activeBtn){
     const m=activeBtn.getAttribute('onclick').match(/'([^']+)'/);
-    if(m)return showFormTab(m[1]==='repertoire'&&!canRead?'calendrier':m[1],m[1]==='repertoire'&&!canRead?document.getElementById('form-btn-calendrier'):activeBtn);
+    if(m){
+      const selected=m[1],allowed=selected==='calendrier'||selected==='repertoire'&&canRead||canManage;
+      return showFormTab(allowed?selected:'calendrier',allowed?activeBtn:document.getElementById('form-btn-calendrier'));
+    }
   }
   showFormTab('calendrier', document.getElementById('form-btn-calendrier'));
 }
 
 function showFormTab(tab, btn) {
   if(tab==='repertoire'&&!(CU&&['responsable_formation','superadmin'].includes(CU.appRole)))return;
+  if(!['calendrier','repertoire'].includes(tab)&&!hasFormationManageRight())return;
   document.querySelectorAll('#form-subtabs .btn').forEach(b => b.classList.remove('pr'));
   if (btn) btn.classList.add('pr');
   document.getElementById('form-tab-calendrier').style.display = tab === 'calendrier' ? '' : 'none';
@@ -31404,6 +31483,10 @@ function astrTelDutyMonthHours(login,y,m){
   return hours;
 }
 function astrTelGetMonth(login,y,m){
+  if(CURRENT_CASERNE_ID==='EMAJ'&&typeof getChefCorpsAccount==='function'
+    &&getChefCorpsAccount()?.l===login&&typeof AGAI_CHIEF_PHONE_HOURS!=='undefined'
+    &&AGAI_CHIEF_PHONE_HOURS!==null)
+    return AGAI_CHIEF_PHONE_HOURS[astrTelKey(login,y,m)]||{};
   const d=astrTelGetData();
   // La permanence est une fiche distincte de la grille. Si une ancienne
   // configuration écrase la grille, ses heures restent lisibles depuis la fiche.
@@ -31411,10 +31494,19 @@ function astrTelGetMonth(login,y,m){
   return Object.assign(astrTelDutyMonthHours(login,y,m),d[astrTelKey(login,y,m)]||{});
 }
 function astrTelTotalJour(y,m,day,excludeLogin){
-  return (USERS||[]).reduce(function(total,u){
-    if(!u||!u.l||u.l===excludeLogin)return total;
-    return total+(parseFloat(astrTelGetMonth(u.l,y,m)[day])||0);
+  const logins=new Set(astrTelRosterUsers().map(function(user){return user.l;}));
+  astrTelGetDuties().forEach(function(duty){if(duty&&duty.login)logins.add(duty.login);});
+  return [...logins].reduce(function(total,login){
+    if(login===excludeLogin)return total;
+    return total+(parseFloat(astrTelGetMonth(login,y,m)[day])||0);
   },0);
+}
+function astrTelRosterUsers(){
+  const local=(USERS||[]).slice();
+  const external=typeof agaiChiefPhoneRoster==='function'
+    ?agaiChiefPhoneRoster(CURRENT_CASERNE_ID):[];
+  external.forEach(function(user){if(!local.some(function(item){return item.l===user.l;}))local.push(user);});
+  return local;
 }
 function astrTelParseHeures(value){
   if(value===null||value===undefined||String(value).trim()==='')return 0;
@@ -31521,7 +31613,12 @@ function astrTelActiveDuty(at,caserneId){
     return duty&&!duty._deleted&&astrTelDutyTime(duty.start)<=stamp&&stamp<astrTelDutyTime(duty.end);
   }).sort(function(a,b){return (Number(b.updatedAt)||astrTelDutyTime(b.start))-(Number(a.updatedAt)||astrTelDutyTime(a.start));})[0]||null;
 }
-function astrTelDutyUser(duty){return duty&&duty.login?(USERS||[]).find(function(user){return user&&user.l===duty.login;}):null;}
+function astrTelDutyUser(duty){
+  if(!duty||!duty.login)return null;
+  return astrTelRosterUsers().find(function(user){return user&&user.l===duty.login;})
+    ||(typeof getChefCorpsAccount==='function'&&getChefCorpsAccount()?.l===duty.login
+      ?getChefCorpsAccount():null);
+}
 function astrTelDutyStation(duty){return duty&&duty.targetCaserneId?CASERNES.find(function(station){return station&&station.id===duty.targetCaserneId;}):null;}
 function astrTelDutyDateLabel(value){
   const date=new Date(value);if(!Number.isFinite(date.getTime()))return'—';
@@ -31653,7 +31750,7 @@ function astrTelReliefHistory(duty,list){
   return{original:{mode:source.mode,login:source.login,targetCaserneId:source.targetCaserneId,start:source.start},
     plannedEnd:astrTelLastContinuationEnd(resumed,list),changedBy:duty.createdBy||duty.updatedBy||''};
 }
-function astrTelSaveDuty(){
+async function astrTelSaveDuty(){
   if(!hasAdministrativeAccount()){showToast('Gestion réservée aux administrateurs.','warn');return;}
   const list=astrTelGetDuties(),id=document.getElementById('astrtel-duty-id').value||'',mode=document.getElementById('astrtel-duty-mode').value;
   const startValue=document.getElementById('astrtel-duty-start').value,endValue=document.getElementById('astrtel-duty-end').value;
@@ -31661,8 +31758,29 @@ function astrTelSaveDuty(){
   if(!Number.isFinite(startMs)||!Number.isFinite(endMs)||endMs<=startMs){showToast('La date de fin doit être postérieure à la date de début.','warn');return;}
   const login=mode==='person'?document.getElementById('astrtel-duty-login').value:'',targetCaserneId=mode==='forward'?document.getElementById('astrtel-duty-target').value:'';
   if(mode==='person'&&!login){showToast('Sélectionnez la personne qui possède le portable.','warn');return;}
+  if(mode==='person'&&!astrTelRosterUsers().some(function(user){return user.l===login;})
+    &&!(id&&astrTelGetDuties().some(function(duty){return duty.id===id&&duty.login===login;}))){
+    showToast('Cette personne n’est pas habilitée pour cette caserne.','warn');return;
+  }
   if(mode==='forward'&&!targetCaserneId){showToast('Sélectionnez l’UT qui reçoit le renvoi.','warn');return;}
   const existing=id?list.find(function(item){return item&&item.id===id;}):null;
+  const chief=typeof getChefCorpsAccount==='function'?getChefCorpsAccount():null;
+  if(mode==='person'&&chief&&login===chief.l&&!(existing&&existing.login===login)){
+    const saveButton=document.getElementById('astrtel-duty-save');
+    if(saveButton)saveButton.disabled=true;
+    try{
+      await agaiChiefPhoneGrantsLoad(true);
+      if(!agaiChiefPhoneEligible(CURRENT_CASERNE_ID,login)){
+        showToast('Habilitation téléphonique du chef de corps absente ou indisponible.','warn');return;
+      }
+    }finally{if(saveButton)saveButton.disabled=false;}
+    if(document.getElementById('astrtel-duty-id').value!==id
+      ||document.getElementById('astrtel-duty-login').value!==login
+      ||document.getElementById('astrtel-duty-start').value!==startValue
+      ||document.getElementById('astrtel-duty-end').value!==endValue){
+      showToast('Le formulaire a changé pendant le contrôle. Vérifiez-le avant d’enregistrer.','warn');return;
+    }
+  }
   const overlaps=list.filter(function(item){return item&&!item._deleted&&item.id!==id&&astrTelDutyTime(item.start)<endMs&&startMs<astrTelDutyTime(item.end);});
   const reliefSource=astrTelTemporaryReliefSource(overlaps,id,startMs,endMs);
   const replaceNow=!id&&Math.abs(startMs-Date.now())<=10*60*1000;
@@ -31714,7 +31832,7 @@ function astrTelSaveDuty(){
     showToast(reliefSource?'Remplacement temporaire enregistré ; la permanence initiale reprend ensuite ✓':shorten.length?'Ancienne permanence arrêtée et nouvelle astreinte enregistrée ✓':'Astreinte téléphonique enregistrée ✓','success');
   };
   if(reliefSource){
-    const newUser=mode==='person'?(USERS||[]).find(function(user){return user&&user.l===login;}):null;
+    const newUser=mode==='person'?astrTelRosterUsers().find(function(user){return user&&user.l===login;}):null;
     const newDutyLabel=mode==='person'?(newUser?fullNameAff(newUser):login):'Renvoi vers une autre UT';
     confirmModal('Confirmer ce remplacement temporaire ?<br>La permanence actuelle sera conservée jusqu’au '+escHtml(astrTelDutyDateLabel(start))+' ; '+escHtml(newDutyLabel)+' assurera la relève jusqu’au '+escHtml(astrTelDutyDateLabel(end))+' ; la permanence initiale reprendra ensuite jusqu’au '+escHtml(astrTelDutyDateLabel(reliefSource.end))+'.',commit);
     return;
@@ -31735,7 +31853,7 @@ function astrTelRenderDutyAdmin(){
   const el=document.getElementById('astrtel-duty-admin');if(!el)return;
   const active=astrTelActiveDuty(new Date()),canManage=hasAdministrativeAccount();
   const activeText=astrTelDutyLabel(active),activeColor=active?(active.mode==='forward'?'#7C3AED':'#047857'):'#9A3412';
-  const users=[...(USERS||[])].sort(function(a,b){return fullNameAff(a).localeCompare(fullNameAff(b),'fr');});
+  const users=astrTelRosterUsers().sort(function(a,b){return fullNameAff(a).localeCompare(fullNameAff(b),'fr');});
   const stations=sortedCasernesForDisplay(OP_CASERNES().filter(function(station){return station.id!==CURRENT_CASERNE_ID;}));
   const periods=astrTelGetDuties().filter(function(duty){return duty&&!duty._deleted;}).slice().sort(function(a,b){return astrTelDutyTime(b.start)-astrTelDutyTime(a.start);});
   const reliefCount=periods.filter(function(duty){return!!astrTelReliefHistory(duty,periods);}).length;
@@ -31746,7 +31864,7 @@ function astrTelRenderDutyAdmin(){
       +'<input type="hidden" id="astrtel-duty-id" value="">'
       +'<div style="display:grid;grid-template-columns:repeat(2,minmax(180px,1fr));gap:8px;">'
       +'<div class="fg" style="margin:0;"><div class="fgl">GESTION *</div><select class="fi" id="astrtel-duty-mode" onchange="astrTelDutyModeChanged()"><option value="person">Personnel de la caserne</option><option value="forward">Renvoi vers une autre UT</option></select></div>'
-      +'<div class="fg" id="astrtel-duty-person-wrap" style="margin:0;"><div class="fgl">PERSONNE *</div><select class="fi" id="astrtel-duty-login"><option value="">— Sélectionner —</option>'+users.map(function(user){return'<option value="'+escHtml(user.l)+'">'+escHtml(fullNameAff(user))+'</option>';}).join('')+'</select></div>'
+      +'<div class="fg" id="astrtel-duty-person-wrap" style="margin:0;"><div class="fgl">PERSONNE *</div><select class="fi" id="astrtel-duty-login"><option value="">— Sélectionner —</option>'+users.map(function(user){return'<option value="'+escHtml(user.l)+'">'+escHtml(fullNameAff(user))+(user._externalChiefPhone?' · État-Major':'')+'</option>';}).join('')+'</select></div>'
       +'<div class="fg" id="astrtel-duty-forward-wrap" style="margin:0;display:none;"><div class="fgl">UT DE RENVOI *</div><select class="fi" id="astrtel-duty-target"><option value="">— Sélectionner —</option>'+stations.map(function(station){return'<option value="'+escHtml(station.id)+'">'+escHtml(station.nom)+'</option>';}).join('')+'</select></div>'
       +'<div class="fg" style="margin:0;"><div class="fgl">DÉBUT *</div><input class="fi" type="datetime-local" id="astrtel-duty-start"></div>'
       +'<div class="fg" style="margin:0;"><div class="fgl">FIN *</div><input class="fi" type="datetime-local" id="astrtel-duty-end"></div></div>'
@@ -31768,6 +31886,7 @@ function astrTelRenderDutyAdmin(){
 function astrTelNbJours(y,m){return new Date(y,m+1,0).getDate();}
 
 function rAstrTel(){
+  if(typeof agaiChiefPhoneGrantsLoad==='function'&&hasAdministrativeAccount())agaiChiefPhoneGrantsLoad();
   if(!isAstreinteTelephoneDesktopAllowed()){
     const blocked=document.getElementById('astr-tel');
     if(blocked)blocked.innerHTML='<div style="text-align:center;padding:30px;color:#9A3412;background:#FFF7ED;border:1px solid #FDBA74;border-radius:10px;font-size:13px;">&#x1F4BB; Astreinte téléphonique disponible uniquement sur un ordinateur.</div>';
@@ -31847,7 +31966,7 @@ function astrTelRenderGrid(){
   if(!grid)return;
   const y=astrTelAnnee,m=astrTelMois;
   const nbJ=astrTelNbJours(y,m);
-  const agents=[...(USERS||[])].sort((a,b)=>a.nom.localeCompare(b.nom,'fr')||a.prenom.localeCompare(b.prenom,'fr'));
+  const agents=astrTelRosterUsers().sort((a,b)=>a.nom.localeCompare(b.nom,'fr')||a.prenom.localeCompare(b.prenom,'fr'));
   const today=new Date();
   const todayY=today.getFullYear(),todayM=today.getMonth(),todayD=today.getDate();
   const joursFeries=getJoursFeries(y);
@@ -31948,7 +32067,7 @@ function astrTelRenderRecap(){
   const y=astrTelAnnee;
   const quota=astrTelGetParams().quota||QUOTA_ASTREINTE_TEL_H;
   const tauxAstrTel=getStatsTaux().astrTel;
-  const agents=[...(USERS||[])].sort((a,b)=>a.nom.localeCompare(b.nom,'fr')||a.prenom.localeCompare(b.prenom,'fr'));
+  const agents=astrTelRosterUsers().sort((a,b)=>a.nom.localeCompare(b.nom,'fr')||a.prenom.localeCompare(b.prenom,'fr'));
   if(!agents.length){el.innerHTML='<div style="text-align:center;padding:20px;color:var(--t2);">Aucun agent.</div>';return;}
 
   // En-tête quota
@@ -35303,6 +35422,7 @@ let AGAI_STATION_OPTIONS=Object.create(null);
 let AGAI_STATION_OPTIONS_FETCHED_AT=0;
 let AGAI_STATION_OPTIONS_LOADING=false;
 let AGAI_KEYBOX_HIDE_TIMER=0;
+let AGAI_KEYBOX_VISIBLE_STATION='';
 
 function agaiStationOption(station){
   return AGAI_STATION_OPTIONS[station]||null;
@@ -35332,6 +35452,7 @@ async function agaiStationOptionsLoad(force){
     const overview=document.getElementById('agai-station-options-overview');
     if(overview)overview.innerHTML=agaiStationOptionsOverview();
     agaiKeyboxProfileRender();
+    agaiKeyboxHomeRender();
   }catch(error){
     const overview=document.getElementById('agai-station-options-overview');
     if(overview)overview.innerHTML='<p role="alert">Réglages momentanément indisponibles. Aucun paramètre n’a été modifié. <button class="btn sm" onclick="agaiStationOptionsLoad(true)">Réessayer</button></p>';
@@ -35381,8 +35502,19 @@ async function agaiStationOptionSet(station,option,enabled,input){
 }
 function agaiKeyboxHide(){
   if(AGAI_KEYBOX_HIDE_TIMER){clearTimeout(AGAI_KEYBOX_HIDE_TIMER);AGAI_KEYBOX_HIDE_TIMER=0;}
-  const output=document.getElementById('agai-keybox-value');
-  if(output){output.textContent='';output.hidden=true;}
+  AGAI_KEYBOX_VISIBLE_STATION='';
+  ['agai-keybox-value','agai-keybox-home-value'].forEach(function(id){
+    const output=document.getElementById(id);
+    if(output){output.textContent='';output.hidden=true;}
+  });
+}
+function agaiKeyboxHomeRender(){
+  const panel=document.getElementById('agai-keybox-home');
+  if(!panel)return;
+  if(AGAI_KEYBOX_VISIBLE_STATION&&AGAI_KEYBOX_VISIBLE_STATION!==CU?.caserneId)agaiKeyboxHide();
+  const enabled=!!(CU&&agaiStationOptionEnabled(CU.caserneId,'keybox'));
+  panel.hidden=!enabled;
+  if(!enabled)agaiKeyboxHide();
 }
 function agaiKeyboxProfileRender(){
   const panel=document.getElementById('agai-keybox-profile');
@@ -35393,21 +35525,25 @@ function agaiKeyboxProfileRender(){
   if(!enabled){agaiKeyboxHide();return;}
   const editor=document.getElementById('agai-keybox-editor');
   if(editor)editor.hidden=!(typeof isAdminModeActive==='function'&&isAdminModeActive()
-    &&(isSuperAdmin()||CU.appRole==='administrateur_caserne'));
+    &&CU.appRole==='administrateur_caserne');
   const label=document.getElementById('agai-keybox-station');
   if(label)label.textContent=CASERNES.find(item=>item.id===station)?.nom||station;
 }
-async function agaiKeyboxRead(){
+async function agaiKeyboxRead(source){
   agaiKeyboxHide();
   if(!CU||!agaiStationOptionEnabled(CU.caserneId,'keybox'))return;
-  const button=document.getElementById('agai-keybox-read');
+  const station=CU.caserneId,login=CU.l;
+  const home=source==='home';
+  const button=document.getElementById(home?'agai-keybox-home-read':'agai-keybox-read');
   if(button)button.disabled=true;
   try{
-    const result=await fmpaPlanRequest('rpc/agai_station_keybox_read',{p_station:CU.caserneId});
-    const output=document.getElementById('agai-keybox-value');
+    const result=await fmpaPlanRequest('rpc/agai_station_keybox_read',{p_station:station});
+    if(!CU||CU.caserneId!==station||CU.l!==login||!agaiStationOptionEnabled(station,'keybox'))return;
+    const output=document.getElementById(home?'agai-keybox-home-value':'agai-keybox-value');
     if(output){
       output.textContent=result&&result.configured?String(result.code):'Aucun code défini pour cette caserne.';
       output.hidden=false;
+      AGAI_KEYBOX_VISIBLE_STATION=station;
       AGAI_KEYBOX_HIDE_TIMER=setTimeout(agaiKeyboxHide,20000);
     }
   }catch(error){showToast('Code indisponible ou accès refusé.','warn');}
@@ -35417,7 +35553,7 @@ async function agaiKeyboxSet(){
   const input=document.getElementById('agai-keybox-new');
   const button=document.getElementById('agai-keybox-save');
   if(!CU||!input||!button||typeof isAdminModeActive!=='function'
-    ||!isAdminModeActive()||!(isSuperAdmin()||CU.appRole==='administrateur_caserne'))return;
+    ||!isAdminModeActive()||CU.appRole!=='administrateur_caserne')return;
   const code=input.value;
   if(code.length<4||code.length>32||code!==code.trim()){
     showToast('Le code doit contenir de 4 à 32 caractères sans espace autour.','warn');return;
@@ -35432,3 +35568,215 @@ async function agaiKeyboxSet(){
 }
 if(typeof document!=='undefined'&&typeof document.addEventListener==='function')
   document.addEventListener('visibilitychange',function(){if(document.hidden)agaiKeyboxHide();});
+
+// Habilitations téléphoniques du chef de corps : lues du serveur, jamais de
+// CASERNE_DATA. Un droit absent ou illisible n'autorise aucune attribution.
+let AGAI_CHIEF_PHONE_GRANTS=null;
+let AGAI_CHIEF_PHONE_GRANTS_AT=0;
+let AGAI_CHIEF_PHONE_GRANTS_LOADING=false;
+function agaiChiefPhoneEligible(station,login){
+  return Array.isArray(AGAI_CHIEF_PHONE_GRANTS)&&AGAI_CHIEF_PHONE_GRANTS.some(function(row){
+    return row.active===true&&row.caserne_id===station&&row.login===login;
+  });
+}
+function agaiChiefPhoneRoster(station){
+  if(!Array.isArray(AGAI_CHIEF_PHONE_GRANTS))return [];
+  const chief=typeof getChefCorpsAccount==='function'?getChefCorpsAccount():null;
+  return AGAI_CHIEF_PHONE_GRANTS.filter(function(row){
+    return row.active===true&&row.caserne_id===station&&chief&&chief.l===row.login;
+  }).map(function(row){
+    return {l:row.login,nom:row.nom||chief.nom,prenom:row.prenom||chief.prenom,
+      grade:chief.grade||'',caserneId:'EMAJ',_externalChiefPhone:true};
+  });
+}
+function agaiChiefPhoneGrantCard(){
+  const chief=typeof getChefCorpsAccount==='function'?getChefCorpsAccount():null;
+  const grants=AGAI_CHIEF_PHONE_GRANTS;
+  return '<div style="background:#fff;border:1px solid #BFDBFE;border-radius:10px;padding:10px;margin-bottom:10px;">'
+    +'<div style="font-size:11px;font-weight:700;color:#1D4ED8;">Astreinte téléphonique · chef de corps</div>'
+    +'<p style="font-size:11px;color:#475569;">Autorisez les casernes où le chef de corps peut être désigné au portable d’astreinte. Son compte reste à l’État-Major ; les équipes et piquets ne sont pas modifiés.</p>'
+    +(!chief?'<div style="font-size:12px;">Désignez d’abord le chef de corps.</div>'
+      :!Array.isArray(grants)?'<div style="font-size:12px;color:#92400E;">Habilitations en cours de chargement ou indisponibles.</div>'
+      :'<div style="font-size:12px;font-weight:600;margin-bottom:6px;">'+escHtml([chief.prenom,chief.nom].filter(Boolean).join(' '))+'</div>'
+        +'<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:5px;">'
+        +sortedCasernesForDisplay(OP_CASERNES()).map(function(station){
+          return '<label style="display:flex;align-items:center;gap:7px;border:1px solid #DBEAFE;border-radius:7px;padding:7px;font-size:11px;">'
+            +'<input type="checkbox" '+(agaiChiefPhoneEligible(station.id,chief.l)?'checked ':'')
+            +'onchange="agaiChiefPhoneGrantConfirm(\''+escHtml(chief.l)+'\',\''+escHtml(station.id)+'\',this.checked)">'
+            +escHtml(station.nom)+'</label>';
+        }).join('')+'</div>')+'</div>';
+}
+function agaiChiefPhoneGrantCardRefresh(){
+  const target=document.getElementById('sa-chief-phone-card');
+  if(target)target.innerHTML=agaiChiefPhoneGrantCard();
+}
+async function agaiChiefPhoneGrantsLoad(force){
+  if(AGAI_CHIEF_PHONE_GRANTS_LOADING||!force&&Array.isArray(AGAI_CHIEF_PHONE_GRANTS)
+    &&Date.now()-AGAI_CHIEF_PHONE_GRANTS_AT<60000)return;
+  if(!CU||!['superadmin','administrateur_caserne','chef_corps'].includes(CU.appRole))return;
+  AGAI_CHIEF_PHONE_GRANTS_LOADING=true;
+  try{
+    const rows=await fmpaPlanRequest('rpc/agai_chief_phone_grants_read',{});
+    if(!Array.isArray(rows))throw new Error('invalid_grants');
+    AGAI_CHIEF_PHONE_GRANTS=rows;AGAI_CHIEF_PHONE_GRANTS_AT=Date.now();
+    agaiChiefPhoneGrantCardRefresh();
+    const form=document.getElementById('astrtel-duty-admin');
+    if(form&&!form.contains(document.activeElement)){
+      astrTelRenderDutyAdmin();
+      astrTelRenderGrid();
+      if(astrTelSub==='recap')astrTelRenderRecap();
+    }
+  }catch(error){
+    AGAI_CHIEF_PHONE_GRANTS=null;
+    agaiChiefPhoneGrantCardRefresh();
+  }finally{AGAI_CHIEF_PHONE_GRANTS_LOADING=false;}
+}
+function agaiChiefPhoneGrantConfirm(login,station,enabled){
+  agaiChiefPhoneGrantCardRefresh();
+  if(!isSuperAdmin()||!getChefCorpsAccount()||getChefCorpsAccount().l!==login)return;
+  const named=CASERNES.find(function(item){return item.id===station;});
+  if(!named)return;
+  confirmModal((enabled?'Autoriser':'Retirer')+' l’astreinte téléphonique de '+escHtml(named.nom)
+    +' pour le chef de corps ? Les permanences déjà enregistrées ne sont pas effacées.',function(){
+      agaiChiefPhoneGrantSet(login,station,enabled);
+    });
+}
+async function agaiChiefPhoneGrantSet(login,station,enabled){
+  if(!isSuperAdmin())return;
+  try{
+    await fmpaPlanRequest('rpc/agai_chief_phone_grant_set',{
+      p_login:login,p_station:station,p_enabled:enabled});
+    await agaiChiefPhoneGrantsLoad(true);
+    showToast('Habilitation téléphonique enregistrée.','success');
+  }catch(error){
+    await agaiChiefPhoneGrantsLoad(true);
+    showToast('Habilitation refusée par le serveur.','warn');
+  }
+}
+
+let AGAI_STATION_PHOTO_RECIPIENTS=null;
+let AGAI_STATION_PHOTO_RECIPIENTS_LOADING=false;
+let AGAI_STATION_PHOTO_RECIPIENTS_AT=0;
+function agaiStationPhotoRecipientFields(station){
+  const ready=Array.isArray(AGAI_STATION_PHOTO_RECIPIENTS);
+  const row=ready?AGAI_STATION_PHOTO_RECIPIENTS.find(function(item){return item.caserne_id===station;}):null;
+  return '<div id="agai-photo-recipients-'+station+'" style="margin-top:10px;border-top:1px solid #E2E8F0;padding-top:10px;">'
+    +'<div style="font-size:11px;font-weight:700;color:#334155;">Destinataires des photos de nids</div>'
+    +'<div style="font-size:10px;color:#64748B;margin:3px 0 7px;">L’adresse générique ci-dessus reste l’expéditeur. Les deux destinataires sont distincts.</div>'
+    +'<label class="fgl" for="agai-photo-chief-'+station+'">Chef de centre</label>'
+    +'<input class="fi" type="email" autocomplete="off" id="agai-photo-chief-'+station+'" value="'+escHtml(row?.chief_email||'')+'" placeholder="chef@exemple.fr" '+(ready?'':'disabled')+' style="width:100%;margin-bottom:6px;">'
+    +'<label class="fgl" for="agai-photo-deputy-'+station+'">Adjoint au chef de centre</label>'
+    +'<input class="fi" type="email" autocomplete="off" id="agai-photo-deputy-'+station+'" value="'+escHtml(row?.deputy_email||'')+'" placeholder="adjoint@exemple.fr" '+(ready?'':'disabled')+' style="width:100%;margin-bottom:6px;">'
+    +'<button type="button" class="btn sm" '+(ready?'':'disabled')+' onclick="agaiStationPhotoRecipientsSave(\''+station+'\')">Enregistrer les deux adresses</button>'
+    +(!ready?'<div style="font-size:10px;color:#92400E;margin-top:5px;">Adresses en cours de chargement ou indisponibles.</div>':'')
+    +'</div>';
+}
+function agaiStationPhotoRecipientsRender(){
+  if(!Array.isArray(AGAI_STATION_PHOTO_RECIPIENTS))return;
+  sortedCasernesForDisplay(OP_CASERNES()).forEach(function(station){
+    const target=document.getElementById('agai-photo-recipients-'+station.id);
+    if(target&&(!target.contains(document.activeElement)))
+      target.outerHTML=agaiStationPhotoRecipientFields(station.id);
+  });
+}
+async function agaiStationPhotoRecipientsLoad(force){
+  if(!isSuperAdmin()||AGAI_STATION_PHOTO_RECIPIENTS_LOADING
+    ||!force&&Array.isArray(AGAI_STATION_PHOTO_RECIPIENTS)
+      &&Date.now()-AGAI_STATION_PHOTO_RECIPIENTS_AT<60000)return;
+  AGAI_STATION_PHOTO_RECIPIENTS_LOADING=true;
+  try{
+    const rows=await fmpaPlanRequest('rpc/agai_station_photo_recipients_read',{});
+    if(!Array.isArray(rows))throw new Error('invalid_recipients');
+    AGAI_STATION_PHOTO_RECIPIENTS=rows;
+    AGAI_STATION_PHOTO_RECIPIENTS_AT=Date.now();
+    agaiStationPhotoRecipientsRender();
+  }catch(error){AGAI_STATION_PHOTO_RECIPIENTS=null;}
+  finally{AGAI_STATION_PHOTO_RECIPIENTS_LOADING=false;}
+}
+async function agaiStationPhotoRecipientsSave(station){
+  if(!isSuperAdmin()||!Array.isArray(AGAI_STATION_PHOTO_RECIPIENTS))return;
+  const chief=document.getElementById('agai-photo-chief-'+station);
+  const deputy=document.getElementById('agai-photo-deputy-'+station);
+  if(!chief||!deputy||!chief.checkValidity()||!deputy.checkValidity()){
+    showToast('Vérifiez les deux adresses e-mail.','warn');return;
+  }
+  try{
+    await fmpaPlanRequest('rpc/agai_station_photo_recipients_set',{
+      p_station:station,p_chief_email:chief.value,p_deputy_email:deputy.value});
+    await agaiStationPhotoRecipientsLoad(true);
+    showToast('Adresses enregistrées côté serveur.','success');
+  }catch(error){showToast('Adresses non enregistrées.','warn');}
+}
+
+let AGAI_CHIEF_PHONE_HOURS=null;
+let AGAI_CHIEF_PHONE_HOURS_STATUS='idle';
+let AGAI_CHIEF_PHONE_HOURS_AT=0;
+async function agaiChiefPhoneHoursLoad(force){
+  if(!CU||!['superadmin','chef_corps'].includes(CU.appRole)
+    ||CURRENT_CASERNE_ID!=='EMAJ'||AGAI_CHIEF_PHONE_HOURS_STATUS==='loading'
+    ||!force&&AGAI_CHIEF_PHONE_HOURS_STATUS==='ready'
+      &&Date.now()-AGAI_CHIEF_PHONE_HOURS_AT<60000)return;
+  AGAI_CHIEF_PHONE_HOURS_STATUS='loading';
+  try{
+    const rows=await fmpaPlanRequest('rpc/agai_chief_phone_hours_read',{});
+    if(!Array.isArray(rows))throw new Error('invalid_hours');
+    const next=Object.create(null);
+    rows.forEach(function(row){
+      if(!row||!row.login||!row.months||typeof row.months!=='object')return;
+      Object.entries(row.months).forEach(function([key,days]){
+        if(!key.startsWith(row.login+'_')||!days||typeof days!=='object')return;
+        const month=next[key]||(next[key]=Object.create(null));
+        Object.entries(days).forEach(function([day,value]){
+          const hours=Number(value);
+          if(/^([1-9]|[12]\d|3[01])$/.test(day)&&Number.isFinite(hours)&&hours>=0)
+            month[day]=(month[day]||0)+hours;
+        });
+      });
+    });
+    AGAI_CHIEF_PHONE_HOURS=next;
+    AGAI_CHIEF_PHONE_HOURS_STATUS='ready';
+    AGAI_CHIEF_PHONE_HOURS_AT=Date.now();
+  }catch(error){
+    AGAI_CHIEF_PHONE_HOURS=null;
+    AGAI_CHIEF_PHONE_HOURS_STATUS='error';
+  }
+  if(CURRENT_CASERNE_ID==='EMAJ'&&typeof rStatsContent==='function'
+    &&typeof stVue!=='undefined'&&stVue==='indemnites')rStatsContent();
+}
+let AGAI_CHIEF_PHONE_DUTIES=null;
+let AGAI_CHIEF_PHONE_DUTIES_AT=0;
+let AGAI_CHIEF_PHONE_DUTIES_LOADING=false;
+function agaiChiefPhoneDutiesRender(){
+  const panel=document.getElementById('acc-chief-phone-duty');
+  if(!panel)return;
+  panel.hidden=!(CU&&CU.appRole==='chef_corps');
+  if(panel.hidden)return;
+  const now=Date.now();
+  const duties=(Array.isArray(AGAI_CHIEF_PHONE_DUTIES)?AGAI_CHIEF_PHONE_DUTIES:[])
+    .filter(function(duty){return Number.isFinite(Date.parse(duty.start))
+      &&Number.isFinite(Date.parse(duty.end))&&Date.parse(duty.end)>now;})
+    .sort(function(a,b){return Date.parse(a.start)-Date.parse(b.start);});
+  const current=duties.find(function(duty){return Date.parse(duty.start)<=now;});
+  const upcoming=duties.find(function(duty){return Date.parse(duty.start)>now;});
+  const item=current||upcoming;
+  const station=item&&CASERNES.find(function(row){return row.id===item.caserne_id;});
+  panel.innerHTML='<div class="panel-title">📞 Mes astreintes téléphoniques · État-Major</div>'
+    +(AGAI_CHIEF_PHONE_DUTIES===null
+      ?'<div style="font-size:12px;color:#92400E;">Permanences en cours de chargement ou indisponibles.</div>'
+      :item?'<div style="font-size:12px;">'+(current?'En cours':'À venir')+' · '
+        +escHtml(station?.nom||item.caserne_id)+' · '+escHtml(astrTelDutyDateLabel(item.start))
+        +' → '+escHtml(astrTelDutyDateLabel(item.end))+'</div>'
+        :'<div style="font-size:12px;color:var(--t2);">Aucune permanence en cours ou à venir.</div>');
+}
+async function agaiChiefPhoneDutiesLoad(force){
+  if(!CU||CU.appRole!=='chef_corps'||AGAI_CHIEF_PHONE_DUTIES_LOADING
+    ||!force&&Array.isArray(AGAI_CHIEF_PHONE_DUTIES)
+      &&Date.now()-AGAI_CHIEF_PHONE_DUTIES_AT<60000)return;
+  AGAI_CHIEF_PHONE_DUTIES_LOADING=true;
+  try{
+    const rows=await fmpaPlanRequest('rpc/agai_chief_phone_duties_read',{});
+    if(!Array.isArray(rows))throw new Error('invalid_duties');
+    AGAI_CHIEF_PHONE_DUTIES=rows;AGAI_CHIEF_PHONE_DUTIES_AT=Date.now();
+  }catch(error){AGAI_CHIEF_PHONE_DUTIES=null;}
+  finally{AGAI_CHIEF_PHONE_DUTIES_LOADING=false;agaiChiefPhoneDutiesRender();}
+}

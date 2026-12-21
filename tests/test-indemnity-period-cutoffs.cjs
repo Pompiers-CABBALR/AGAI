@@ -24,7 +24,7 @@ function setup(month,periods,options={}){
   ];
   const c=vm.createContext({
     Date,Number,String,Object,Array,Math,encodeURIComponent,
-    CURRENT_CASERNE_ID:'CIS05',USERS:[user],IVS:[],
+    CURRENT_CASERNE_ID:'CIS05',USERS:[user],IVS:[],statsIndemnityAgents:()=>[user],
     ST_MOIS:['Janvier','Février','Mars','Avril','Mai','Juin','Juillet','Août','Septembre','Octobre','Novembre','Décembre'],
     indemnityPeriodRows:()=>({status:'ready',rows:periods}),
     getStatsTaux:()=>({actSvc:100,astrTel:5}),

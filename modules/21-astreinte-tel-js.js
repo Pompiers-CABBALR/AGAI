@@ -33,6 +33,10 @@ function astrTelDutyMonthHours(login,y,m){
   return hours;
 }
 function astrTelGetMonth(login,y,m){
+  if(CURRENT_CASERNE_ID==='EMAJ'&&typeof getChefCorpsAccount==='function'
+    &&getChefCorpsAccount()?.l===login&&typeof AGAI_CHIEF_PHONE_HOURS!=='undefined'
+    &&AGAI_CHIEF_PHONE_HOURS!==null)
+    return AGAI_CHIEF_PHONE_HOURS[astrTelKey(login,y,m)]||{};
   const d=astrTelGetData();
   // La permanence est une fiche distincte de la grille. Si une ancienne
   // configuration écrase la grille, ses heures restent lisibles depuis la fiche.
@@ -40,10 +44,19 @@ function astrTelGetMonth(login,y,m){
   return Object.assign(astrTelDutyMonthHours(login,y,m),d[astrTelKey(login,y,m)]||{});
 }
 function astrTelTotalJour(y,m,day,excludeLogin){
-  return (USERS||[]).reduce(function(total,u){
-    if(!u||!u.l||u.l===excludeLogin)return total;
-    return total+(parseFloat(astrTelGetMonth(u.l,y,m)[day])||0);
+  const logins=new Set(astrTelRosterUsers().map(function(user){return user.l;}));
+  astrTelGetDuties().forEach(function(duty){if(duty&&duty.login)logins.add(duty.login);});
+  return [...logins].reduce(function(total,login){
+    if(login===excludeLogin)return total;
+    return total+(parseFloat(astrTelGetMonth(login,y,m)[day])||0);
   },0);
+}
+function astrTelRosterUsers(){
+  const local=(USERS||[]).slice();
+  const external=typeof agaiChiefPhoneRoster==='function'
+    ?agaiChiefPhoneRoster(CURRENT_CASERNE_ID):[];
+  external.forEach(function(user){if(!local.some(function(item){return item.l===user.l;}))local.push(user);});
+  return local;
 }
 function astrTelParseHeures(value){
   if(value===null||value===undefined||String(value).trim()==='')return 0;
@@ -150,7 +163,12 @@ function astrTelActiveDuty(at,caserneId){
     return duty&&!duty._deleted&&astrTelDutyTime(duty.start)<=stamp&&stamp<astrTelDutyTime(duty.end);
   }).sort(function(a,b){return (Number(b.updatedAt)||astrTelDutyTime(b.start))-(Number(a.updatedAt)||astrTelDutyTime(a.start));})[0]||null;
 }
-function astrTelDutyUser(duty){return duty&&duty.login?(USERS||[]).find(function(user){return user&&user.l===duty.login;}):null;}
+function astrTelDutyUser(duty){
+  if(!duty||!duty.login)return null;
+  return astrTelRosterUsers().find(function(user){return user&&user.l===duty.login;})
+    ||(typeof getChefCorpsAccount==='function'&&getChefCorpsAccount()?.l===duty.login
+      ?getChefCorpsAccount():null);
+}
 function astrTelDutyStation(duty){return duty&&duty.targetCaserneId?CASERNES.find(function(station){return station&&station.id===duty.targetCaserneId;}):null;}
 function astrTelDutyDateLabel(value){
   const date=new Date(value);if(!Number.isFinite(date.getTime()))return'—';
@@ -282,7 +300,7 @@ function astrTelReliefHistory(duty,list){
   return{original:{mode:source.mode,login:source.login,targetCaserneId:source.targetCaserneId,start:source.start},
     plannedEnd:astrTelLastContinuationEnd(resumed,list),changedBy:duty.createdBy||duty.updatedBy||''};
 }
-function astrTelSaveDuty(){
+async function astrTelSaveDuty(){
   if(!hasAdministrativeAccount()){showToast('Gestion réservée aux administrateurs.','warn');return;}
   const list=astrTelGetDuties(),id=document.getElementById('astrtel-duty-id').value||'',mode=document.getElementById('astrtel-duty-mode').value;
   const startValue=document.getElementById('astrtel-duty-start').value,endValue=document.getElementById('astrtel-duty-end').value;
@@ -290,8 +308,29 @@ function astrTelSaveDuty(){
   if(!Number.isFinite(startMs)||!Number.isFinite(endMs)||endMs<=startMs){showToast('La date de fin doit être postérieure à la date de début.','warn');return;}
   const login=mode==='person'?document.getElementById('astrtel-duty-login').value:'',targetCaserneId=mode==='forward'?document.getElementById('astrtel-duty-target').value:'';
   if(mode==='person'&&!login){showToast('Sélectionnez la personne qui possède le portable.','warn');return;}
+  if(mode==='person'&&!astrTelRosterUsers().some(function(user){return user.l===login;})
+    &&!(id&&astrTelGetDuties().some(function(duty){return duty.id===id&&duty.login===login;}))){
+    showToast('Cette personne n’est pas habilitée pour cette caserne.','warn');return;
+  }
   if(mode==='forward'&&!targetCaserneId){showToast('Sélectionnez l’UT qui reçoit le renvoi.','warn');return;}
   const existing=id?list.find(function(item){return item&&item.id===id;}):null;
+  const chief=typeof getChefCorpsAccount==='function'?getChefCorpsAccount():null;
+  if(mode==='person'&&chief&&login===chief.l&&!(existing&&existing.login===login)){
+    const saveButton=document.getElementById('astrtel-duty-save');
+    if(saveButton)saveButton.disabled=true;
+    try{
+      await agaiChiefPhoneGrantsLoad(true);
+      if(!agaiChiefPhoneEligible(CURRENT_CASERNE_ID,login)){
+        showToast('Habilitation téléphonique du chef de corps absente ou indisponible.','warn');return;
+      }
+    }finally{if(saveButton)saveButton.disabled=false;}
+    if(document.getElementById('astrtel-duty-id').value!==id
+      ||document.getElementById('astrtel-duty-login').value!==login
+      ||document.getElementById('astrtel-duty-start').value!==startValue
+      ||document.getElementById('astrtel-duty-end').value!==endValue){
+      showToast('Le formulaire a changé pendant le contrôle. Vérifiez-le avant d’enregistrer.','warn');return;
+    }
+  }
   const overlaps=list.filter(function(item){return item&&!item._deleted&&item.id!==id&&astrTelDutyTime(item.start)<endMs&&startMs<astrTelDutyTime(item.end);});
   const reliefSource=astrTelTemporaryReliefSource(overlaps,id,startMs,endMs);
   const replaceNow=!id&&Math.abs(startMs-Date.now())<=10*60*1000;
@@ -343,7 +382,7 @@ function astrTelSaveDuty(){
     showToast(reliefSource?'Remplacement temporaire enregistré ; la permanence initiale reprend ensuite ✓':shorten.length?'Ancienne permanence arrêtée et nouvelle astreinte enregistrée ✓':'Astreinte téléphonique enregistrée ✓','success');
   };
   if(reliefSource){
-    const newUser=mode==='person'?(USERS||[]).find(function(user){return user&&user.l===login;}):null;
+    const newUser=mode==='person'?astrTelRosterUsers().find(function(user){return user&&user.l===login;}):null;
     const newDutyLabel=mode==='person'?(newUser?fullNameAff(newUser):login):'Renvoi vers une autre UT';
     confirmModal('Confirmer ce remplacement temporaire ?<br>La permanence actuelle sera conservée jusqu’au '+escHtml(astrTelDutyDateLabel(start))+' ; '+escHtml(newDutyLabel)+' assurera la relève jusqu’au '+escHtml(astrTelDutyDateLabel(end))+' ; la permanence initiale reprendra ensuite jusqu’au '+escHtml(astrTelDutyDateLabel(reliefSource.end))+'.',commit);
     return;
@@ -364,7 +403,7 @@ function astrTelRenderDutyAdmin(){
   const el=document.getElementById('astrtel-duty-admin');if(!el)return;
   const active=astrTelActiveDuty(new Date()),canManage=hasAdministrativeAccount();
   const activeText=astrTelDutyLabel(active),activeColor=active?(active.mode==='forward'?'#7C3AED':'#047857'):'#9A3412';
-  const users=[...(USERS||[])].sort(function(a,b){return fullNameAff(a).localeCompare(fullNameAff(b),'fr');});
+  const users=astrTelRosterUsers().sort(function(a,b){return fullNameAff(a).localeCompare(fullNameAff(b),'fr');});
   const stations=sortedCasernesForDisplay(OP_CASERNES().filter(function(station){return station.id!==CURRENT_CASERNE_ID;}));
   const periods=astrTelGetDuties().filter(function(duty){return duty&&!duty._deleted;}).slice().sort(function(a,b){return astrTelDutyTime(b.start)-astrTelDutyTime(a.start);});
   const reliefCount=periods.filter(function(duty){return!!astrTelReliefHistory(duty,periods);}).length;
@@ -375,7 +414,7 @@ function astrTelRenderDutyAdmin(){
       +'<input type="hidden" id="astrtel-duty-id" value="">'
       +'<div style="display:grid;grid-template-columns:repeat(2,minmax(180px,1fr));gap:8px;">'
       +'<div class="fg" style="margin:0;"><div class="fgl">GESTION *</div><select class="fi" id="astrtel-duty-mode" onchange="astrTelDutyModeChanged()"><option value="person">Personnel de la caserne</option><option value="forward">Renvoi vers une autre UT</option></select></div>'
-      +'<div class="fg" id="astrtel-duty-person-wrap" style="margin:0;"><div class="fgl">PERSONNE *</div><select class="fi" id="astrtel-duty-login"><option value="">— Sélectionner —</option>'+users.map(function(user){return'<option value="'+escHtml(user.l)+'">'+escHtml(fullNameAff(user))+'</option>';}).join('')+'</select></div>'
+      +'<div class="fg" id="astrtel-duty-person-wrap" style="margin:0;"><div class="fgl">PERSONNE *</div><select class="fi" id="astrtel-duty-login"><option value="">— Sélectionner —</option>'+users.map(function(user){return'<option value="'+escHtml(user.l)+'">'+escHtml(fullNameAff(user))+(user._externalChiefPhone?' · État-Major':'')+'</option>';}).join('')+'</select></div>'
       +'<div class="fg" id="astrtel-duty-forward-wrap" style="margin:0;display:none;"><div class="fgl">UT DE RENVOI *</div><select class="fi" id="astrtel-duty-target"><option value="">— Sélectionner —</option>'+stations.map(function(station){return'<option value="'+escHtml(station.id)+'">'+escHtml(station.nom)+'</option>';}).join('')+'</select></div>'
       +'<div class="fg" style="margin:0;"><div class="fgl">DÉBUT *</div><input class="fi" type="datetime-local" id="astrtel-duty-start"></div>'
       +'<div class="fg" style="margin:0;"><div class="fgl">FIN *</div><input class="fi" type="datetime-local" id="astrtel-duty-end"></div></div>'
@@ -397,6 +436,7 @@ function astrTelRenderDutyAdmin(){
 function astrTelNbJours(y,m){return new Date(y,m+1,0).getDate();}
 
 function rAstrTel(){
+  if(typeof agaiChiefPhoneGrantsLoad==='function'&&hasAdministrativeAccount())agaiChiefPhoneGrantsLoad();
   if(!isAstreinteTelephoneDesktopAllowed()){
     const blocked=document.getElementById('astr-tel');
     if(blocked)blocked.innerHTML='<div style="text-align:center;padding:30px;color:#9A3412;background:#FFF7ED;border:1px solid #FDBA74;border-radius:10px;font-size:13px;">&#x1F4BB; Astreinte téléphonique disponible uniquement sur un ordinateur.</div>';
@@ -476,7 +516,7 @@ function astrTelRenderGrid(){
   if(!grid)return;
   const y=astrTelAnnee,m=astrTelMois;
   const nbJ=astrTelNbJours(y,m);
-  const agents=[...(USERS||[])].sort((a,b)=>a.nom.localeCompare(b.nom,'fr')||a.prenom.localeCompare(b.prenom,'fr'));
+  const agents=astrTelRosterUsers().sort((a,b)=>a.nom.localeCompare(b.nom,'fr')||a.prenom.localeCompare(b.prenom,'fr'));
   const today=new Date();
   const todayY=today.getFullYear(),todayM=today.getMonth(),todayD=today.getDate();
   const joursFeries=getJoursFeries(y);
@@ -577,7 +617,7 @@ function astrTelRenderRecap(){
   const y=astrTelAnnee;
   const quota=astrTelGetParams().quota||QUOTA_ASTREINTE_TEL_H;
   const tauxAstrTel=getStatsTaux().astrTel;
-  const agents=[...(USERS||[])].sort((a,b)=>a.nom.localeCompare(b.nom,'fr')||a.prenom.localeCompare(b.prenom,'fr'));
+  const agents=astrTelRosterUsers().sort((a,b)=>a.nom.localeCompare(b.nom,'fr')||a.prenom.localeCompare(b.prenom,'fr'));
   if(!agents.length){el.innerHTML='<div style="text-align:center;padding:20px;color:var(--t2);">Aucun agent.</div>';return;}
 
   // En-tête quota
