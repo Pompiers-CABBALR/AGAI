@@ -314,8 +314,6 @@ function rProfil(){
   if(!CU)return;
   if(typeof agaiKeyboxHide==='function')agaiKeyboxHide();
   if(typeof agaiStationOptionsLoad==='function')agaiStationOptionsLoad();
-  if(typeof agaiNotificationProfileLoad==='function')agaiNotificationProfileLoad();
-  if(typeof agaiNotificationsInboxLoad==='function')agaiNotificationsInboxLoad();
   const ini=(CU.prenom||'?')[0].toUpperCase()+(CU.nom||'?')[0].toUpperCase();
   document.getElementById('prof-avatar').textContent=ini;
   document.getElementById('prof-name').textContent=(CU.prenom||'')+' '+(CU.nom||'');

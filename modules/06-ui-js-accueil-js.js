@@ -838,7 +838,7 @@ function requestOperationalCloseConfirmation(iv,details,onConfirm){
 }
 
 // ────────────────── TABS ──────────────────
-function showT(id,btn){
+function showT(id,btn,paramsSubtab){
   if(id==='users'&&!canManageUsersNow()){
     showToast('Activez vos pouvoirs administrateur pour accéder à la gestion des utilisateurs.','warn');
     applyNavRights();
@@ -867,7 +867,8 @@ function showT(id,btn){
     if(sub==='pilp')rPilp();else if(sub==='hist')rHist();else rI();
   }
   if(id==='astreintes')rAstreintes();
-  if(id==='params')showParamsTab('profil',document.getElementById('params-btn-profil'));
+  if(id==='params')showParamsTab(paramsSubtab==='notifications'?'notifications':'profil',
+    document.getElementById(paramsSubtab==='notifications'?'params-btn-notifications':'params-btn-profil'));
   if(id==='users'){rAdm();loadPersonnelAudit();}
   if(id==='stats'){rStats();window.scrollTo(0,0);}
   if(id==='home')rAccueil();

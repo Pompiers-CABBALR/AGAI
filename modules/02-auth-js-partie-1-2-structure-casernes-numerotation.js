@@ -1297,13 +1297,15 @@ function showSubtab(sub,btn,deferRender){
   else{rI();}
 }
 function showParamsTab(sub,btn){
-  if(sub!=='profil'&&sub!=='onedrive')return;
+  if(sub!=='profil'&&sub!=='notifications'&&sub!=='onedrive')return;
   if(sub==='onedrive'&&!isSuperAdmin())return;
   document.querySelectorAll('#tab-params .subtab-btn').forEach(b=>b.classList.remove('active'));
   if(btn)btn.classList.add('active');
   document.getElementById('params-profil').style.display=sub==='profil'?'':'none';
+  document.getElementById('params-notifications').style.display=sub==='notifications'?'':'none';
   document.getElementById('params-onedrive').style.display=sub==='onedrive'?'':'none';
   if(sub==='onedrive'){var _sml=document.getElementById('sync-mode-label');if(_sml)_sml.textContent=(typeof USE_RECORDS!=='undefined'&&USE_RECORDS)?'Records (multi-utilisateurs temps réel)':((typeof USE_SUPABASE!=='undefined'&&USE_SUPABASE)?'Supabase (temps réel)':'JSONBin');}
   if(sub==='profil')agaiProfileGate();
+  else if(sub==='notifications'){agaiNotificationProfileLoad();agaiNotificationsInboxLoad();}
   else if(sub==='onedrive')odRenderStatus();
 }

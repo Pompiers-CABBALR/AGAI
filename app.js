@@ -1456,14 +1456,16 @@ function showSubtab(sub,btn,deferRender){
   else{rI();}
 }
 function showParamsTab(sub,btn){
-  if(sub!=='profil'&&sub!=='onedrive')return;
+  if(sub!=='profil'&&sub!=='notifications'&&sub!=='onedrive')return;
   if(sub==='onedrive'&&!isSuperAdmin())return;
   document.querySelectorAll('#tab-params .subtab-btn').forEach(b=>b.classList.remove('active'));
   if(btn)btn.classList.add('active');
   document.getElementById('params-profil').style.display=sub==='profil'?'':'none';
+  document.getElementById('params-notifications').style.display=sub==='notifications'?'':'none';
   document.getElementById('params-onedrive').style.display=sub==='onedrive'?'':'none';
   if(sub==='onedrive'){var _sml=document.getElementById('sync-mode-label');if(_sml)_sml.textContent=(typeof USE_RECORDS!=='undefined'&&USE_RECORDS)?'Records (multi-utilisateurs temps réel)':((typeof USE_SUPABASE!=='undefined'&&USE_SUPABASE)?'Supabase (temps réel)':'JSONBin');}
   if(sub==='profil')agaiProfileGate();
+  else if(sub==='notifications'){agaiNotificationProfileLoad();agaiNotificationsInboxLoad();}
   else if(sub==='onedrive')odRenderStatus();
 }
 
@@ -6722,7 +6724,7 @@ function requestOperationalCloseConfirmation(iv,details,onConfirm){
 }
 
 // ────────────────── TABS ──────────────────
-function showT(id,btn){
+function showT(id,btn,paramsSubtab){
   if(id==='users'&&!canManageUsersNow()){
     showToast('Activez vos pouvoirs administrateur pour accéder à la gestion des utilisateurs.','warn');
     applyNavRights();
@@ -6751,7 +6753,8 @@ function showT(id,btn){
     if(sub==='pilp')rPilp();else if(sub==='hist')rHist();else rI();
   }
   if(id==='astreintes')rAstreintes();
-  if(id==='params')showParamsTab('profil',document.getElementById('params-btn-profil'));
+  if(id==='params')showParamsTab(paramsSubtab==='notifications'?'notifications':'profil',
+    document.getElementById(paramsSubtab==='notifications'?'params-btn-notifications':'params-btn-profil'));
   if(id==='users'){rAdm();loadPersonnelAudit();}
   if(id==='stats'){rStats();window.scrollTo(0,0);}
   if(id==='home')rAccueil();
@@ -12722,8 +12725,6 @@ function rProfil(){
   if(!CU)return;
   if(typeof agaiKeyboxHide==='function')agaiKeyboxHide();
   if(typeof agaiStationOptionsLoad==='function')agaiStationOptionsLoad();
-  if(typeof agaiNotificationProfileLoad==='function')agaiNotificationProfileLoad();
-  if(typeof agaiNotificationsInboxLoad==='function')agaiNotificationsInboxLoad();
   const ini=(CU.prenom||'?')[0].toUpperCase()+(CU.nom||'?')[0].toUpperCase();
   document.getElementById('prof-avatar').textContent=ini;
   document.getElementById('prof-name').textContent=(CU.prenom||'')+' '+(CU.nom||'');
@@ -22104,7 +22105,7 @@ function exportAdminMonthlyExcel(){
 //   2. Si oui → un bandeau invite l'utilisateur à recharger (il garde la main).
 //   3. Le rechargement reste toujours manuel afin de ne jamais interrompre
 //      un départ, une intervention ou une consultation opérationnelle.
-const APP_VERSION='V202612_0034';
+const APP_VERSION='V202612_0035';
 const _VER_CHECK_MS=2*60*1000;      // contrôle toutes les 2 minutes
 let _verNouvelle=null;              // version détectée en ligne
 let _verReloading=false;
@@ -35934,7 +35935,7 @@ let AGAI_NOTIFICATION_SW=null;
 function agaiNotificationWorker(){
   if(AGAI_NOTIFICATION_SW)return AGAI_NOTIFICATION_SW;
   if(typeof navigator==='undefined'||!('serviceWorker' in navigator))return Promise.resolve(null);
-  AGAI_NOTIFICATION_SW=navigator.serviceWorker.register('agai-push-sw.js?v=V202612_0034',{scope:'/AGAI/'})
+  AGAI_NOTIFICATION_SW=navigator.serviceWorker.register('agai-push-sw.js?v=V202612_0035',{scope:'/AGAI/'})
     .catch(function(){return null;});
   return AGAI_NOTIFICATION_SW;
 }
@@ -36237,9 +36238,7 @@ async function agaiNotificationsMarkRead(){
 }
 function agaiNotificationsOpen(){
   const nav=document.getElementById('nav-params');
-  showT('params',nav);
-  showParamsTab('profil',document.getElementById('params-btn-profil'));
-  document.getElementById('agai-notifications-inbox-panel')?.scrollIntoView({block:'start',behavior:'smooth'});
+  showT('params',nav,'notifications');
 }
 if(typeof window!=='undefined'){
   if('serviceWorker' in navigator)navigator.serviceWorker.addEventListener('message',function(event){
