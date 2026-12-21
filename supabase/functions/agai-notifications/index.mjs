@@ -320,7 +320,8 @@ async function dispatch(event) {
     database(query('agai_station_options',{select:'notifications_enabled',caserne_id:'eq.'+event.caserne_id,limit:'1'})),
     database(query('agai_notification_rules',{select:'enabled,role_codes,recipient_ids,mandatory',caserne_id:'eq.'+event.caserne_id,event_type:'eq.'+event.event_type,limit:'1'})),
     database(query('agai_auth_links',{select:'auth_user_id,login,caserne_id,app_role',
-      or:'(caserne_id.eq.'+event.caserne_id+',app_role.eq.superadmin,app_role.eq.chef_corps)'})),
+      or:'(caserne_id.eq.'+event.caserne_id+',app_role.eq.superadmin,app_role.eq.chef_corps'
+        +(event.caserne_id==='EMAJ'?',app_role.eq.responsable_formation':'')+')'})),
     database(query('records',{select:'data',caserne:'eq.'+event.caserne_id,type:'eq.user',deleted:'eq.false'})),
     database(query('records',{select:'data',caserne:'eq.'+event.caserne_id,type:'eq.equipe',deleted:'eq.false'})),
     database(query('records',{select:'data',caserne:'eq.'+event.caserne_id,type:'eq.astrTelDuty',deleted:'eq.false'})),
@@ -332,6 +333,13 @@ async function dispatch(event) {
   const reminder=await reminderCurrent(event);
   if(!reminder.valid)return {done:true,reason:'stale_reminder'};
   const profileByLogin = new Map((users||[]).map(row => [row.data?.l,row.data]));
+  if(event.caserne_id==='EMAJ'){
+    const globals=await database(query('records',{select:'data',caserne:'eq._GLOBAL',
+      type:'eq.global',deleted:'eq.false',limit:'1'}));
+    const accounts=globals?.[0]?.data?.GLOBAL_ACCOUNTS||[];
+    for(const account of Array.isArray(accounts)?accounts:[])
+      if(account?.role==='chef_corps'&&account.l)profileByLogin.set(account.l,account);
+  }
   const external=(links||[]).filter(link=>link.caserne_id!==event.caserne_id
     &&(rule.role_codes||[]).includes(link.app_role));
   for(const link of external){
@@ -516,12 +524,24 @@ async function handleUser(req,input) {
     const rules = await database(query('agai_notification_rules',{
       select:'event_type,enabled,role_codes,recipient_ids,mandatory',caserne_id:'eq.'+actor.caserne_id
     }));
+    const emOptions=actor.app_role==='responsable_formation'||actor.app_role==='chef_corps'
+      ?await database(query('agai_station_options',{select:'notifications_enabled',
+        caserne_id:'eq.EMAJ',limit:'1'})):[];
+    const emRules=emOptions?.[0]?.notifications_enabled
+      ?await database(query('agai_notification_rules',{
+        select:'event_type,enabled,role_codes,recipient_ids,mandatory',caserne_id:'eq.EMAJ'})):[];
     const [userRows,teamRows,dutyRows]=await Promise.all([
       database(query('records',{select:'data',caserne:'eq.'+actor.caserne_id,type:'eq.user',deleted:'eq.false'})),
       database(query('records',{select:'data',caserne:'eq.'+actor.caserne_id,type:'eq.equipe',deleted:'eq.false'})),
       database(query('records',{select:'data',caserne:'eq.'+actor.caserne_id,type:'eq.astrTelDuty',deleted:'eq.false'}))
     ]);
-    const profile=(userRows||[]).find(row=>row.data?.l===actor.login)?.data;
+    let profile=(userRows||[]).find(row=>row.data?.l===actor.login)?.data;
+    if(!profile&&actor.app_role==='chef_corps'){
+      const globals=await database(query('records',{select:'data',caserne:'eq._GLOBAL',
+        type:'eq.global',deleted:'eq.false',limit:'1'}));
+      profile=(globals?.[0]?.data?.GLOBAL_ACCOUNTS||[]).find(account=>
+        account?.l===actor.login)||null;
+    }
     const teamLeads=new Set((teamRows||[]).map(row=>row.data?.resp).filter(Boolean));
     const phoneLogin=(dutyRows||[]).map(row=>row.data).find(duty=>duty?.login&&
       Date.parse(duty.start)<=Date.now()&&Date.now()<Date.parse(duty.end))?.login;
@@ -529,10 +549,14 @@ async function handleUser(req,input) {
     const available=option?.[0]?.notifications_enabled&&currentPersonnelStatus(profile)==='actif'
       ?(rules||[]).filter(rule=>rule.enabled&&((rule.recipient_ids||[]).includes(actor.user_id)
         ||(rule.role_codes||[]).some(code=>roles.has(code)))).map(rule=>rule.event_type):[];
-    const mandatory=(rules||[]).filter(rule=>rule.enabled&&rule.mandatory
+    if(emOptions?.[0]?.notifications_enabled&&currentPersonnelStatus(profile)==='actif')
+      for(const rule of emRules||[])if(rule.enabled&&((rule.recipient_ids||[]).includes(actor.user_id)
+        ||(rule.role_codes||[]).includes(actor.app_role))&&!available.includes(rule.event_type))
+        available.push(rule.event_type);
+    const mandatory=[...(rules||[]),...(emRules||[])].filter(rule=>rule.enabled&&rule.mandatory
       &&available.includes(rule.event_type)).map(rule=>rule.event_type);
     return reply({preference:preference?.[0]||{enabled:true,muted_types:[],mute_until:null},
-      stationEnabled:option?.[0]?.notifications_enabled===true,available,mandatory,
+      stationEnabled:option?.[0]?.notifications_enabled===true||emOptions?.[0]?.notifications_enabled===true,available,mandatory,
       automaticPause:currentPersonnelStatus(profile)!=='actif',rules});
   }
   if (input.action==='inbox' || input.action==='mark_read') {

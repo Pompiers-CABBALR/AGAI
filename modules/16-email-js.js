@@ -1542,6 +1542,23 @@ function _reloadActiveView(){
 let _agaiSuperAdminToggleBusy=false,_agaiAdminToggleBusy=false;
 let _agaiSuperAdminPinTimer=null,_agaiAdminPinTimer=null;
 let _agaiSuperAdminPinExpired=false,_agaiAdminPinExpired=false;
+const AGAI_ELEVATED_PIN_MS=30*60*1000;
+function agaiLeaveExpiredSuperAdminView(){
+  if(!CU||GLOBAL_ROLE!=='superadmin')return;
+  const globalView=document.getElementById('global-view');
+  if((!globalView||globalView.style.display==='none')&&CURRENT_CASERNE_ID!=='EMAJ'){
+    applyNavRights();return;
+  }
+  const home=getSuperAdminAccount()?.caserneId||CU.caserneId;
+  if(home&&home!=='EMAJ'){
+    CURRENT_CASERNE_ID=home;initCaserneData(home);syncCaserneContext();
+  }
+  if(globalView)globalView.style.display='none';
+  const app=document.getElementById('app');if(app)app.style.display='flex';
+  const back=document.getElementById('cc-back-dash');if(back)back.classList.add('hidden');
+  applyNavRights();
+  const nav=document.getElementById('nav-home');if(nav)showT('home',nav);
+}
 async function toggleSuperAdminRole(){
   if(_agaiSuperAdminToggleBusy)return;
   _agaiSuperAdminToggleBusy=true;
@@ -1555,9 +1572,10 @@ async function toggleSuperAdminRole(){
           window._superAdminDisabled=true;_agaiSuperAdminPinExpired=true;
           const button=document.getElementById('nav-superadmin-toggle');
           if(button){button.style.background='rgba(192,57,43,.8)';button.title='Super-Admin désactivé';}
+          agaiLeaveExpiredSuperAdminView();
           showToast('Pouvoir superadministrateur expiré : ressaisissez le code.','info');
         }
-      },10*60*1000+1000);
+      },AGAI_ELEVATED_PIN_MS-5000);
     }else{
       clearTimeout(_agaiSuperAdminPinTimer);
       if(!await agaiPinRevoke('superadmin'))return;
@@ -1571,6 +1589,7 @@ async function toggleSuperAdminRole(){
   }
   showToast(isNow?'Super-admin activ\u00e9':'Mode normal activ\u00e9',isNow?'success':'info');
   syncCaserneContext();
+  if(!isNow)agaiLeaveExpiredSuperAdminView();
   if(isNow&&_agaiSuperAdminPinExpired){_agaiSuperAdminPinExpired=false;applyNavRights();}
   else _reloadActiveView();
   }finally{_agaiSuperAdminToggleBusy=false;}
@@ -1592,9 +1611,10 @@ async function toggleAdminRole(){
           window._adminRoleDisabled=true;_agaiAdminPinExpired=true;
           const button=document.getElementById('nav-role-toggle');
           if(button){button.style.background='rgba(192,57,43,.8)';button.title='Admin désactivé';}
+          applyNavRights();
           showToast('Pouvoir administrateur expiré : ressaisissez le code pour le réactiver.','info');
         }
-      },10*60*1000+1000);
+      },AGAI_ELEVATED_PIN_MS-5000);
     }else{
       clearTimeout(_agaiAdminPinTimer);
       if(!await agaiPinRevoke('admin'))return;

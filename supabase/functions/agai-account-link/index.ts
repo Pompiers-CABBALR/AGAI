@@ -270,7 +270,7 @@ Deno.serve(async (req) => {
 
   const pinMode = ['pin_status', 'pin_set', 'pin_verify', 'pin_revoke', 'pin_reset'].includes(mode)
   if (pinMode || pinEnforced && (mode === 'change_password' ||
-    ['superadmin', 'administrateur_caserne'].includes(credentialRole))) {
+    ['superadmin', 'administrateur_caserne', 'chef_corps'].includes(credentialRole))) {
     const { data: link, error: linkError } = await admin.from('agai_auth_links')
       .select('auth_user_id,caserne_id,app_role').eq('login', callerLogin).maybeSingle()
     if (linkError || !link || link.auth_user_id !== caller.data.user.id
@@ -278,7 +278,7 @@ Deno.serve(async (req) => {
       return json({ error: 'identity_link_invalid' }, 403)
   }
   const pinState = pinMode || pinEnforced && (mode === 'change_password' ||
-    ['superadmin', 'administrateur_caserne'].includes(credentialRole))
+    ['superadmin', 'administrateur_caserne', 'chef_corps'].includes(credentialRole))
     ? await admin.rpc('agai_profile_pin_state', {
       p_login: callerLogin, p_user: caller.data.user.id, p_session: sessionId,
     }) : null
@@ -288,6 +288,8 @@ Deno.serve(async (req) => {
       : pinState?.data?.admin ? 'administrateur_caserne' : 'agent'
     else if (credentialRole === 'administrateur_caserne') callerRole = pinState?.data?.admin
       ? 'administrateur_caserne' : 'agent'
+    else if (credentialRole === 'chef_corps') callerRole = pinState?.data?.admin
+      ? 'administrateur_caserne' : 'chef_corps'
   }
 
   if (mode === 'pin_status') return json({ configured: pinState?.data?.configured === true,
@@ -323,7 +325,7 @@ Deno.serve(async (req) => {
       p_session: sessionId, p_mac: mac, p_scope: scope,
     })
     if (result.error) return json({ error: 'pin_service_unavailable' }, 503)
-    return result.data === 'verified' ? json({ status: 'verified', expiresInSeconds: 600 })
+    return result.data === 'verified' ? json({ status: 'verified', expiresInSeconds: scope === 'profile' ? 600 : 1800 })
       : json({ error: result.data }, result.data === 'locked' ? 429 : 403)
   }
   if (mode === 'pin_revoke') {

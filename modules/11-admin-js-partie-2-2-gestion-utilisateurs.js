@@ -108,7 +108,7 @@ function renderChefCorpsPersonnelRow(cc,rights,editable){
     +'<td style="font-size:12px;font-weight:500;">'+escHtml(cc.nom||'')+' <span style="font-size:10px;background:#DBEAFE;color:#1D4ED8;padding:2px 7px;border-radius:8px;font-weight:600;">Chef de corps · compte global</span></td>'
     +'<td style="font-size:12px;">'+escHtml(cc.prenom||'')+'</td>'
     +'<td style="font-size:12px;color:var(--t2);">'+escHtml(cc.grade||'')+'</td>'
-    +'<td style="font-size:12px;color:var(--t2);">'+escHtml(cc.fonction||'')+'</td>'
+    +'<td style="font-size:12px;color:var(--t2);">Chef de corps</td>'
     +'<td style="font-size:12px;color:var(--t2);">'+escHtml(cc.fonction2||'—')+'</td>'
     +'<td style="font-family:monospace;font-size:11px;color:var(--t2);">'+escHtml(cc.l||'')+'</td>'
     +'<td style="color:var(--t2);font-size:11px;">—</td>'
@@ -116,6 +116,45 @@ function renderChefCorpsPersonnelRow(cc,rights,editable){
     +'<td style="font-size:11px;color:var(--t2);">'+escHtml(trainer)+'</td>'
     +'<td style="text-align:center;">'+(editable?'<button class="btn sm" onclick="ccEditMesInfos()">✏️ Modifier</button>':'—')+'</td>'
     +'</tr>';
+}
+let EMAJ_ROLE_ROSTER=null;
+async function loadEtatMajorRoleRoster(){
+  if(CURRENT_CASERNE_ID!=='EMAJ'||!CU)return;
+  try{
+    const rows=await etatMajorReadRpc('agai_emaj_role_roster');
+    if(Array.isArray(rows)){
+      EMAJ_ROLE_ROSTER=rows;
+      if(CURRENT_CASERNE_ID==='EMAJ'&&document.getElementById('tab-users')?.classList.contains('active'))rAdm();
+    }
+  }catch(_error){}
+}
+function etatMajorTrainingLead(){
+  for(const station of OP_CASERNES()){
+    const user=(CASERNE_DATA[station.id]?.users||[]).find(function(item){return item&&item.responsableFormation===true;});
+    if(user)return {user:user,station:station};
+  }
+  const official=EMAJ_ROLE_ROSTER?.find(function(item){return item.role==='responsable_formation';});
+  if(official)return {user:{l:official.login,prenom:official.firstName,nom:official.lastName,
+    fonction:'Responsable formation',fonction2:official.fonction2,grade:official.grade,
+    fonctionsFormateur:official.fonctions},
+    station:CASERNES.find(function(item){return item.id===official.stationId;})};
+  const account=SUPERADMIN_ACCESS_AUDIT?.accounts?.find(function(item){return item.appRole==='responsable_formation';});
+  if(!account)return null;
+  return {user:{l:account.login,prenom:account.firstName,nom:account.lastName,
+    fonction:'Responsable formation',fonction2:''},station:CASERNES.find(function(item){return item.id===account.caserneId;})};
+}
+function renderEtatMajorTrainingLeadRow(entry,rights){
+  const user=entry.user,station=entry.station;
+  const readonly=rights.map(function(){return '<td style="text-align:center;">—</td>';}).join('');
+  const manage=isSuperAdmin()&&station
+    ?'<button type="button" class="btn sm" onclick="saAccederCaserne(\''+escHtml(station.id)+'\');showT(\'users\',document.getElementById(\'nav-users\'))">Gérer via '+escHtml(station.nom)+'</button>':'';
+  return '<tr style="background:#F5F3FF;">'
+    +'<td>—</td><td><strong>'+escHtml(user.nom||'')+'</strong> <span class="admin-person-badge">Responsable formation · État-Major</span></td>'
+    +'<td>'+escHtml(user.prenom||'')+'</td><td>'+escHtml(user.grade||'—')+'</td>'
+    +'<td>Responsable formation</td><td>'+escHtml(user.fonction2||'—')+'</td>'
+    +'<td>'+escHtml(user.l||'')+'</td><td>—</td>'+readonly
+    +'<td>'+escHtml((user.fonctionsFormateur||[]).join(', ')||'—')+'</td>'
+    +'<td>'+manage+'</td></tr>';
 }
 function rAdm(){
   // Reconstruire les selects grade/fonction seulement si le formulaire est fermé
@@ -201,11 +240,13 @@ function rAdm(){
     const nomCell=(isSA&&!saEditable)?`<td style="font-size:12px;font-weight:500;"><div class="admin-person-name"><span>${u.nom}</span>${badgesHtml}</div></td>`:`<td><div class="admin-person-name"><input type="text" value="${u.nom}" data-login="${u.l}" data-field="nom" onchange="updateUser(this.dataset.login,this.dataset.field,this.value)" style="width:80px;padding:3px 6px;border:1px solid var(--brd);border-radius:5px;font-size:12px;"/>${badgesHtml}</div></td>`;
     const prenomCell=(isSA&&!saEditable)?`<td style="font-size:12px;">${u.prenom}</td>`:`<td><input type="text" value="${u.prenom}" data-login="${u.l}" data-field="prenom" onchange="updateUser(this.dataset.login,this.dataset.field,this.value)" style="width:70px;padding:3px 6px;border:1px solid var(--brd);border-radius:5px;font-size:12px;"/></td>`;
     const gradeCell=(isSA&&!saEditable)?`<td style="font-size:12px;color:var(--t2);">${u.grade||''}</td>`:`<td><div style="display:flex;align-items:center;gap:3px;"><select data-login="${u.l}" onchange="requestPersonnelGradeChange(this)" style="width:110px;padding:3px 5px;border:1px solid var(--brd);border-radius:5px;font-size:11px;">${GRADES.map(g=>`<option${g===u.grade?' selected':''}>${g}</option>`).join('')}</select><button type="button" onclick="showPersonnelGradeHistory('${u.l}')" title="Historique des grades" style="padding:3px 5px;border:1px solid var(--brd);background:#fff;border-radius:5px;cursor:pointer;">📅</button></div></td>`;
-    const fonctionCell=(isSA&&!saEditable)?`<td style="font-size:12px;color:var(--t2);">${u.fonction||''}</td>`:`<td><select data-login="${u.l}" data-field="fonction" onchange="updateUser(this.dataset.login,this.dataset.field,this.value)" style="width:160px;padding:3px 5px;border:1px solid var(--brd);border-radius:5px;font-size:11px;">${FONCTIONS.map(f=>`<option${f===(u.fonction||'Équipier')?' selected':''}>${f}</option>`).join('')}</select></td>`;
+    const fonctionCell=u.responsableFormation===true
+      ?'<td style="font-size:12px;color:var(--t2);">Responsable formation</td>'
+      :(isSA&&!saEditable)?`<td style="font-size:12px;color:var(--t2);">${u.fonction||''}</td>`:`<td><select data-login="${u.l}" data-field="fonction" onchange="updateUser(this.dataset.login,this.dataset.field,this.value)" style="width:160px;padding:3px 5px;border:1px solid var(--brd);border-radius:5px;font-size:11px;">${FONCTIONS.map(f=>`<option${f===(u.fonction||'Équipier')?' selected':''}>${f}</option>`).join('')}</select></td>`;
     // Fonction secondaire (pour Chef de centre et Adjoint au chef de centre)
-    const showFonct2=u.fonction==='Chef de centre'||u.fonction==='Adjoint au chef de centre';
+    const showFonct2=u.fonction==='Chef de centre'||u.fonction==='Adjoint au chef de centre'||u.responsableFormation===true;
     const fonct2Opts=["Chef d'agrès tout engin","Chef d'agrès 1 équipe","Chef d'équipe","Équipier"];
-    const fonct2Cell=showFonct2?(isSA&&!saEditable)?`<td style="font-size:12px;color:var(--t2);">${u.fonction2||''}</td>`:`<td><select onchange="updateUser('${u.l}','fonction2',this.value)" style="width:160px;padding:3px 5px;border:1px solid var(--brd);border-radius:5px;font-size:11px;"><option value="">— Aucune —</option>${fonct2Opts.map(f=>`<option${f===(u.fonction2||'')?' selected':''}>${f}</option>`).join('')}</select></td>`:`<td style="color:var(--t2);font-size:11px;text-align:center;">—</td>`;
+    const fonct2Cell=showFonct2?(isSA&&!saEditable||u.responsableFormation===true&&!isSuperAdmin())?`<td style="font-size:12px;color:var(--t2);">${u.fonction2||'—'}</td>`:`<td><select onchange="updateUser('${u.l}','fonction2',this.value)" style="width:160px;padding:3px 5px;border:1px solid var(--brd);border-radius:5px;font-size:11px;"><option value="">— Aucune —</option>${fonct2Opts.map(f=>`<option${f===(u.fonction2||'')?' selected':''}>${f}</option>`).join('')}</select></td>`:`<td style="color:var(--t2);font-size:11px;text-align:center;">—</td>`;
     const pwdCell=(isSA&&!saEditable)?'<td style="color:var(--t2);font-size:11px;">—</td>':`<td style="white-space:nowrap;">
       <button style="background:var(--bg);color:var(--t2);border:1px solid var(--brd);border-radius:5px;padding:3px 8px;font-size:11px;cursor:pointer;" onclick="showResetPwd('${u.l}')">&#x1F511; Modifier</button>
       ${u.l!==CU.l?`<button type="button" class="btn sm" onclick="agaiPinResetOther('${u.l}')" title="Réinitialiser le code personnel à six chiffres">Code 6 chiffres</button>`:''}
@@ -246,7 +287,11 @@ function rAdm(){
     return `<tr>${matriculeCell}${nomCell}${prenomCell}${gradeCell}${fonctionCell}${fonct2Cell}<td style="font-family:monospace;font-size:11px;color:var(--t2);">${u.l}</td>${pwdCell}${rightsCell}${formateurCell}${delCell}</tr>`;
   }).join('');
   // Compte global : visible dans l'État-major, sans créer une seconde fiche utilisateur.
-  if(cc)tbody.innerHTML=renderChefCorpsPersonnelRow(cc,RIGHTS_SHORT,isSuperAdmin())+tbody.innerHTML;
+  if(cc){
+    const trainingLead=etatMajorTrainingLead();
+    tbody.innerHTML=renderChefCorpsPersonnelRow(cc,RIGHTS_SHORT,isSuperAdmin())
+      +(trainingLead?renderEtatMajorTrainingLeadRow(trainingLead,RIGHTS_SHORT):'')+tbody.innerHTML;
+  }
   const outsideBox=document.getElementById('admin-personnel-outside');
   const archiveBox=document.getElementById('admin-personnel-archives');
   if(outsideBox||archiveBox){
