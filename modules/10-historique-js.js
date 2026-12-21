@@ -358,11 +358,14 @@ function rProfil(){
 async function saveProfil(){
   const mdp=document.getElementById('prof-mdp').value;
   const mdp2=document.getElementById('prof-mdp2').value;
+  const currentPassword=document.getElementById('prof-current-mdp').value;
   const err=document.getElementById('prof-err');
   if(mdp&&mdp!==mdp2){err.style.display='block';err.textContent='Les mots de passe ne correspondent pas.';return;}
   err.style.display='none';
   if(mdp){
-    if(!await _agaiLinkedPasswordChange('change_password',CU.l,mdp)){
+    if(!currentPassword){err.style.display='block';err.textContent='Saisissez votre mot de passe actuel.';return;}
+    if(!await agaiPinAuthorize('profile'))return;
+    if(!await _agaiLinkedPasswordChange('change_password',CU.l,mdp,currentPassword)){
       err.style.display='block';err.textContent='Le mot de passe n’a pas pu être sécurisé sur le serveur. Réessayez lorsque la synchronisation est disponible.';return;
     }
     const hashed=await hashPassword(mdp);
@@ -377,7 +380,7 @@ async function saveProfil(){
       if(ga)ga.p=hashed;
     }
   }
-  document.getElementById('prof-mdp').value='';document.getElementById('prof-mdp2').value='';
+  document.getElementById('prof-current-mdp').value='';document.getElementById('prof-mdp').value='';document.getElementById('prof-mdp2').value='';
   if(typeof _jbEditLock!=='undefined')_jbEditLock=Date.now();
   saveData(true);rProfil();showToast('Mot de passe enregistré !','success'); // push immédiat
 }

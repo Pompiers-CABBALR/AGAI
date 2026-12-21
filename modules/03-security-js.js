@@ -869,13 +869,12 @@ async function _agaiCreateNewAuthAccount(account,password,loginSessionToken){
   if(SESSION_TOKEN!==loginSessionToken&&outcome==='linked')outcome='linked_session_changed';
   return outcome;
 }
-async function _agaiLinkedPasswordChange(mode,login,newPassword){
-  if(AUTH_LINK_MODE==='canary')return true; // Aucune opération courante ne dépend du pilote.
-  if(!_agaiAuthLinkLoginEligible(login))return true;
+async function _agaiLinkedPasswordChange(mode,login,newPassword,currentPassword){
+  if(AUTH_LINK_MODE!=='on'||!_agaiAuthLinkLoginEligible(login))return false;
   const token=_agaiAuthAccessToken();
   if(!token)return false;
   try{
-    const response=await _agaiAuthFetchWithTimeout(AUTH_LINK_ENDPOINT,{method:'POST',headers:_agaiAdminStationEdgeHeaders({'apikey':SB_KEY,'Authorization':'Bearer '+token,'Content-Type':'application/json','x-device-id':agaiDeviceId()}),body:JSON.stringify({mode:mode,login:login,newPassword:newPassword})},6000);
+    const response=await _agaiAuthFetchWithTimeout(AUTH_LINK_ENDPOINT,{method:'POST',headers:_agaiAdminStationEdgeHeaders({'apikey':SB_KEY,'Authorization':'Bearer '+token,'Content-Type':'application/json','x-device-id':agaiDeviceId()}),body:JSON.stringify({mode:mode,login:login,newPassword:newPassword,currentPassword:currentPassword||''})},6000);
     if(!response.ok){const detail=await response.json().catch(function(){return{};});throw new Error(detail.error||('HTTP '+response.status));}
     return true;
   }catch(error){console.warn('[AGAI][AUTH] Mot de passe non synchronisé :',error);return false;}

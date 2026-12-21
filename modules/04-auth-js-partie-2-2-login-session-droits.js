@@ -152,7 +152,7 @@ async function doLogin(){
       if(PERSONNEL_ONLINE_GATE){_rcStartRealtime();_rcStartPolling();}
       // La liaison technique n'attend jamais avant de rendre l'application utilisable.
       if(AUTH_LINK_MODE==='on'&&!PERSONNEL_ONLINE_GATE)_agaiLinkSupabaseAccount(ga,p,SESSION_TOKEN);
-      if(ga.role==='chef_corps'){showGlobalView('chef_corps');return;}
+      if(ga.role==='chef_corps'){showGlobalView('chef_corps');if(PERSONNEL_ONLINE_GATE)agaiPinRequireEnrollment();return;}
       const hopEl=document.getElementById('hop');if(hopEl)hopEl.textContent='Opérateur : '+CU.l;
       doLoginSuccess();
       return;

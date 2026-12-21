@@ -1304,6 +1304,6 @@ function showParamsTab(sub,btn){
   document.getElementById('params-profil').style.display=sub==='profil'?'':'none';
   document.getElementById('params-onedrive').style.display=sub==='onedrive'?'':'none';
   if(sub==='onedrive'){var _sml=document.getElementById('sync-mode-label');if(_sml)_sml.textContent=(typeof USE_RECORDS!=='undefined'&&USE_RECORDS)?'Records (multi-utilisateurs temps réel)':((typeof USE_SUPABASE!=='undefined'&&USE_SUPABASE)?'Supabase (temps réel)':'JSONBin');}
-  if(sub==='profil')rProfil();
+  if(sub==='profil')agaiProfileGate();
   else if(sub==='onedrive')odRenderStatus();
 }

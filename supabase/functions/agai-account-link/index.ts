@@ -54,6 +54,50 @@ function technicalEmail(login: string, caserneId: string) {
   return `${safeLogin}.${safeStation}@auth.agai-app.fr`
 }
 
+function verifiedSessionId(accessToken: string): string | null {
+  try {
+    // getUser(accessToken) doit avoir validé le jeton avant cet appel.
+    const encoded = accessToken.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')
+    const claims = JSON.parse(atob(encoded.padEnd(Math.ceil(encoded.length / 4) * 4, '=')))
+    return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(claims.session_id)
+      ? claims.session_id : null
+  } catch { return null }
+}
+
+async function pinMac(login: string, pin: string): Promise<string | null> {
+  // Secret propre au PIN si configure ; sinon derivation du secret serveur
+  // deja present dans la fonction. Aucun secret n'est transmis au navigateur.
+  const pepper = Deno.env.get('AGAI_PIN_PEPPER') || Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || ''
+  if (pepper.length < 32) return null
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(pepper),
+    { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'])
+  return bytesToHex(await crypto.subtle.sign('HMAC', key,
+    new TextEncoder().encode(`agai-profile-pin:v1:${login}:${pin}`)))
+}
+
+function acceptablePin(pin: string): boolean {
+  if (!/^\d{6}$/.test(pin)) return false
+  if (/^(\d)\1{5}$/.test(pin)) return false
+  if ('0123456789'.includes(pin) || '9876543210'.includes(pin)) return false
+  return true
+}
+
+async function verifyCurrentPasswordWithThrottle(admin: ReturnType<typeof createClient>,
+  login: string, password: string, stored: string): Promise<'valid' | 'invalid' | 'locked' | 'unavailable'> {
+  const { data: attempt, error } = await admin.from('agai_auth_attempts')
+    .select('failed_count,locked_until').eq('login', login).maybeSingle()
+  if (error) return 'unavailable'
+  if (attempt?.locked_until && new Date(attempt.locked_until).getTime() > Date.now()) return 'locked'
+  const valid = password.length <= 256 && await verifyLegacyPassword(password, stored)
+  const failed = valid ? 0 : Number(attempt?.failed_count ?? 0) + 1
+  const delay = failed >= 8 ? 15 * 60 : failed >= 5 ? 2 * 60 : 0
+  const updated = await admin.from('agai_auth_attempts').upsert({ login, failed_count: failed,
+    locked_until: delay ? new Date(Date.now() + delay * 1000).toISOString() : null,
+    last_attempt_at: new Date().toISOString() })
+  if (updated.error) return 'unavailable'
+  return valid ? 'valid' : 'invalid'
+}
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders })
   if (req.method === 'GET') return json({ status: 'ready', version: 'v240-auth-cutover', pilotCreateOnlyLogins: [...pilotCreateOnlyLogins],
@@ -181,11 +225,14 @@ Deno.serve(async (req) => {
   if (!accessToken) return json({ error: 'authentication_required' }, 401)
   const caller = await admin.auth.getUser(accessToken)
   if (caller.error || !caller.data.user) return json({ error: 'authentication_required' }, 401)
+  const sessionId = verifiedSessionId(accessToken)
+  if (!sessionId) return json({ error: 'session_unavailable' }, 401)
   const callerLogin = normalizeLogin(caller.data.user.app_metadata?.agai_login)
   const { data: callerCredential } = await admin.from('agai_identity_credentials')
-    .select('active,app_role,caserne_id').eq('login', callerLogin).maybeSingle()
+    .select('active,app_role,caserne_id,password_hash').eq('login', callerLogin).maybeSingle()
   if (!callerCredential?.active) return json({ error: 'account_unavailable' }, 403)
-  const callerRole = String(callerCredential.app_role ?? '')
+  const credentialRole = String(callerCredential.app_role ?? '')
+  let callerRole = credentialRole
   const callerStation = String(callerCredential.caserne_id ?? '')
 
   if (mode === 'account_status' || mode === 'pilot_account_status') {
@@ -215,13 +262,94 @@ Deno.serve(async (req) => {
     if (callerAllowed.error) return json({ error: 'personnel_access_unavailable' }, 503)
     if (callerAllowed.data !== true) return json({ error: 'account_unavailable' }, 403)
   }
+  // La bascule partage la meme transaction que le verrou SQL : jamais de
+  // fenetre ou seul l'un des deux controles serait actif.
+  const pinPolicy = await admin.rpc('agai_profile_pin_enforced')
+  if (pinPolicy.error) return json({ error: 'pin_service_unavailable' }, 503)
+  const pinEnforced = pinPolicy.data === true
+
+  const pinMode = ['pin_status', 'pin_set', 'pin_verify', 'pin_revoke', 'pin_reset'].includes(mode)
+  if (pinMode || pinEnforced && (mode === 'change_password' ||
+    ['superadmin', 'administrateur_caserne'].includes(credentialRole))) {
+    const { data: link, error: linkError } = await admin.from('agai_auth_links')
+      .select('auth_user_id,caserne_id,app_role').eq('login', callerLogin).maybeSingle()
+    if (linkError || !link || link.auth_user_id !== caller.data.user.id
+      || link.caserne_id !== callerStation || link.app_role !== credentialRole)
+      return json({ error: 'identity_link_invalid' }, 403)
+  }
+  const pinState = pinMode || pinEnforced && (mode === 'change_password' ||
+    ['superadmin', 'administrateur_caserne'].includes(credentialRole))
+    ? await admin.rpc('agai_profile_pin_state', {
+      p_login: callerLogin, p_user: caller.data.user.id, p_session: sessionId,
+    }) : null
+  if (pinState?.error) return json({ error: 'pin_service_unavailable' }, 503)
+  if (pinEnforced) {
+    if (credentialRole === 'superadmin') callerRole = pinState?.data?.superadmin ? 'superadmin'
+      : pinState?.data?.admin ? 'administrateur_caserne' : 'agent'
+    else if (credentialRole === 'administrateur_caserne') callerRole = pinState?.data?.admin
+      ? 'administrateur_caserne' : 'agent'
+  }
+
+  if (mode === 'pin_status') return json({ configured: pinState?.data?.configured === true,
+    profile: pinState?.data?.profile === true, admin: pinState?.data?.admin === true,
+    superadmin: pinState?.data?.superadmin === true })
+  if (mode === 'pin_set') {
+    const pin = String(payload.pin ?? '')
+    const currentPassword = String(payload.currentPassword ?? '')
+    if (!acceptablePin(pin)) return json({ error: 'pin_policy' }, 400)
+    const passwordCheck = await verifyCurrentPasswordWithThrottle(admin, callerLogin,
+      currentPassword, callerCredential.password_hash)
+    if (passwordCheck !== 'valid') return json({ error: passwordCheck === 'invalid'
+      ? 'current_password_invalid' : passwordCheck === 'locked'
+        ? 'temporarily_locked' : 'authentication_unavailable' }, passwordCheck === 'locked' ? 429 : 403)
+    const mac = await pinMac(callerLogin, pin)
+    if (!mac) return json({ error: 'pin_configuration_missing' }, 503)
+    const result = await admin.rpc('agai_profile_pin_set', {
+      p_login: callerLogin, p_user: caller.data.user.id, p_session: sessionId, p_mac: mac,
+    })
+    if (result.error) return json({ error: 'pin_service_unavailable' }, 503)
+    return result.data === 'set' ? json({ status: 'set' })
+      : json({ error: result.data }, result.data === 'verification_required' ? 403 : 400)
+  }
+  if (mode === 'pin_verify') {
+    const pin = String(payload.pin ?? '')
+    const scope = String(payload.scope ?? '')
+    if (!/^\d{6}$/.test(pin) || !['profile', 'admin', 'superadmin'].includes(scope))
+      return json({ error: 'invalid_pin' }, 400)
+    const mac = await pinMac(callerLogin, pin)
+    if (!mac) return json({ error: 'pin_configuration_missing' }, 503)
+    const result = await admin.rpc('agai_profile_pin_verify', {
+      p_login: callerLogin, p_user: caller.data.user.id,
+      p_session: sessionId, p_mac: mac, p_scope: scope,
+    })
+    if (result.error) return json({ error: 'pin_service_unavailable' }, 503)
+    return result.data === 'verified' ? json({ status: 'verified', expiresInSeconds: 600 })
+      : json({ error: result.data }, result.data === 'locked' ? 429 : 403)
+  }
+  if (mode === 'pin_revoke') {
+    const scope = String(payload.scope ?? '')
+    if (!['profile', 'admin', 'superadmin'].includes(scope)) return json({ error: 'invalid_scope' }, 400)
+    const result = await admin.rpc('agai_profile_pin_revoke', {
+      p_login: callerLogin, p_user: caller.data.user.id, p_session: sessionId, p_scope: scope,
+    })
+    return result.error ? json({ error: 'pin_service_unavailable' }, 503) : json({ status: 'revoked' })
+  }
+  if (mode === 'pin_reset') {
+    if (!['superadmin', 'administrateur_caserne'].includes(callerRole)) return json({ error: 'forbidden' }, 403)
+    const result = await admin.rpc('agai_profile_pin_reset', {
+      p_actor: callerLogin, p_actor_user: caller.data.user.id, p_session: sessionId,
+      p_target: normalizeLogin(payload.login),
+    })
+    if (result.error) return json({ error: 'pin_service_unavailable' }, 503)
+    return result.data === 'reset' ? json({ status: 'reset' }) : json({ error: 'forbidden' }, 403)
+  }
 
   if (mode === 'my_admin_stations') {
     if (callerRole !== 'administrateur_caserne') return json({ error: 'forbidden' }, 403)
     const { data: link, error: linkError } = await admin.from('agai_auth_links')
       .select('auth_user_id,caserne_id,app_role').eq('login', callerLogin).maybeSingle()
     if (linkError || !link || link.auth_user_id !== caller.data.user.id
-      || link.caserne_id !== callerStation || link.app_role !== callerRole)
+      || link.caserne_id !== callerStation || link.app_role !== credentialRole)
       return json({ error: 'identity_link_invalid' }, 403)
     const grants = await admin.from('agai_admin_station_grants')
       .select('caserne_id').eq('login', callerLogin).eq('active', true)
@@ -284,7 +412,7 @@ Deno.serve(async (req) => {
     const { data: callerLink, error: callerLinkError } = await admin.from('agai_auth_links')
       .select('auth_user_id,caserne_id,app_role').eq('login', callerLogin).maybeSingle()
     if (callerLinkError || !callerLink || callerLink.auth_user_id !== caller.data.user.id
-      || callerLink.caserne_id !== callerStation || callerLink.app_role !== callerRole)
+      || callerLink.caserne_id !== callerStation || callerLink.app_role !== credentialRole)
       return json({ error: 'identity_link_invalid' }, 403)
     const targetLogin = normalizeLogin(payload.login)
     if (!targetLogin) return json({ error: 'invalid_target' }, 400)
@@ -418,6 +546,15 @@ Deno.serve(async (req) => {
   }
 
   if (mode === 'change_password') {
+    if (pinEnforced && pinState?.data?.profile !== true) return json({ error: 'profile_pin_required' }, 403)
+    if (pinEnforced) {
+      const currentPassword = String(payload.currentPassword ?? '')
+      const passwordCheck = await verifyCurrentPasswordWithThrottle(admin, callerLogin,
+        currentPassword, callerCredential.password_hash)
+      if (passwordCheck !== 'valid') return json({ error: passwordCheck === 'invalid'
+        ? 'current_password_invalid' : passwordCheck === 'locked'
+          ? 'temporarily_locked' : 'authentication_unavailable' }, passwordCheck === 'locked' ? 429 : 403)
+    }
     const newPassword = String(payload.newPassword ?? '')
     if (newPassword.length < 12) return json({ error: 'password_policy' }, 400)
     const hash = await hashLegacyPassword(newPassword)

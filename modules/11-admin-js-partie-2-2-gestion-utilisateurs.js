@@ -208,6 +208,7 @@ function rAdm(){
     const fonct2Cell=showFonct2?(isSA&&!saEditable)?`<td style="font-size:12px;color:var(--t2);">${u.fonction2||''}</td>`:`<td><select onchange="updateUser('${u.l}','fonction2',this.value)" style="width:160px;padding:3px 5px;border:1px solid var(--brd);border-radius:5px;font-size:11px;"><option value="">— Aucune —</option>${fonct2Opts.map(f=>`<option${f===(u.fonction2||'')?' selected':''}>${f}</option>`).join('')}</select></td>`:`<td style="color:var(--t2);font-size:11px;text-align:center;">—</td>`;
     const pwdCell=(isSA&&!saEditable)?'<td style="color:var(--t2);font-size:11px;">—</td>':`<td style="white-space:nowrap;">
       <button style="background:var(--bg);color:var(--t2);border:1px solid var(--brd);border-radius:5px;padding:3px 8px;font-size:11px;cursor:pointer;" onclick="showResetPwd('${u.l}')">&#x1F511; Modifier</button>
+      ${u.l!==CU.l?`<button type="button" class="btn sm" onclick="agaiPinResetOther('${u.l}')" title="Réinitialiser le code personnel à six chiffres">Code 6 chiffres</button>`:''}
       <div id="pwd-form-${u.l}" style="display:none;margin-top:4px;gap:4px;align-items:center;">
         <input type="password" id="pwd-inp-${u.l}" placeholder="Nouveau mdp" style="width:90px;padding:3px 6px;border:1px solid var(--brd);border-radius:5px;font-size:11px;"/>
         <button style="background:var(--grn);color:#fff;border:none;border-radius:5px;padding:3px 7px;font-size:10px;cursor:pointer;" onclick="resetPwd('${u.l}')">✓</button>
