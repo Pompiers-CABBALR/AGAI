@@ -634,6 +634,7 @@ function renderSuperAdminTrainingLead(){
     +(lead?'<div style="font-size:13px;font-weight:600;">'+escHtml([lead.prenom,lead.nom].filter(Boolean).join(' ')||lead.login)+'</div>'
       +'<div style="font-size:11px;color:#64748B;">Rattachement opérationnel conservé : '+escHtml(station?.nom||lead.caserneId)+'</div>'
       :'<div style="font-size:11px;color:#64748B;">'+(SUPERADMIN_ALL_STATIONS_LOADED||SUPERADMIN_ACCESS_AUDIT?'Aucun responsable formation désigné.':'Vérification du responsable formation…')+'</div>')
+    +(lead?'<button type="button" class="btn sm" style="margin-top:8px;margin-right:5px;" onclick="saEditEtatMajorTrainingLead()">✏️ Fonction secondaire et rôles formateur</button>':'')
     +'<button type="button" class="btn sm" style="margin-top:8px;" onclick="saOpenEtatMajorTrainers()">📋 Liste des formateurs</button></div>';
 }
 function refreshSuperAdminTrainingLead(){
@@ -1959,67 +1960,109 @@ function ccRetourTableauBord(){
   showGlobalView(GLOBAL_ROLE==='superadmin'?'superadmin':'chef_corps');
 }
 
-// ── Chef de corps : éditer ses propres informations (compte global) ──
-function ccEditMesInfos(){
-  if(!isSuperAdmin()){showToast('Le compte du chef de corps est g\u00e9r\u00e9 uniquement par le super-administrateur.','warn');return;}
-  const acc=GLOBAL_ACCOUNTS.find(a=>a.role==='chef_corps');
-  if(!acc)return;
-  const ff=acc.fonctionsFormateur||[];
-  const ffGroup=(label,items)=>`<div style="margin-bottom:6px;"><div style="font-size:11px;color:var(--t2);font-weight:600;margin-bottom:3px;">${label}</div>`+
-    items.map(f=>`<label style="display:inline-flex;align-items:center;gap:4px;margin:2px 8px 2px 0;font-size:13px;cursor:pointer;"><input type="checkbox" class="cc-ff" value="${f}"${ff.includes(f)?' checked':''}/> ${f}</label>`).join('')+`</div>`;
-  document.getElementById('mt').textContent='Mes informations';
-  document.getElementById('mi').textContent='Chef de Corps';
-  document.getElementById('mb').innerHTML=`<div>
-    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
-      <div class="fg"><div class="fgl">Prénom</div><input class="fi" type="text" id="cc-prenom" value="${escHtml(acc.prenom||'')}"/></div>
-      <div class="fg"><div class="fgl">Nom</div><input class="fi" type="text" id="cc-nom" value="${escHtml(acc.nom||'')}"/></div>
-    </div>
-    <div class="fg"><div class="fgl">Grade</div><select class="fi" id="cc-grade">${GRADES.map(g=>`<option${g===acc.grade?' selected':''}>${g}</option>`).join('')}</select></div>
-    <div class="fg"><div class="fgl">Date de mise en place du nouveau grade</div><input class="fi" type="date" id="cc-grade-effective"/><div style="font-size:10px;color:var(--t2);margin-top:3px;">Obligatoire si le grade est modifié.</div></div>
-    <div class="fg"><div class="fgl">Fonction</div><input class="fi" value="Chef de corps" disabled></div>
-    <div class="fg"><div class="fgl">Fonction secondaire</div><select class="fi" id="cc-fonction2"><option value="">— Aucune —</option>${["Chef d'agrès tout engin","Chef d'agrès 1 équipe","Chef d'équipe","Équipier"].map(f=>`<option${f===acc.fonction2?' selected':''}>${f}</option>`).join('')}</select></div>
-    <div class="fg"><div class="fgl">Matricule</div><input class="fi" type="text" id="cc-matricule" value="${escHtml(acc.matricule||'')}"/></div>
-    <div class="fg"><div class="fgl">Fonctions formateur</div>
-      <div style="background:#F8F9FA;border:1px solid var(--brd);border-radius:8px;padding:8px;">
-        ${ffGroup('🏃 Sport',FONCTIONS_FORMATEUR_SPORT)}
-        ${ffGroup('📚 Formation',FONCTIONS_FORMATEUR_FORM)}
-        ${ffGroup('🚑 Secours à la personne',FONCTIONS_FORMATEUR_SAP)}
-      </div>
-    </div>
-    <div id="cc-infos-err" style="font-size:12px;color:#E24B4A;display:none;margin-bottom:8px;"></div>
-    <div class="brow">
-      <button class="btn pr sm" onclick="ccSaveMesInfos()">&#x1F4BE; Enregistrer</button>
-      <button class="btn sm" onclick="cM()">Annuler</button>
-    </div>
-  </div>`;
+// Le compte global et la fiche Lapugnoy ne se modifient pas par saveData :
+// la synchronisation protège ces lignes. Cette édition ciblée est confirmée
+// par le serveur avant que l'interface affiche le succès.
+let EMAJ_SPECIAL_PROFILE_EDIT=null;
+function agaiEtatMajorProfileRoleLabel(role){
+  return role==='chef_corps'?'Chef de corps':'Responsable formation';
+}
+function agaiEtatMajorProfileTrainerRows(profile,editable){
+  const selected=Array.isArray(profile.fonctionsFormateur)?profile.fonctionsFormateur:[];
+  return [
+    ['Sport',FONCTIONS_FORMATEUR_SPORT],
+    ['Formation',FONCTIONS_FORMATEUR_FORM],
+    ['Secours à la personne',FONCTIONS_FORMATEUR_SAP]
+  ].map(function(group){
+    return '<div style="margin:8px 0;"><strong>'+escHtml(group[0])+'</strong><div style="display:flex;flex-wrap:wrap;gap:7px;margin-top:4px;">'
+      +group[1].map(function(role){return '<label style="font-size:12px;white-space:nowrap;">'
+        +'<input type="checkbox" class="cc-ff" value="'+escHtml(role)+'"'
+        +(selected.includes(role)?' checked':'')+(editable?'':' disabled')+'> '+escHtml(role)+'</label>';}).join('')
+      +'</div></div>';
+  }).join('');
+}
+function agaiShowEtatMajorProfile(profile,editable){
+  const name=[profile.prenom,profile.nom].filter(Boolean).join(' ');
+  document.getElementById('mt').textContent=editable?'Modifier les fonctions':'Mes informations';
+  document.getElementById('mi').textContent=agaiEtatMajorProfileRoleLabel(profile.role)+' · '+name;
+  const options=["Chef d'agrès tout engin","Chef d'agrès 1 équipe","Chef d'équipe","Équipier"];
+  const secondary=editable?'<select class="fi" id="cc-fonction2"><option value="">— Aucune —</option>'
+    +options.map(function(option){return '<option'+(option===profile.fonction2?' selected':'')+'>'+escHtml(option)+'</option>';}).join('')+'</select>'
+    :'<div class="fi">'+escHtml(profile.fonction2||'—')+'</div>';
+  document.getElementById('mb').innerHTML='<div><div class="fg"><div class="fgl">Grade</div><div class="fi">'+escHtml(profile.grade||'—')+'</div></div>'
+    +'<div class="fg"><div class="fgl">Identifiant</div><div class="fi">'+escHtml(profile.login||'—')+'</div></div>'
+    +'<div class="fg"><div class="fgl">Matricule</div><div class="fi">'+escHtml(profile.matricule||'—')+'</div></div>'
+    +'<div class="fg"><div class="fgl">Fonction principale</div><div class="fi">'+agaiEtatMajorProfileRoleLabel(profile.role)+'</div></div>'
+    +'<div class="fg"><div class="fgl">Fonction secondaire</div>'+secondary+'</div>'
+    +'<div class="fg"><div class="fgl">Rôles de formateur</div>'+agaiEtatMajorProfileTrainerRows(profile,editable)+'</div>'
+    +(editable?'<div style="font-size:11px;color:var(--t2);margin:8px 0;">Le rattachement opérationnel et la fonction principale restent inchangés.</div>'
+      +'<div class="brow"><button class="btn pr sm" id="cc-profile-save" onclick="ccSaveMesInfos()">Enregistrer</button><button class="btn sm" onclick="cM()">Annuler</button></div>'
+      :'<div class="brow"><button class="btn sm" onclick="cM()">Fermer</button></div>')+'</div>';
   document.getElementById('mo').style.display='flex';
 }
-
-function ccSaveMesInfos(){
-  if(!isSuperAdmin()){showToast('Le compte du chef de corps est g\u00e9r\u00e9 uniquement par le super-administrateur.','warn');return;}
-  const acc=GLOBAL_ACCOUNTS.find(a=>a.role==='chef_corps');
-  if(!acc)return;
-  const prenom=document.getElementById('cc-prenom').value.trim();
-  const nom=document.getElementById('cc-nom').value.trim();
-  const grade=document.getElementById('cc-grade').value;
-  const gradeEffective=document.getElementById('cc-grade-effective').value;
-  const fonction2=document.getElementById('cc-fonction2').value;
-  const matricule=document.getElementById('cc-matricule').value.trim();
-  const err=document.getElementById('cc-infos-err');
-  if(!prenom||!nom){err.style.display='block';err.textContent='Le prénom et le nom sont obligatoires.';return;}
-  const gradeChanged=grade!==String(acc.grade||'');
-  if(gradeChanged&&!gradeEffective){err.style.display='block';err.textContent='La date de mise en place est obligatoire pour modifier le grade.';return;}
-  const ff=[...document.querySelectorAll('.cc-ff:checked')].map(c=>c.value);
-  // Écriture dans le compte GLOBAL (source de vérité pour le chef de corps)
-  if(gradeChanged)recordPersonnelGradeChange(acc,grade,gradeEffective,CU&&CU.l);
-  acc.prenom=prenom;acc.nom=nom;acc.fonction='Chef de corps';acc.fonction2=fonction2;acc.matricule=matricule;acc.fonctionsFormateur=ff;
-  // Répercuter sur la session courante
-  if(CU&&CU.l===acc.l){CU.prenom=prenom;CU.nom=nom;CU.grade=acc.grade;CU.gradeHistory=JSON.parse(JSON.stringify(normalizePersonnelGradeHistory(acc)));CU._gradeHistoryUpdatedAt=Number(acc._gradeHistoryUpdatedAt||0);CU.fonction='Chef de corps';CU.fonction2=fonction2;CU.matricule=matricule;CU.fonctionsFormateur=ff;}
-  saveData();cM();
-  showToast('Informations enregistrées ✓','success');
-  // Rafraîchir l'affichage selon le contexte (tableau de bord ou espace de saisie)
-  if(CURRENT_CASERNE_ID==='EMAJ'){try{rProfil();}catch(e){}}
-  else{try{showGlobalView(GLOBAL_ROLE==='superadmin'?'superadmin':'chef_corps');}catch(e){}}
+async function ccEditMesInfos(){
+  const chief=GLOBAL_ACCOUNTS.find(function(account){return account.role==='chef_corps'&&(isSuperAdmin()||CU&&account.l===CU.l);});
+  if(!chief)return;
+  if(!isSuperAdmin()){
+    if(GLOBAL_ROLE!=='chef_corps'||!CU||CU.l!==chief.l)return;
+    const login=CU.l;
+    if(!await agaiPinAuthorize('profile',true)||!CU||CU.l!==login)return;
+    try{
+      const profile=await etatMajorReadRpc('agai_emaj_profile_get',{p_login:login});
+      if(CU&&CU.l===login)agaiShowEtatMajorProfile(profile,false);
+    }catch(_error){showToast('Informations indisponibles. Vérifiez la connexion.','warn');}
+    return;
+  }
+  await agaiOpenEtatMajorProfileEditor(chief.l);
+}
+async function saEditEtatMajorTrainingLead(){
+  if(!isSuperAdmin())return;
+  const lead=etatMajorTrainingLead();
+  if(lead&&lead.user)await agaiOpenEtatMajorProfileEditor(lead.user.l);
+}
+async function agaiOpenEtatMajorProfileEditor(login){
+  if(!isSuperAdmin())return;
+  try{
+    const profile=await etatMajorReadRpc('agai_emaj_profile_get',{p_login:login});
+    if(!isSuperAdmin()||!CU)return;
+    EMAJ_SPECIAL_PROFILE_EDIT=profile;
+    agaiShowEtatMajorProfile(profile,true);
+  }catch(_error){showToast('Fiche État-Major indisponible. Aucune modification effectuée.','warn');}
+}
+async function ccSaveMesInfos(){
+  const original=EMAJ_SPECIAL_PROFILE_EDIT;
+  if(!isSuperAdmin()||!original)return;
+  const button=document.getElementById('cc-profile-save');
+  if(button)button.disabled=true;
+  try{
+    const updated=await etatMajorReadRpc('agai_emaj_profile_update',{
+      p_login:original.login,
+      p_fonction2:document.getElementById('cc-fonction2')?.value||'',
+      p_fonctions_formateur:[...document.querySelectorAll('.cc-ff:checked')].map(function(item){return item.value;}),
+      p_expected_fonction2:original.fonction2||'',
+      p_expected_fonctions_formateur:original.fonctionsFormateur||[]
+    });
+    if(!CU)return;
+    if(updated.role==='chef_corps'){
+      const account=GLOBAL_ACCOUNTS.find(function(item){return item.l===updated.login&&item.role==='chef_corps';});
+      if(account){account.fonction2=updated.fonction2;account.fonctionsFormateur=updated.fonctionsFormateur;}
+    }else if(updated.role==='responsable_formation'){
+      const roster=Array.isArray(EMAJ_ROLE_ROSTER)?EMAJ_ROLE_ROSTER:[];
+      const found=roster.find(function(item){return item.login===updated.login;});
+      if(found){found.fonction2=updated.fonction2;found.fonctions=updated.fonctionsFormateur;}
+      else roster.push({login:updated.login,role:'responsable_formation',firstName:updated.prenom,
+        lastName:updated.nom,fonction2:updated.fonction2,fonctions:updated.fonctionsFormateur});
+      EMAJ_ROLE_ROSTER=roster;
+    }
+    EMAJ_SPECIAL_PROFILE_EDIT=null;
+    cM();
+    if(CURRENT_CASERNE_ID==='EMAJ')rAdm();
+    else if(document.getElementById('global-view')?.style.display!=='none')renderSuperAdmin();
+    if(typeof _rcRequestRealtimePull==='function')_rcRequestRealtimePull(100);
+    showToast('Fonctions confirmées par le serveur.','success');
+  }catch(_error){
+    showToast('Enregistrement refusé ou fiche modifiée ailleurs. Rouvrez la fiche avant de réessayer.','warn');
+  }finally{if(button)button.disabled=false;}
 }
 
 function editCompteSpecial(role){

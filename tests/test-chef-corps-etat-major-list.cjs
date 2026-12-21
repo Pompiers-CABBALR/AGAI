@@ -57,7 +57,8 @@ test('le responsable formation rattaché à Lapugnoy figure virtuellement dans l
     responsableFormation:true,fonction2:"Chef d'agrès tout engin",fonctionsFormateur:['FMPA']});
   assert.match(html,/Responsable formation · État-Major/);
   assert.match(html,/formation\.test/);
-  assert.match(html,/Gérer via UT Lapugnoy/);
+  assert.match(html,/Modifier les fonctions/);
+  assert.match(html,/Ouvrir UT Lapugnoy/);
   assert.equal((html.match(/formation\.test/g)||[]).length,1);
 });
 
