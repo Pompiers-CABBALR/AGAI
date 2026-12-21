@@ -21987,7 +21987,7 @@ function exportAdminMonthlyExcel(){
 //   2. Si oui → un bandeau invite l'utilisateur à recharger (il garde la main).
 //   3. Le rechargement reste toujours manuel afin de ne jamais interrompre
 //      un départ, une intervention ou une consultation opérationnelle.
-const APP_VERSION='V202612_0023';
+const APP_VERSION='V202612_0024';
 const _VER_CHECK_MS=2*60*1000;      // contrôle toutes les 2 minutes
 let _verNouvelle=null;              // version détectée en ligne
 let _verReloading=false;
@@ -28019,8 +28019,11 @@ async function _rcPush(fullPush){
 // toutes les pages avant de reconstruire les interventions de la caserne.
 function _rcSyncScopeCaserne(){
   const globalView=document.getElementById('global-view');
-  if(globalView&&globalView.style.display!=='none'&&(GLOBAL_ROLE==='superadmin'||GLOBAL_ROLE==='chef_corps'))return '';
-  const activeId=CURRENT_CASERNE_ID||(CU&&CU.appRole!=='chef_corps'&&CU.caserneId)||'';
+  if(globalView&&globalView.style.display!=='none'&&GLOBAL_ROLE==='superadmin')return '';
+  // Le chef de corps lit les totaux globaux par RPC : la synchro des fiches
+  // reste limitée à l'État-Major, même lorsque son tableau de bord est ouvert.
+  const activeId=CURRENT_CASERNE_ID||(CU&&CU.caserneId)||
+    (GLOBAL_ROLE==='chef_corps'?'EMAJ':'');
   return String(activeId).replace(/[^A-Za-z0-9_-]/g,'');
 }
 function _rcPullScopeFilter(){
