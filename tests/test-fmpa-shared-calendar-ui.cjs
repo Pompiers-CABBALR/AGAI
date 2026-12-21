@@ -18,7 +18,7 @@ for(const file of ['modules/30-fmpa-plan-js.js','app.js']){
       CURRENT_CASERNE_ID:'CIS02',CASERNES:[{id:'CIS02',nom:'UT <Divion>'},
         {id:'CIS05',nom:'UT Lapugnoy'}],
       document:{getElementById:id=>id==='fmpa-plan-root'?root:null},
-      sortedCasernesForDisplay:items=>items,isSuperAdmin:()=>false,escHtml:escape,
+      sortedCasernesForDisplay:items=>items,isSuperAdmin:()=>false,isAdminModeActive:()=>false,escHtml:escape,
       showToast:()=>{}};
     vm.createContext(context);
     vm.runInContext(moduleSource,context);
@@ -33,10 +33,13 @@ for(const file of ['modules/30-fmpa-plan-js.js','app.js']){
     assert.doesNotMatch(root.innerHTML,/fmpa-request-date/);
     context.CU.appRole='chef_centre';
     context.fmpaPlanRender();
-    assert.match(root.innerHTML,/fmpa-request-date/);
+    assert.doesNotMatch(root.innerHTML,/fmpa-request-date/);
     assert.doesNotMatch(root.innerHTML,/fmpa-new-station/);
     context.CU.appRole='administrateur_caserne';
     context.CU.fonction='Chef de centre';
+    context.fmpaPlanRender();
+    assert.doesNotMatch(root.innerHTML,/fmpa-request-date/);
+    context.isAdminModeActive=()=>true;
     context.fmpaPlanRender();
     assert.match(root.innerHTML,/fmpa-request-date/);
     context.CU.caserneId='CIS05';
