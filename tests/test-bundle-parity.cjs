@@ -7,8 +7,8 @@ const { publishedModules, buildBundle } = require('../scripts/build-app-bundle.c
 test('les modules publiés sont ordonnés et uniques', () => {
   const modules = publishedModules();
   assert.equal(modules[0], 'modules/00-preambule.js');
-  assert.equal(modules.at(-1), 'modules/33-notifications-js.js');
-  assert.equal(modules.length, 34);
+  assert.equal(modules.at(-1), 'modules/34-profile-pin-js.js');
+  assert.equal(modules.length, 35);
 });
 
 test('app.js correspond exactement aux modules publiés', () => {

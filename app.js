@@ -1463,7 +1463,7 @@ function showParamsTab(sub,btn){
   document.getElementById('params-profil').style.display=sub==='profil'?'':'none';
   document.getElementById('params-onedrive').style.display=sub==='onedrive'?'':'none';
   if(sub==='onedrive'){var _sml=document.getElementById('sync-mode-label');if(_sml)_sml.textContent=(typeof USE_RECORDS!=='undefined'&&USE_RECORDS)?'Records (multi-utilisateurs temps réel)':((typeof USE_SUPABASE!=='undefined'&&USE_SUPABASE)?'Supabase (temps réel)':'JSONBin');}
-  if(sub==='profil')rProfil();
+  if(sub==='profil')agaiProfileGate();
   else if(sub==='onedrive')odRenderStatus();
 }
 
@@ -2338,13 +2338,12 @@ async function _agaiCreateNewAuthAccount(account,password,loginSessionToken){
   if(SESSION_TOKEN!==loginSessionToken&&outcome==='linked')outcome='linked_session_changed';
   return outcome;
 }
-async function _agaiLinkedPasswordChange(mode,login,newPassword){
-  if(AUTH_LINK_MODE==='canary')return true; // Aucune opération courante ne dépend du pilote.
-  if(!_agaiAuthLinkLoginEligible(login))return true;
+async function _agaiLinkedPasswordChange(mode,login,newPassword,currentPassword){
+  if(AUTH_LINK_MODE!=='on'||!_agaiAuthLinkLoginEligible(login))return false;
   const token=_agaiAuthAccessToken();
   if(!token)return false;
   try{
-    const response=await _agaiAuthFetchWithTimeout(AUTH_LINK_ENDPOINT,{method:'POST',headers:_agaiAdminStationEdgeHeaders({'apikey':SB_KEY,'Authorization':'Bearer '+token,'Content-Type':'application/json','x-device-id':agaiDeviceId()}),body:JSON.stringify({mode:mode,login:login,newPassword:newPassword})},6000);
+    const response=await _agaiAuthFetchWithTimeout(AUTH_LINK_ENDPOINT,{method:'POST',headers:_agaiAdminStationEdgeHeaders({'apikey':SB_KEY,'Authorization':'Bearer '+token,'Content-Type':'application/json','x-device-id':agaiDeviceId()}),body:JSON.stringify({mode:mode,login:login,newPassword:newPassword,currentPassword:currentPassword||''})},6000);
     if(!response.ok){const detail=await response.json().catch(function(){return{};});throw new Error(detail.error||('HTTP '+response.status));}
     return true;
   }catch(error){console.warn('[AGAI][AUTH] Mot de passe non synchronisé :',error);return false;}
@@ -2797,7 +2796,7 @@ async function doLogin(){
       if(PERSONNEL_ONLINE_GATE){_rcStartRealtime();_rcStartPolling();}
       // La liaison technique n'attend jamais avant de rendre l'application utilisable.
       if(AUTH_LINK_MODE==='on'&&!PERSONNEL_ONLINE_GATE)_agaiLinkSupabaseAccount(ga,p,SESSION_TOKEN);
-      if(ga.role==='chef_corps'){showGlobalView('chef_corps');return;}
+      if(ga.role==='chef_corps'){showGlobalView('chef_corps');if(PERSONNEL_ONLINE_GATE)agaiPinRequireEnrollment();return;}
       const hopEl=document.getElementById('hop');if(hopEl)hopEl.textContent='Opérateur : '+CU.l;
       doLoginSuccess();
       return;
@@ -3482,6 +3481,7 @@ async function loadSuperAdminAccessAudit(){
     const result=await response.json();
     if(!Array.isArray(result.accounts))throw new Error('invalid_response');
     SUPERADMIN_ACCESS_AUDIT=result;
+    if(typeof agaiPinRenderSuperAdminReset==='function')agaiPinRenderSuperAdminReset(result.accounts);
     refreshSuperAdminTrainingLead();
     const adminPanel=document.getElementById('sa-admin-overview');
     if(adminPanel)adminPanel.innerHTML=renderSuperAdminAdminOverview();
@@ -3708,6 +3708,7 @@ function renderSuperAdmin(){
     <section class="sa-section" data-sa-section="acces">
       <div id="sa-admin-overview">${renderSuperAdminAdminOverview()}</div>
       <div style="background:#fff;border:1px solid #E2E8F0;border-radius:14px;padding:16px;margin-bottom:16px;"><h3 style="font-size:15px;margin:0 0 6px;">Comptes à vérifier</h3><div style="font-size:11px;color:#64748B;margin-bottom:8px;">Lecture seule du serveur. Aucun compte n’est corrigé ou effacé automatiquement.</div><div id="sa-access-audit" style="font-size:12px;">Ouvrir cette rubrique pour vérifier les rattachements.</div></div>
+      <div id="sa-pin-reset-panel" style="background:#fff;border:1px solid #E2E8F0;border-radius:14px;padding:16px;margin-bottom:16px;">Ouvrir cette rubrique pour gérer les codes personnels.</div>
       <div id="sa-version-overview">${renderSuperAdminDeviceVersions()}</div>
       ${comptesHtml}
       <div style="display:flex;justify-content:flex-end;margin:-6px 0 16px;">
@@ -4919,6 +4920,7 @@ function editCompteSpecial(role){
     <div class="fg"><div class="fgl">Grade</div><select class="fi" id="ec-grade">${GRADES.map(g=>`<option${g===acc.grade?' selected':''}>${g}</option>`).join('')}</select></div>
     <div class="fg"><div class="fgl">Date de mise en place du nouveau grade</div><input class="fi" type="date" id="ec-grade-effective"/><div style="font-size:10px;color:var(--t2);margin-top:3px;">Obligatoire si le grade est modifié.</div></div>
     <div class="fg"><div class="fgl">Identifiant (auto)</div><input class="fi" type="text" id="ec-login" value="${acc.l}" style="font-family:monospace;font-size:12px;"/></div>
+    ${acc.l===CU.l?'<div class="fg"><div class="fgl">Mot de passe actuel (si changement)</div><input class="fi" type="password" id="ec-current-mdp" autocomplete="current-password"/></div>':''}
     <div class="fg"><div class="fgl">Nouveau mot de passe</div><input class="fi" type="password" id="ec-mdp" placeholder="Laisser vide pour ne pas changer"/></div>
     ${rightsSection}
     <div id="ec-err" style="font-size:12px;color:#E24B4A;display:none;margin-bottom:8px;"></div>
@@ -4952,7 +4954,11 @@ async function saveCompteSpecial(role){
   const pwdErr=mdp?passwordPolicyError(mdp):'';
   if(pwdErr){err.style.display='block';err.textContent=pwdErr;return;}
   const oldLogin=acc.l;
-  if(mdp&&!await _agaiLinkedPasswordChange(acc.l===CU.l?'change_password':'admin_reset',acc.l,mdp)){err.style.display='block';err.textContent='Le mot de passe n’a pas pu être sécurisé sur le serveur.';return;}
+  if(mdp&&acc.l===CU.l){
+    if(!document.getElementById('ec-current-mdp')?.value){err.style.display='block';err.textContent='Mot de passe actuel requis.';return;}
+    if(!await agaiPinAuthorize('profile'))return;
+  }
+  if(mdp&&!await _agaiLinkedPasswordChange(acc.l===CU.l?'change_password':'admin_reset',acc.l,mdp,document.getElementById('ec-current-mdp')?.value||'')){err.style.display='block';err.textContent='Le mot de passe n’a pas pu être sécurisé sur le serveur.';return;}
   if(gradeChanged)recordPersonnelGradeChange(acc,grade,gradeEffective,CU&&CU.l);
   acc.prenom=prenom;acc.nom=nom;acc.l=login;
   if(mdp){acc.p=await hashPassword(mdp);} // P1
@@ -5809,6 +5815,7 @@ async function _restoreSessionAfterLoad(){
 }
 
 function doLoginSuccess(){
+  if(PERSONNEL_ONLINE_GATE)agaiPinRequireEnrollment();
   dismissAppKeyboard();
   const loginPassword=document.getElementById('lp');if(loginPassword)loginPassword.value='';
   // Synchroniser fonctionsFormateur sur CU depuis USERS (au cas où CU est une copie)
@@ -6744,7 +6751,7 @@ function showT(id,btn){
     if(sub==='pilp')rPilp();else if(sub==='hist')rHist();else rI();
   }
   if(id==='astreintes')rAstreintes();
-  if(id==='params')rProfil();
+  if(id==='params')showParamsTab('profil',document.getElementById('params-btn-profil'));
   if(id==='users'){rAdm();loadPersonnelAudit();}
   if(id==='stats'){rStats();window.scrollTo(0,0);}
   if(id==='home')rAccueil();
@@ -12759,11 +12766,14 @@ function rProfil(){
 async function saveProfil(){
   const mdp=document.getElementById('prof-mdp').value;
   const mdp2=document.getElementById('prof-mdp2').value;
+  const currentPassword=document.getElementById('prof-current-mdp').value;
   const err=document.getElementById('prof-err');
   if(mdp&&mdp!==mdp2){err.style.display='block';err.textContent='Les mots de passe ne correspondent pas.';return;}
   err.style.display='none';
   if(mdp){
-    if(!await _agaiLinkedPasswordChange('change_password',CU.l,mdp)){
+    if(!currentPassword){err.style.display='block';err.textContent='Saisissez votre mot de passe actuel.';return;}
+    if(!await agaiPinAuthorize('profile'))return;
+    if(!await _agaiLinkedPasswordChange('change_password',CU.l,mdp,currentPassword)){
       err.style.display='block';err.textContent='Le mot de passe n’a pas pu être sécurisé sur le serveur. Réessayez lorsque la synchronisation est disponible.';return;
     }
     const hashed=await hashPassword(mdp);
@@ -12778,7 +12788,7 @@ async function saveProfil(){
       if(ga)ga.p=hashed;
     }
   }
-  document.getElementById('prof-mdp').value='';document.getElementById('prof-mdp2').value='';
+  document.getElementById('prof-current-mdp').value='';document.getElementById('prof-mdp').value='';document.getElementById('prof-mdp2').value='';
   if(typeof _jbEditLock!=='undefined')_jbEditLock=Date.now();
   saveData(true);rProfil();showToast('Mot de passe enregistré !','success'); // push immédiat
 }
@@ -12993,6 +13003,7 @@ function rAdm(){
     const fonct2Cell=showFonct2?(isSA&&!saEditable)?`<td style="font-size:12px;color:var(--t2);">${u.fonction2||''}</td>`:`<td><select onchange="updateUser('${u.l}','fonction2',this.value)" style="width:160px;padding:3px 5px;border:1px solid var(--brd);border-radius:5px;font-size:11px;"><option value="">— Aucune —</option>${fonct2Opts.map(f=>`<option${f===(u.fonction2||'')?' selected':''}>${f}</option>`).join('')}</select></td>`:`<td style="color:var(--t2);font-size:11px;text-align:center;">—</td>`;
     const pwdCell=(isSA&&!saEditable)?'<td style="color:var(--t2);font-size:11px;">—</td>':`<td style="white-space:nowrap;">
       <button style="background:var(--bg);color:var(--t2);border:1px solid var(--brd);border-radius:5px;padding:3px 8px;font-size:11px;cursor:pointer;" onclick="showResetPwd('${u.l}')">&#x1F511; Modifier</button>
+      ${u.l!==CU.l?`<button type="button" class="btn sm" onclick="agaiPinResetOther('${u.l}')" title="Réinitialiser le code personnel à six chiffres">Code 6 chiffres</button>`:''}
       <div id="pwd-form-${u.l}" style="display:none;margin-top:4px;gap:4px;align-items:center;">
         <input type="password" id="pwd-inp-${u.l}" placeholder="Nouveau mdp" style="width:90px;padding:3px 6px;border:1px solid var(--brd);border-radius:5px;font-size:11px;"/>
         <button style="background:var(--grn);color:#fff;border:none;border-radius:5px;padding:3px 7px;font-size:10px;cursor:pointer;" onclick="resetPwd('${u.l}')">✓</button>
@@ -22093,7 +22104,7 @@ function exportAdminMonthlyExcel(){
 //   2. Si oui → un bandeau invite l'utilisateur à recharger (il garde la main).
 //   3. Le rechargement reste toujours manuel afin de ne jamais interrompre
 //      un départ, une intervention ou une consultation opérationnelle.
-const APP_VERSION='V202612_0033';
+const APP_VERSION='V202612_0034';
 const _VER_CHECK_MS=2*60*1000;      // contrôle toutes les 2 minutes
 let _verNouvelle=null;              // version détectée en ligne
 let _verReloading=false;
@@ -24098,7 +24109,29 @@ function _reloadActiveView(){
     }
   }catch(e){console.error('_reloadActiveView',e);}
 }
-function toggleSuperAdminRole(){
+let _agaiSuperAdminToggleBusy=false,_agaiAdminToggleBusy=false;
+let _agaiSuperAdminPinTimer=null,_agaiAdminPinTimer=null;
+let _agaiSuperAdminPinExpired=false,_agaiAdminPinExpired=false;
+async function toggleSuperAdminRole(){
+  if(_agaiSuperAdminToggleBusy)return;
+  _agaiSuperAdminToggleBusy=true;
+  const login=CU&&CU.l;
+  try{
+    if(window._superAdminDisabled){
+      if(!await agaiPinAuthorize('superadmin',true)||!CU||CU.l!==login)return;
+      clearTimeout(_agaiSuperAdminPinTimer);
+      _agaiSuperAdminPinTimer=setTimeout(function(){
+        if(CU&&CU.l===login&&!window._superAdminDisabled){
+          window._superAdminDisabled=true;_agaiSuperAdminPinExpired=true;
+          const button=document.getElementById('nav-superadmin-toggle');
+          if(button){button.style.background='rgba(192,57,43,.8)';button.title='Super-Admin désactivé';}
+          showToast('Pouvoir superadministrateur expiré : ressaisissez le code.','info');
+        }
+      },10*60*1000+1000);
+    }else{
+      clearTimeout(_agaiSuperAdminPinTimer);
+      if(!await agaiPinRevoke('superadmin'))return;
+    }
   window._superAdminDisabled=!window._superAdminDisabled;
   const isNow=!window._superAdminDisabled;
   const btn=document.getElementById('nav-superadmin-toggle');
@@ -24108,13 +24141,34 @@ function toggleSuperAdminRole(){
   }
   showToast(isNow?'Super-admin activ\u00e9':'Mode normal activ\u00e9',isNow?'success':'info');
   syncCaserneContext();
-  _reloadActiveView();
+  if(isNow&&_agaiSuperAdminPinExpired){_agaiSuperAdminPinExpired=false;applyNavRights();}
+  else _reloadActiveView();
+  }finally{_agaiSuperAdminToggleBusy=false;}
 }
 
-function toggleAdminRole(){
+async function toggleAdminRole(){
+  if(_agaiAdminToggleBusy)return;
   if(CU&&CU.appRole==='administrateur_caserne'&&!window._adminRoleDisabled&&CURRENT_CASERNE_ID!==CU.caserneId){
     showToast('Revenez à votre caserne avant de désactiver vos pouvoirs administrateur.','warn');return;
   }
+  _agaiAdminToggleBusy=true;
+  const login=CU&&CU.l;
+  try{
+    if(window._adminRoleDisabled){
+      if(!await agaiPinAuthorize('admin',true)||!CU||CU.l!==login)return;
+      clearTimeout(_agaiAdminPinTimer);
+      _agaiAdminPinTimer=setTimeout(function(){
+        if(CU&&CU.l===login&&!window._adminRoleDisabled){
+          window._adminRoleDisabled=true;_agaiAdminPinExpired=true;
+          const button=document.getElementById('nav-role-toggle');
+          if(button){button.style.background='rgba(192,57,43,.8)';button.title='Admin désactivé';}
+          showToast('Pouvoir administrateur expiré : ressaisissez le code pour le réactiver.','info');
+        }
+      },10*60*1000+1000);
+    }else{
+      clearTimeout(_agaiAdminPinTimer);
+      if(!await agaiPinRevoke('admin'))return;
+    }
   window._adminRoleDisabled=!window._adminRoleDisabled;
   const isNow=!window._adminRoleDisabled;
   const btn=document.getElementById('nav-role-toggle');
@@ -24124,7 +24178,9 @@ function toggleAdminRole(){
   }
   showToast(isNow?'R\u00f4le admin activ\u00e9':'Mode normal activ\u00e9',isNow?'success':'info');
   syncCaserneContext();
-  _reloadActiveView();
+  if(isNow&&_agaiAdminPinExpired){_agaiAdminPinExpired=false;applyNavRights();}
+  else _reloadActiveView();
+  }finally{_agaiAdminToggleBusy=false;}
 }
 
 // === MODULE: animal.js ===
@@ -35878,7 +35934,7 @@ let AGAI_NOTIFICATION_SW=null;
 function agaiNotificationWorker(){
   if(AGAI_NOTIFICATION_SW)return AGAI_NOTIFICATION_SW;
   if(typeof navigator==='undefined'||!('serviceWorker' in navigator))return Promise.resolve(null);
-  AGAI_NOTIFICATION_SW=navigator.serviceWorker.register('agai-push-sw.js?v=V202612_0033',{scope:'/AGAI/'})
+  AGAI_NOTIFICATION_SW=navigator.serviceWorker.register('agai-push-sw.js?v=V202612_0034',{scope:'/AGAI/'})
     .catch(function(){return null;});
   return AGAI_NOTIFICATION_SW;
 }
@@ -36192,4 +36248,160 @@ if(typeof window!=='undefined'){
   window.addEventListener('focus',function(){if(CU)agaiNotificationsInboxLoad();});
   document.addEventListener('visibilitychange',function(){if(!document.hidden&&CU)agaiNotificationsInboxLoad();});
   window.setInterval(function(){if(CU&&!document.hidden)agaiNotificationsInboxLoad();},120000);
+}
+
+// Code personnel : aucune valeur ni empreinte n'est conservée dans le navigateur.
+// La fonction serveur vérifie la session Auth et limite les tentatives.
+async function agaiPinCall(mode, fields){
+  const token=_agaiAuthAccessToken();
+  if(!token)throw new Error('Connexion vérifiée nécessaire.');
+  const response=await _agaiAuthFetchWithTimeout(AUTH_LINK_ENDPOINT,{
+    method:'POST',headers:{apikey:SB_KEY,Authorization:'Bearer '+token,'Content-Type':'application/json'},
+    body:JSON.stringify(Object.assign({mode:mode},fields||{}))
+  },10000);
+  const result=await response.json().catch(function(){return{};});
+  if(!response.ok)throw new Error(result.error||'Service indisponible.');
+  return result;
+}
+function agaiPinError(error){
+  const code=String(error&&error.message||error);
+  return ({invalid:'Code incorrect.',locked:'Trop d’essais. Réessayez dans 15 minutes.',
+    setup_required:'Créez d’abord votre code personnel.',pin_policy:'Choisissez six chiffres non évidents.',
+    current_password_invalid:'Mot de passe actuel incorrect.',profile_pin_required:'Code personnel requis.',
+    pin_configuration_missing:'Service de code non configuré. Contactez un administrateur.',
+    pin_service_unavailable:'Vérification indisponible. Aucun droit n’a été activé.',
+    verification_required:'Vérifiez votre ancien code avant de le remplacer.',
+    forbidden:'Cette action n’est pas autorisée.'})[code]||code;
+}
+let _agaiPinEnrollmentPromise=null,_agaiPinEnrollmentLogin='';
+function agaiPinRequireEnrollment(){
+  if(!CU||!PERSONNEL_ONLINE_GATE)return Promise.resolve(false);
+  const login=CU.l;
+  if(_agaiPinEnrollmentPromise&&_agaiPinEnrollmentLogin===login)return _agaiPinEnrollmentPromise;
+  _agaiPinEnrollmentLogin=login;
+  const blocker=document.createElement('div');
+  blocker.style.cssText='position:fixed;inset:0;z-index:29999;background:rgba(0,0,0,.72);display:flex;align-items:center;justify-content:center;padding:16px;';
+  blocker.innerHTML='<div role="status" style="background:#fff;color:#222;border-radius:14px;padding:22px;max-width:380px;text-align:center;">Vérification du code personnel…</div>';
+  document.body.appendChild(blocker);
+  _agaiPinEnrollmentPromise=(async function(){
+    try{
+      const state=await agaiPinCall('pin_status');
+      if(state.configured)return true;
+      blocker.querySelector('[role=status]').textContent='Créez votre code personnel à six chiffres pour continuer.';
+      const setup=await agaiPinDialog(true);
+      if(!setup){doLogout();return false;}
+      await agaiPinCall('pin_set',setup);
+      showToast('Votre code personnel est enregistré. Il sera demandé pour le profil et les pouvoirs A/SA.','success');
+      return true;
+    }catch(error){
+      showToast('Code personnel non enregistré : '+agaiPinError(error),'error');
+      doLogout();return false;
+    }finally{blocker.remove();_agaiPinEnrollmentPromise=null;}
+  })();
+  return _agaiPinEnrollmentPromise;
+}
+let _agaiPinPromptBusy=false;
+function agaiPinDialog(setup){
+  if(_agaiPinPromptBusy)return Promise.resolve(null);
+  _agaiPinPromptBusy=true;
+  return new Promise(function(resolve){
+    const overlay=document.createElement('div');
+    overlay.style.cssText='position:fixed;inset:0;z-index:30000;background:rgba(0,0,0,.62);display:flex;align-items:center;justify-content:center;padding:16px;';
+    overlay.innerHTML='<form style="background:var(--card,#fff);color:var(--t,#222);border-radius:16px;padding:22px;width:min(100%,380px);box-shadow:0 12px 36px #0005;">'
+      +'<h3 style="margin:0 0 8px;">'+(setup?'Créer mon code personnel':'Vérification du code personnel')+'</h3>'
+      +'<p style="font-size:13px;margin:0 0 14px;">'+(setup?'Ce code à six chiffres protège votre profil et l’activation des pouvoirs A/SA.':'Saisissez votre code personnel à six chiffres.')+'</p>'
+      +(setup?'<label>Mot de passe actuel<input name="password" type="password" autocomplete="current-password" required class="fi" style="width:100%;margin:5px 0 10px;"></label>':'')
+      +'<label>Code à six chiffres<input name="pin" type="password" inputmode="numeric" pattern="[0-9]{6}" minlength="6" maxlength="6" autocomplete="off" required class="fi" style="width:100%;margin:5px 0 10px;"></label>'
+      +(setup?'<label>Confirmer le code<input name="confirmPin" type="password" inputmode="numeric" pattern="[0-9]{6}" minlength="6" maxlength="6" autocomplete="off" required class="fi" style="width:100%;margin:5px 0 10px;"></label>':'')
+      +'<div data-error role="alert" style="font-size:12px;color:#b91c1c;min-height:18px;"></div>'
+      +'<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:8px;"><button type="button" class="btn" data-cancel>Annuler</button><button type="submit" class="btn pr">Continuer</button></div></form>';
+    const form=overlay.querySelector('form');
+    const close=function(value){overlay.remove();_agaiPinPromptBusy=false;resolve(value);};
+    overlay.querySelector('[data-cancel]').addEventListener('click',function(){close(null);});
+    overlay.addEventListener('keydown',function(event){if(event.key==='Escape'){event.preventDefault();close(null);}});
+    form.addEventListener('submit',function(event){
+      event.preventDefault();
+      const pin=form.elements.pin.value;
+      if(setup&&pin!==form.elements.confirmPin.value){overlay.querySelector('[data-error]').textContent='Les deux codes diffèrent.';return;}
+      if(setup&&(!/^\d{6}$/.test(pin)||/^(\d)\1{5}$/.test(pin)||'0123456789'.includes(pin)||'9876543210'.includes(pin))){
+        overlay.querySelector('[data-error]').textContent='Choisissez six chiffres non évidents.';return;
+      }
+      const value={pin:pin,currentPassword:setup?form.elements.password.value:''};
+      form.reset();close(value);
+    });
+    document.body.appendChild(overlay);
+    form.elements[setup?'password':'pin'].focus();
+  });
+}
+async function agaiPinAuthorize(scope,forcePrompt){
+  try{
+    const state=await agaiPinCall('pin_status');
+    if(state[scope]===true&&!forcePrompt)return true;
+    if(!state.configured){
+      const setup=await agaiPinDialog(true);
+      if(!setup)return false;
+      await agaiPinCall('pin_set',setup);
+      // Le code ne suffit pas à lui seul : chaque pouvoir a son propre octroi.
+      const verified=await agaiPinCall('pin_verify',{scope:scope,pin:setup.pin});
+      return verified.status==='verified';
+    }
+    const answer=await agaiPinDialog(false);
+    if(!answer)return false;
+    const verified=await agaiPinCall('pin_verify',{scope:scope,pin:answer.pin});
+    return verified.status==='verified';
+  }catch(error){showToast(agaiPinError(error),'error');return false;}
+}
+async function agaiPinRevoke(scope){
+  try{await agaiPinCall('pin_revoke',{scope:scope});return true;}
+  catch(error){
+    // Sans accusé du serveur, ne jamais laisser le jeton Auth sur une tablette partagée.
+    showToast('Révocation non confirmée : déconnexion de sécurité.','warn');
+    doLogout();return false;
+  }
+}
+async function agaiProfileGate(){
+  const panel=document.getElementById('params-profil');
+  if(!panel)return;
+  panel.style.display='none';
+  const login=CU&&CU.l;
+  const allowed=await agaiPinAuthorize('profile',true);
+  if(!CU||CU.l!==login||!document.getElementById('tab-params').classList.contains('active'))return;
+  if(!allowed){showT('home',document.getElementById('nav-home'));return;}
+  panel.style.display='';rProfil();
+}
+async function agaiPinChangeOwn(){
+  if(!await agaiPinAuthorize('profile'))return;
+  const answer=await agaiPinDialog(true);
+  if(!answer)return;
+  try{await agaiPinCall('pin_set',answer);showToast('Code personnel modifié. Revalidez-le pour accéder au profil.','success');
+    agaiProfileGate();
+  }catch(error){showToast(agaiPinError(error),'error');}
+}
+async function agaiPinResetOther(login){
+  if(!login||!CU||login===CU.l||!isAdminModeActive())return;
+  if(!confirm('Réinitialiser le code personnel de '+login+' ? Ses pouvoirs actifs seront révoqués. Son mot de passe reste inchangé.'))return;
+  try{await agaiPinCall('pin_reset',{login:login});showToast('Code personnel réinitialisé. L’agent devra en créer un nouveau.','success');}
+  catch(error){showToast(agaiPinError(error),'error');}
+}
+function agaiPinRenderSuperAdminReset(accounts){
+  const panel=document.getElementById('sa-pin-reset-panel');
+  if(!panel||!isSuperAdmin())return;
+  panel.replaceChildren();
+  const title=document.createElement('h3');title.textContent='Réinitialiser un code personnel';
+  title.style.cssText='font-size:15px;margin:0 0 6px;';panel.appendChild(title);
+  const note=document.createElement('p');note.textContent='Cette action révoque le code et les pouvoirs actifs du compte choisi. Elle ne modifie pas son mot de passe.';
+  note.style.cssText='font-size:12px;color:#64748B;';panel.appendChild(note);
+  const select=document.createElement('select');select.id='sa-pin-reset-target';select.className='fi';
+  select.style.cssText='max-width:320px;margin-right:8px;';
+  const empty=document.createElement('option');empty.value='';empty.textContent='Choisir un compte';select.appendChild(empty);
+  (accounts||[]).filter(function(a){return a.login&&a.login!==CU.l;}).forEach(function(account){
+    const option=document.createElement('option');option.value=account.login;
+    option.textContent=[account.firstName,account.lastName].filter(Boolean).join(' ')+' · '+account.login;
+    select.appendChild(option);
+  });
+  panel.appendChild(select);
+  const button=document.createElement('button');button.type='button';button.className='btn sm';
+  button.textContent='Réinitialiser le code';
+  button.addEventListener('click',function(){if(select.value)agaiPinResetOther(select.value);});
+  panel.appendChild(button);
 }

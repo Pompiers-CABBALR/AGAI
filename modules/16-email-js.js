@@ -1539,7 +1539,29 @@ function _reloadActiveView(){
     }
   }catch(e){console.error('_reloadActiveView',e);}
 }
-function toggleSuperAdminRole(){
+let _agaiSuperAdminToggleBusy=false,_agaiAdminToggleBusy=false;
+let _agaiSuperAdminPinTimer=null,_agaiAdminPinTimer=null;
+let _agaiSuperAdminPinExpired=false,_agaiAdminPinExpired=false;
+async function toggleSuperAdminRole(){
+  if(_agaiSuperAdminToggleBusy)return;
+  _agaiSuperAdminToggleBusy=true;
+  const login=CU&&CU.l;
+  try{
+    if(window._superAdminDisabled){
+      if(!await agaiPinAuthorize('superadmin',true)||!CU||CU.l!==login)return;
+      clearTimeout(_agaiSuperAdminPinTimer);
+      _agaiSuperAdminPinTimer=setTimeout(function(){
+        if(CU&&CU.l===login&&!window._superAdminDisabled){
+          window._superAdminDisabled=true;_agaiSuperAdminPinExpired=true;
+          const button=document.getElementById('nav-superadmin-toggle');
+          if(button){button.style.background='rgba(192,57,43,.8)';button.title='Super-Admin désactivé';}
+          showToast('Pouvoir superadministrateur expiré : ressaisissez le code.','info');
+        }
+      },10*60*1000+1000);
+    }else{
+      clearTimeout(_agaiSuperAdminPinTimer);
+      if(!await agaiPinRevoke('superadmin'))return;
+    }
   window._superAdminDisabled=!window._superAdminDisabled;
   const isNow=!window._superAdminDisabled;
   const btn=document.getElementById('nav-superadmin-toggle');
@@ -1549,13 +1571,34 @@ function toggleSuperAdminRole(){
   }
   showToast(isNow?'Super-admin activ\u00e9':'Mode normal activ\u00e9',isNow?'success':'info');
   syncCaserneContext();
-  _reloadActiveView();
+  if(isNow&&_agaiSuperAdminPinExpired){_agaiSuperAdminPinExpired=false;applyNavRights();}
+  else _reloadActiveView();
+  }finally{_agaiSuperAdminToggleBusy=false;}
 }
 
-function toggleAdminRole(){
+async function toggleAdminRole(){
+  if(_agaiAdminToggleBusy)return;
   if(CU&&CU.appRole==='administrateur_caserne'&&!window._adminRoleDisabled&&CURRENT_CASERNE_ID!==CU.caserneId){
     showToast('Revenez à votre caserne avant de désactiver vos pouvoirs administrateur.','warn');return;
   }
+  _agaiAdminToggleBusy=true;
+  const login=CU&&CU.l;
+  try{
+    if(window._adminRoleDisabled){
+      if(!await agaiPinAuthorize('admin',true)||!CU||CU.l!==login)return;
+      clearTimeout(_agaiAdminPinTimer);
+      _agaiAdminPinTimer=setTimeout(function(){
+        if(CU&&CU.l===login&&!window._adminRoleDisabled){
+          window._adminRoleDisabled=true;_agaiAdminPinExpired=true;
+          const button=document.getElementById('nav-role-toggle');
+          if(button){button.style.background='rgba(192,57,43,.8)';button.title='Admin désactivé';}
+          showToast('Pouvoir administrateur expiré : ressaisissez le code pour le réactiver.','info');
+        }
+      },10*60*1000+1000);
+    }else{
+      clearTimeout(_agaiAdminPinTimer);
+      if(!await agaiPinRevoke('admin'))return;
+    }
   window._adminRoleDisabled=!window._adminRoleDisabled;
   const isNow=!window._adminRoleDisabled;
   const btn=document.getElementById('nav-role-toggle');
@@ -1565,6 +1608,8 @@ function toggleAdminRole(){
   }
   showToast(isNow?'R\u00f4le admin activ\u00e9':'Mode normal activ\u00e9',isNow?'success':'info');
   syncCaserneContext();
-  _reloadActiveView();
+  if(isNow&&_agaiAdminPinExpired){_agaiAdminPinExpired=false;applyNavRights();}
+  else _reloadActiveView();
+  }finally{_agaiAdminToggleBusy=false;}
 }
 

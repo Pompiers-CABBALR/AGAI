@@ -591,6 +591,7 @@ async function loadSuperAdminAccessAudit(){
     const result=await response.json();
     if(!Array.isArray(result.accounts))throw new Error('invalid_response');
     SUPERADMIN_ACCESS_AUDIT=result;
+    if(typeof agaiPinRenderSuperAdminReset==='function')agaiPinRenderSuperAdminReset(result.accounts);
     refreshSuperAdminTrainingLead();
     const adminPanel=document.getElementById('sa-admin-overview');
     if(adminPanel)adminPanel.innerHTML=renderSuperAdminAdminOverview();
@@ -817,6 +818,7 @@ function renderSuperAdmin(){
     <section class="sa-section" data-sa-section="acces">
       <div id="sa-admin-overview">${renderSuperAdminAdminOverview()}</div>
       <div style="background:#fff;border:1px solid #E2E8F0;border-radius:14px;padding:16px;margin-bottom:16px;"><h3 style="font-size:15px;margin:0 0 6px;">Comptes à vérifier</h3><div style="font-size:11px;color:#64748B;margin-bottom:8px;">Lecture seule du serveur. Aucun compte n’est corrigé ou effacé automatiquement.</div><div id="sa-access-audit" style="font-size:12px;">Ouvrir cette rubrique pour vérifier les rattachements.</div></div>
+      <div id="sa-pin-reset-panel" style="background:#fff;border:1px solid #E2E8F0;border-radius:14px;padding:16px;margin-bottom:16px;">Ouvrir cette rubrique pour gérer les codes personnels.</div>
       <div id="sa-version-overview">${renderSuperAdminDeviceVersions()}</div>
       ${comptesHtml}
       <div style="display:flex;justify-content:flex-end;margin:-6px 0 16px;">
@@ -2028,6 +2030,7 @@ function editCompteSpecial(role){
     <div class="fg"><div class="fgl">Grade</div><select class="fi" id="ec-grade">${GRADES.map(g=>`<option${g===acc.grade?' selected':''}>${g}</option>`).join('')}</select></div>
     <div class="fg"><div class="fgl">Date de mise en place du nouveau grade</div><input class="fi" type="date" id="ec-grade-effective"/><div style="font-size:10px;color:var(--t2);margin-top:3px;">Obligatoire si le grade est modifié.</div></div>
     <div class="fg"><div class="fgl">Identifiant (auto)</div><input class="fi" type="text" id="ec-login" value="${acc.l}" style="font-family:monospace;font-size:12px;"/></div>
+    ${acc.l===CU.l?'<div class="fg"><div class="fgl">Mot de passe actuel (si changement)</div><input class="fi" type="password" id="ec-current-mdp" autocomplete="current-password"/></div>':''}
     <div class="fg"><div class="fgl">Nouveau mot de passe</div><input class="fi" type="password" id="ec-mdp" placeholder="Laisser vide pour ne pas changer"/></div>
     ${rightsSection}
     <div id="ec-err" style="font-size:12px;color:#E24B4A;display:none;margin-bottom:8px;"></div>
@@ -2061,7 +2064,11 @@ async function saveCompteSpecial(role){
   const pwdErr=mdp?passwordPolicyError(mdp):'';
   if(pwdErr){err.style.display='block';err.textContent=pwdErr;return;}
   const oldLogin=acc.l;
-  if(mdp&&!await _agaiLinkedPasswordChange(acc.l===CU.l?'change_password':'admin_reset',acc.l,mdp)){err.style.display='block';err.textContent='Le mot de passe n’a pas pu être sécurisé sur le serveur.';return;}
+  if(mdp&&acc.l===CU.l){
+    if(!document.getElementById('ec-current-mdp')?.value){err.style.display='block';err.textContent='Mot de passe actuel requis.';return;}
+    if(!await agaiPinAuthorize('profile'))return;
+  }
+  if(mdp&&!await _agaiLinkedPasswordChange(acc.l===CU.l?'change_password':'admin_reset',acc.l,mdp,document.getElementById('ec-current-mdp')?.value||'')){err.style.display='block';err.textContent='Le mot de passe n’a pas pu être sécurisé sur le serveur.';return;}
   if(gradeChanged)recordPersonnelGradeChange(acc,grade,gradeEffective,CU&&CU.l);
   acc.prenom=prenom;acc.nom=nom;acc.l=login;
   if(mdp){acc.p=await hashPassword(mdp);} // P1
@@ -2918,6 +2925,7 @@ async function _restoreSessionAfterLoad(){
 }
 
 function doLoginSuccess(){
+  if(PERSONNEL_ONLINE_GATE)agaiPinRequireEnrollment();
   dismissAppKeyboard();
   const loginPassword=document.getElementById('lp');if(loginPassword)loginPassword.value='';
   // Synchroniser fonctionsFormateur sur CU depuis USERS (au cas où CU est une copie)

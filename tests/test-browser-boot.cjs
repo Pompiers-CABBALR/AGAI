@@ -20,12 +20,10 @@ window.addEventListener('load',function(){
   try{
     window._adminRoleDisabled=true;
     toggleAdminRole();
-    if(window._adminRoleDisabled!==false)errors.push('admin-inactif');
-    toggleAdminRole();
+    if(window._adminRoleDisabled!==true)errors.push('admin-active-sans-code');
     window._superAdminDisabled=true;
     toggleSuperAdminRole();
-    if(window._superAdminDisabled!==false)errors.push('superadmin-inactif');
-    toggleSuperAdminRole();
+    if(window._superAdminDisabled!==true)errors.push('superadmin-active-sans-code');
   }catch(error){errors.push('pouvoirs:'+String(error&&error.message||error));}
   try{
     showAstrTab('planning',document.getElementById('astr-btn-planning'));
