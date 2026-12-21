@@ -9,6 +9,25 @@ let WEEKEND_FORECAST_BUSY=false;
 function weekendForecastScope(year){
   return year===2027&&!!CU&&WEEKEND_FORECAST_SETTINGS[CURRENT_CASERNE_ID]===true;
 }
+function rAstrWeekend(){
+  const body=document.getElementById('astr-weekend-body');
+  if(!body)return;
+  if(!WEEKEND_FORECAST_SETTINGS._at)weekendForecastSettingsLoad();
+  weekendForecastLoad(2027);
+  body.innerHTML=weekendForecastPanel(2027)
+    ||'<p>La planification prévisionnelle des week-ends n’est pas activée pour cette caserne.</p>';
+}
+function weekendForecastRefreshViews(year){
+  const root=document.getElementById('weekend-forecast-panel');
+  if(root&&root.contains(document.activeElement))return;
+  if(year===2027&&document.getElementById('tab-astreintes')?.classList.contains('active')
+    &&document.getElementById('astr-weekend')?.style.display!=='none')rAstrWeekend();
+  const annual=document.getElementById('cal-annuel');
+  const body=document.getElementById('astr-garde-body');
+  if(gardeAnnee===year&&annual?.style.display!=='none'
+    &&document.getElementById('tab-calendrier')?.classList.contains('active')
+    &&body&&!body.contains(document.activeElement))rAstrGarde();
+}
 function weekendForecastSettingsLoad(force){
   if(WEEKEND_FORECAST_SETTINGS_LOADING||!force&&WEEKEND_FORECAST_SETTINGS._at
     &&Date.now()-WEEKEND_FORECAST_SETTINGS._at<60000)return;
@@ -25,9 +44,8 @@ function weekendForecastSettingsLoad(force){
         const station=OP_CASERNES().find(item=>item.id===node.dataset.weekendStationControl);
         if(station)node.innerHTML=weekendForecastStationControl(station);
       });
-      const root=document.getElementById('weekend-forecast-panel');
-      if(gardeAnnee===2027&&document.getElementById('astr-garde-body')
-        &&!(root&&root.contains(document.activeElement)))rAstrGarde();
+      applyNavRights();
+      weekendForecastRefreshViews(2027);
     });
 }
 function weekendForecastStationControl(station){
@@ -49,7 +67,10 @@ async function weekendForecastSetStation(station,enabled,input){
     const node=input.closest('[data-weekend-station-control]');
     const info=OP_CASERNES().find(item=>item.id===station);
     if(node&&info)node.innerHTML=weekendForecastStationControl(info);
-    if(station===CURRENT_CASERNE_ID&&document.getElementById('astr-garde-body'))rAstrGarde();
+    if(station===CURRENT_CASERNE_ID){
+      applyNavRights();
+      weekendForecastRefreshViews(2027);
+    }
     showToast('Réglage du week-end enregistré.','success');
   }catch(error){
     input.checked=!enabled;input.disabled=false;
@@ -132,9 +153,7 @@ function weekendForecastLoad(year,force){
   }).finally(function(){
     delete WEEKEND_FORECAST_LOADING[key];
     // Ne jamais effacer une sélection ou un motif que l'utilisateur est en train de saisir.
-    const root=document.getElementById('weekend-forecast-panel');
-    if(CURRENT_CASERNE_ID===station&&gardeAnnee===year&&document.getElementById('astr-garde-body')
-      &&!(root&&root.contains(document.activeElement)))rAstrGarde();
+    if(CURRENT_CASERNE_ID===station)weekendForecastRefreshViews(year);
   });
 }
 function weekendForecastDirectLocked(date,wk){

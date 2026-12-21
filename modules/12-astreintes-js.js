@@ -285,6 +285,7 @@ function isAstreinteTelephoneDesktopAllowed(){
 }
 function rAstreintes(){
   if(typeof agaiStationOptionsLoad==='function')agaiStationOptionsLoad();
+  if(typeof weekendForecastSettingsLoad==='function')weekendForecastSettingsLoad();
   applyNavRights();
   const btnTel=document.getElementById('astr-btn-tel');
   if(btnTel)btnTel.style.display=isChefOuAdjoint()&&isAstreinteTelephoneDesktopAllowed()?'':'none';
@@ -304,6 +305,10 @@ function showAstrTab(sub,btn){
     sub='planning';
     btn=document.getElementById('astr-btn-planning');
   }
+  if(sub==='weekend'&&!(typeof weekendForecastScope==='function'&&weekendForecastScope(2027))){
+    sub='planning';
+    btn=document.getElementById('astr-btn-planning');
+  }
   if(sub==='tel'&&!isAstreinteTelephoneDesktopAllowed()){
     showToast('L\u2019astreinte t\u00e9l\u00e9phonique est disponible uniquement sur un ordinateur.','warn');
     sub='planning';
@@ -314,7 +319,7 @@ function showAstrTab(sub,btn){
   }
   document.querySelectorAll('#astr-subtabs .subtab-btn').forEach(b=>b.classList.remove('active'));
   if(btn)btn.classList.add('active');
-  ['planning','dispo','piquets','equipes','garde','tel'].forEach(s=>{
+  ['planning','dispo','piquets','equipes','weekend','tel'].forEach(s=>{
     const el=document.getElementById('astr-'+s);
     if(el)el.style.display=s===sub?'':'none';
   });
@@ -322,7 +327,7 @@ function showAstrTab(sub,btn){
   if(sub==='dispo')rAstrDispo();
   if(sub==='piquets'){astrPiquetWeek=0;rAstrPiquets();}
   if(sub==='equipes'){rAstrEquipes();loadTeamAudit();}
-  if(sub==='garde')rAstrGarde();
+  if(sub==='weekend')rAstrWeekend();
   if(sub==='tel')rAstrTel();
 }
 

@@ -1162,8 +1162,9 @@ function findActiveDuplicateIntervention(nature,address,commune,excludeId){
 }
 function mkTL(s,h,who){return {s,h,who};}
 function hasFormationRight(){
-  // La consultation du calendrier FMPA est ouverte à tout personnel connecté.
-  return !!CU;
+  // Le calendrier commun est dans son propre menu, ouvert à tout personnel.
+  return !!CU&&(hasFormationManageRight()
+    ||['responsable_formation','superadmin'].includes(CU.appRole));
 }
 function hasFormationManageRight(){
   if(!CU)return false;
@@ -1256,10 +1257,17 @@ function applyNavRights(){
     if(!isAdminModeActive()&&equipesBtn.classList.contains('active'))
       showAstrTab('planning',document.getElementById('astr-btn-planning'));
   }
-  const gardeBtn=document.getElementById('astr-btn-garde');
-  if(gardeBtn)gardeBtn.style.display=''; // consultation annuelle pour tout le personnel
+  const weekendBtn=document.getElementById('astr-btn-weekend');
+  if(weekendBtn){
+    const enabled=typeof weekendForecastScope==='function'&&weekendForecastScope(2027);
+    weekendBtn.style.display=enabled?'':'none';
+    if(!enabled&&weekendBtn.classList.contains('active'))
+      showAstrTab('planning',document.getElementById('astr-btn-planning'));
+  }
   const navGlobal=document.getElementById('nav-global');
   if(navGlobal)navGlobal.classList.toggle('hidden',!isSuperAdmin());
+  const navCalendrier=document.getElementById('nav-calendrier');
+  if(navCalendrier)navCalendrier.classList.toggle('hidden',!CU);
   const navFormation=document.getElementById('nav-formation');
   if(navFormation)navFormation.classList.toggle('hidden',!hasFormationRight());
   const roleToggle=document.getElementById('nav-role-toggle');

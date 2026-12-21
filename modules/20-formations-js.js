@@ -11,30 +11,31 @@ function rFormation() {
     const button=document.getElementById('form-btn-'+tab);
     if(button)button.style.display=canManage?'':'none';
   });
-  // Conserver le sous-onglet actif si possible, sinon calendrier par défaut.
+  // Le calendrier partagé a son propre menu ; ne laisser ici que les suivis.
+  const fallback=canManage?'fmpa':'repertoire';
+  const fallbackBtn=document.getElementById('form-btn-'+fallback);
   const activeBtn=document.querySelector('#form-subtabs .btn.pr');
   if(activeBtn){
     const m=activeBtn.getAttribute('onclick').match(/'([^']+)'/);
     if(m){
-      const selected=m[1],allowed=selected==='calendrier'||selected==='repertoire'&&canRead||canManage;
-      return showFormTab(allowed?selected:'calendrier',allowed?activeBtn:document.getElementById('form-btn-calendrier'));
+      const selected=m[1],allowed=selected==='repertoire'?canRead:canManage;
+      return showFormTab(allowed?selected:fallback,allowed?activeBtn:fallbackBtn);
     }
   }
-  showFormTab('calendrier', document.getElementById('form-btn-calendrier'));
+  showFormTab(fallback,fallbackBtn);
 }
 
 function showFormTab(tab, btn) {
+  if(!['fmpa','stagiaires','formateurs','repertoire'].includes(tab))return;
   if(tab==='repertoire'&&!(CU&&['responsable_formation','superadmin'].includes(CU.appRole)))return;
-  if(!['calendrier','repertoire'].includes(tab)&&!hasFormationManageRight())return;
+  if(tab!=='repertoire'&&!hasFormationManageRight())return;
   document.querySelectorAll('#form-subtabs .btn').forEach(b => b.classList.remove('pr'));
   if (btn) btn.classList.add('pr');
-  document.getElementById('form-tab-calendrier').style.display = tab === 'calendrier' ? '' : 'none';
   document.getElementById('form-tab-fmpa').style.display = tab === 'fmpa' ? '' : 'none';
   document.getElementById('form-tab-stagiaires').style.display = tab === 'stagiaires' ? '' : 'none';
   document.getElementById('form-tab-formateurs').style.display = tab === 'formateurs' ? '' : 'none';
   document.getElementById('form-tab-repertoire').style.display = tab === 'repertoire' ? '' : 'none';
-  if (tab === 'calendrier') rFmpaPlan();
-  else if (tab === 'fmpa') rFmpaInit();
+  if (tab === 'fmpa') rFmpaInit();
   else if (tab === 'stagiaires') rFormStagiaires();
   else if (tab === 'formateurs') rFormFormateurs();
   else if (tab === 'repertoire') refreshEtatMajorTrainers();
