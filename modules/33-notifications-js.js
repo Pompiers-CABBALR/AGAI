@@ -12,8 +12,20 @@ const AGAI_NOTIFICATION_TYPES=[
   ['astreinte_change_requested','Demande de changement de disponibilité'],
   ['renfort_requested','Demande de renfort'],
   ['relief_requested','Demande de relève'],
-  ['pending_threshold','Seuil d’interventions en attente']
+  ['pending_threshold','Seuil d’interventions en attente'],
+  ['dispo_reminder','Rappel de saisie des disponibilités'],
+  ['week_validation_reminder','Rappel de validation de la semaine'],
+  ['piquet_validation_reminder','Rappel de validation des piquets'],
+  ['fmpa_reminder','Rappel FMPA de la caserne'],
+  ['inter_uti_reminder','Rappel manœuvre inter-UTI'],
+  ['sainte_barbe_reminder','Rappel Sainte-Barbe communautaire'],
+  ['common_event_reminder','Rappel événement commun']
 ];
+const AGAI_REMINDER_TYPES=new Set([
+  'dispo_reminder','week_validation_reminder','piquet_validation_reminder',
+  'fmpa_reminder','inter_uti_reminder','sainte_barbe_reminder',
+  'common_event_reminder'
+]);
 const AGAI_NOTIFICATION_ROLES=[
   ['personnel','Tout le personnel'],['administrateur_caserne','Administrateurs'],
   ['chef_centre','Chefs de centre'],['adjoint_chef_centre','Adjoints'],
@@ -32,7 +44,7 @@ let AGAI_NOTIFICATION_SW=null;
 function agaiNotificationWorker(){
   if(AGAI_NOTIFICATION_SW)return AGAI_NOTIFICATION_SW;
   if(typeof navigator==='undefined'||!('serviceWorker' in navigator))return Promise.resolve(null);
-  AGAI_NOTIFICATION_SW=navigator.serviceWorker.register('agai-push-sw.js?v=V202612_0037',{scope:'/AGAI/'})
+  AGAI_NOTIFICATION_SW=navigator.serviceWorker.register('agai-push-sw.js?v=V202612_0038',{scope:'/AGAI/'})
     .catch(function(){return null;});
   return AGAI_NOTIFICATION_SW;
 }
@@ -51,6 +63,18 @@ async function agaiNotificationCall(action,data){
 function agaiNotificationLabel(type){
   return (AGAI_NOTIFICATION_TYPES.find(function(item){return item[0]===type;})||[type,type])[1];
 }
+function agaiNotificationDetail(event){
+  if(!event||!AGAI_REMINDER_TYPES.has(event.event_type))return '';
+  const details=event.details||{};
+  const date=String(details.subject_date||'');
+  const formatted=/^\d{4}-\d{2}-\d{2}$/.test(date)
+    ?new Date(date+'T12:00:00Z').toLocaleDateString('fr-FR'):'';
+  if(event.event_type==='common_event_reminder')
+    return [String(details.title||'').slice(0,120),formatted].filter(Boolean).join(' · ');
+  if(['fmpa_reminder','inter_uti_reminder','sainte_barbe_reminder'].includes(event.event_type))
+    return formatted?'Date : '+formatted:'';
+  return formatted?'Échéance : '+formatted:'';
+}
 function agaiNotificationStationRows(){
   return (typeof sortedCasernesForDisplay==='function'?sortedCasernesForDisplay(CASERNES):CASERNES)
     .filter(function(station){return station&&/^CIS[0-9]{2,}$/.test(station.id);});
@@ -58,7 +82,9 @@ function agaiNotificationStationRows(){
 function agaiNotificationRule(station,type){
   return AGAI_NOTIFICATION_CONFIG?.rules?.find(function(row){
     return row.caserne_id===station&&row.event_type===type;
-  })||{enabled:false,role_codes:[],recipient_ids:[]};
+  })||{enabled:false,mandatory:false,role_codes:AGAI_REMINDER_TYPES.has(type)
+    ?(['week_validation_reminder','piquet_validation_reminder'].includes(type)
+      ?['responsable_equipe']:['personnel']):[],recipient_ids:[]};
 }
 function agaiNotificationsConfigRender(){
   const target=document.getElementById('agai-notifications-config');
@@ -97,6 +123,8 @@ function agaiNotificationsConfigRender(){
         +'<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:4px;margin:8px 0">'
         +AGAI_NOTIFICATION_ROLES.map(function(role){return '<label style="font-size:11px"><input type="checkbox" data-notif-role="'+type[0]+'" value="'+role[0]+'" '
           +(roles.has(role[0])?'checked':'')+'> '+escHtml(role[1])+'</label>';}).join('')+'</div>'
+        +(AGAI_REMINDER_TYPES.has(type[0])?'<label style="display:block;font-size:11px;margin:6px 0"><input type="checkbox" data-notif-mandatory="'+type[0]+'" '
+          +(rule.mandatory?'checked':'')+'> Obligatoire dans AGAI : l’agent ne peut pas suspendre ce rappel dans ses préférences</label>':'')
         +'<details><summary style="font-size:11px;cursor:pointer">Ajouter des personnes précises</summary>'
         +'<div style="max-height:150px;overflow:auto">'+accounts.map(function(account){return '<label style="display:block;font-size:11px;padding:3px"><input type="checkbox" data-notif-user="'+type[0]+'" value="'
           +escHtml(account.auth_user_id)+'" '+(recipients.has(account.auth_user_id)?'checked':'')+'> '+escHtml(account.login)+'</label>';}).join('')+'</div></details></div>';
@@ -135,6 +163,7 @@ async function agaiNotificationsConfigSave(){
   }
   const rows=AGAI_NOTIFICATION_TYPES.map(function(type){return {
     type:type[0],enabled:!!document.querySelector('[data-notif-type="'+type[0]+'"]:checked'),
+    mandatory:AGAI_REMINDER_TYPES.has(type[0])&&!!document.querySelector('[data-notif-mandatory="'+type[0]+'"]:checked'),
     roles:agaiNotificationChecked('notif-role',type[0]),
     recipients:agaiNotificationChecked('notif-user',type[0])
   };});
@@ -153,6 +182,8 @@ async function agaiNotificationsConfigSave(){
       await fmpaPlanRequest('rpc/agai_notification_rule_set',{
         p_station:station,p_type:row.type,p_enabled:row.enabled,
         p_roles:row.roles,p_recipients:row.recipients});
+      if(AGAI_REMINDER_TYPES.has(row.type))await fmpaPlanRequest('rpc/agai_notification_mandatory_set',{
+        p_station:station,p_type:row.type,p_mandatory:row.mandatory});
       saved++;
     }
     if(enabled)await fmpaPlanRequest('rpc/agai_station_option_set',{
@@ -211,18 +242,21 @@ async function agaiNotificationProfileLoad(){
     AGAI_NOTIFICATION_PROFILE_LOGIN=login;
     const pref=data.preference||{};
     const eligible=new Set(data.available||[]);
+    const mandatory=new Set(data.mandatory||[]);
     const until=pref.mute_until&&Date.parse(pref.mute_until)>Date.now()
       ?new Date(pref.mute_until).toLocaleDateString('fr-FR'):'';
     panel.innerHTML='<p style="font-size:12px;color:#475569">'+(data.stationEnabled?'Notifications autorisées dans votre caserne.':'Notifications non activées pour votre caserne.')
-      +' Chaque appareil doit aussi être inscrit. Vous pouvez les mettre en pause pendant vos vacances ; elles reprendront automatiquement à la date choisie.</p>'
+      +' Chaque appareil doit aussi être inscrit. Vous pouvez mettre les alertes facultatives en pause pendant vos vacances ; les rappels obligatoires restent dans AGAI. Les alertes système dépendent toujours des autorisations du téléphone ou du navigateur.</p>'
       +'<div style="font-size:12px;margin:8px 0"><strong>Types que vous pouvez recevoir :</strong> '
       +(eligible.size?AGAI_NOTIFICATION_TYPES.filter(function(type){return eligible.has(type[0]);}).map(function(type){return escHtml(type[1]);}).join(' · '):'Aucun actuellement')+'</div>'
-      +'<label style="display:block;font-size:12px"><input type="checkbox" id="agai-notif-me-enabled" '+(pref.enabled!==false?'checked':'')+'> Autoriser mes notifications</label>'
+      +(mandatory.size?'<div style="font-size:12px;color:#92400E;margin:8px 0"><strong>Rappels obligatoires :</strong> '
+        +AGAI_NOTIFICATION_TYPES.filter(function(type){return mandatory.has(type[0]);}).map(function(type){return escHtml(type[1]);}).join(' · ')+'</div>':'')
+      +'<label style="display:block;font-size:12px"><input type="checkbox" id="agai-notif-me-enabled" '+(pref.enabled!==false?'checked':'')+'> Autoriser mes notifications facultatives</label>'
       +'<label class="fgl" for="agai-notif-me-until" style="margin-top:9px">Suspendre pendant mes vacances jusqu’au soir du</label>'
       +'<input class="fi" type="date" id="agai-notif-me-until" style="max-width:230px" value="'+(until?new Date(pref.mute_until).toISOString().slice(0,10):'')+'">'
       +(until?'<div style="font-size:11px;color:#92400E">Suspendues jusqu’au '+escHtml(until)+' inclus.</div>':'')
       +'<div style="margin:10px 0;font-size:12px"><strong>Couper seulement certains types :</strong><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:4px;margin-top:6px">'
-      +AGAI_NOTIFICATION_TYPES.filter(function(type){return eligible.has(type[0]);}).map(function(type){return '<label><input type="checkbox" data-notif-mute="'+type[0]+'" '
+      +AGAI_NOTIFICATION_TYPES.filter(function(type){return eligible.has(type[0])&&!mandatory.has(type[0]);}).map(function(type){return '<label><input type="checkbox" data-notif-mute="'+type[0]+'" '
         +(pref.muted_types?.includes(type[0])?'checked':'')+'> '+escHtml(type[1])+'</label>';}).join('')+'</div></div>'
       +'<button type="button" class="btn pr sm" onclick="agaiNotificationProfileSave()">Enregistrer mon choix</button>'
       +'<div style="border-top:1px solid #E2E8F0;margin-top:13px;padding-top:10px"><strong style="font-size:12px">Cet appareil</strong>'
@@ -324,6 +358,7 @@ async function agaiNotificationsInboxLoad(){
       ?'<button type="button" class="btn sm" onclick="agaiNotificationsMarkRead()">Tout marquer comme lu</button>'
         +(data.inbox||[]).map(function(row){return '<div style="border-bottom:1px solid #E2E8F0;padding:9px 0;font-size:12px;'+(!row.read_at?'font-weight:700;':'')+'">'
           +escHtml(agaiNotificationLabel(row.event?.event_type))+' · '+escHtml(CASERNES.find(function(item){return item.id===row.event?.caserne_id;})?.nom||'Caserne')
+          +(agaiNotificationDetail(row.event)?' · '+escHtml(agaiNotificationDetail(row.event)):'')
           +' · '+escHtml(new Date(row.created_at).toLocaleString('fr-FR'))+(row.read_at?'':' · Non lue')+'</div>';}).join('')
       :'<p style="font-size:12px;color:#64748b">Aucune notification reçue.</p>';
   }catch(error){const target=document.getElementById('agai-notifications-inbox');if(target)target.textContent=error.message||'Boîte indisponible.';}

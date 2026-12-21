@@ -20,7 +20,7 @@ function gardeCalendarLoad(year){
       +'&session_date=lte.'+year+'-12-31&status=eq.confirmed'
       +'&select=caserne_id,session_date,start_time,end_time'),
     fmpaPlanRequest('agai_shared_calendar_events?event_date=gte.'+year+'-01-01'
-      +'&event_date=lte.'+year+'-12-31&select=event_kind,event_date')
+      +'&event_date=lte.'+year+'-12-31&select=event_kind,event_date,title,event_time,lieu')
   ]).then(([dates,events])=>{
     GARDE_CALENDAR_CACHE[year]={dates,events,at:Date.now()};
   }).catch(()=>{
@@ -41,7 +41,11 @@ function showCalendarTab(sub,btn){
   document.getElementById('cal-annuel').style.display=sub==='annuel'?'':'none';
   document.getElementById('cal-fmpa').style.display=sub==='fmpa'?'':'none';
   if(sub==='annuel')rAstrGarde();
-  else rFmpaPlan();
+  else {
+    rFmpaPlan();
+    if(typeof agaiReminderSettingsOpenCalendar==='function')
+      agaiReminderSettingsOpenCalendar();
+  }
 }
 function rCalendrier(){
   const fmpa=document.getElementById('cal-btn-fmpa');
@@ -60,7 +64,10 @@ function gardeCalendarDayInfo(date){
     ?String(item.start_time).slice(0,5)+'–'+String(item.end_time).slice(0,5)
     :'horaires à préciser';
   const labels=events.map(item=>item.event_kind==='inter_uti'
-    ?'Manœuvre inter-UTI':'Sainte-Barbe communautaire');
+    ?'Manœuvre inter-UTI':item.event_kind==='sainte_barbe'
+      ?'Sainte-Barbe communautaire':(item.title||'Événement commun')
+        +(item.event_time?' · '+String(item.event_time).slice(0,5):'')
+        +(item.lieu?' · '+item.lieu:''));
   const summary=own.map(item=>'🎓 FMPA de votre caserne · '+time(item))
     .concat(labels).concat(other.length?['FMPA · '+other.length+' autre(s) caserne(s)']:[]);
   return {html:'<span class="annual-duty-fmpa-row" aria-hidden="true">'

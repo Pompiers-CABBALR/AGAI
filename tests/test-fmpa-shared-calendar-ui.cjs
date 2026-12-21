@@ -92,4 +92,27 @@ for(const file of ['modules/30-fmpa-plan-js.js','app.js']){
     assert.doesNotMatch(root.innerHTML,/fmpa-shared-new-inter_uti/);
     assert.match(root.innerHTML,/fmpa-shared-new-sainte_barbe/);
   });
+  test(`${file}: un événement commun accepte un titre et une date, puis une heure et un lieu`,()=>{
+    const root={innerHTML:''};
+    const context={Date,Intl,CU:{l:'agent',appRole:'chef_corps',caserneId:'EMAJ'},
+      CURRENT_CASERNE_ID:'EMAJ',CASERNES:[],document:{getElementById:id=>id==='fmpa-plan-root'?root:null},
+      sortedCasernesForDisplay:items=>items,isSuperAdmin:()=>false,escHtml:escape,
+      showToast:()=>{}};
+    vm.createContext(context);
+    vm.runInContext(moduleSource,context);
+    vm.runInContext(`FMPA_PLAN_YEAR=2027;FMPA_PLAN_EVENTS=[{
+      id:'33333333-3333-4333-8333-333333333333',event_kind:'common',
+      title:'Réunion des centres',event_date:'2027-03-16',event_time:null,
+      lieu:'',updated_at:'2026-12-21T09:00:00Z'}];`,context);
+    context.fmpaPlanRender();
+    assert.match(root.innerHTML,/Ajouter un événement commun/);
+    assert.match(root.innerHTML,/fmpa-custom-new-title/);
+    assert.match(root.innerHTML,/Heure et lieu pourront être ajoutés ensuite/);
+    assert.match(root.innerHTML,/fmpa-shared-time-33333333-3333-4333-8333-333333333333/);
+    assert.match(root.innerHTML,/fmpa-shared-place-33333333-3333-4333-8333-333333333333/);
+    context.CU.appRole='personnel';context.fmpaPlanRender();
+    assert.match(root.innerHTML,/Réunion des centres/);
+    assert.doesNotMatch(root.innerHTML,/fmpa-custom-new-title/);
+    assert.doesNotMatch(root.innerHTML,/fmpa-shared-time-33333333/);
+  });
 }
