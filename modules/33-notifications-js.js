@@ -44,7 +44,7 @@ let AGAI_NOTIFICATION_SW=null;
 function agaiNotificationWorker(){
   if(AGAI_NOTIFICATION_SW)return AGAI_NOTIFICATION_SW;
   if(typeof navigator==='undefined'||!('serviceWorker' in navigator))return Promise.resolve(null);
-  AGAI_NOTIFICATION_SW=navigator.serviceWorker.register('agai-push-sw.js?v=V202612_0038',{scope:'/AGAI/'})
+  AGAI_NOTIFICATION_SW=navigator.serviceWorker.register('agai-push-sw.js?v=V202612_0039',{scope:'/AGAI/'})
     .catch(function(){return null;});
   return AGAI_NOTIFICATION_SW;
 }
@@ -77,7 +77,7 @@ function agaiNotificationDetail(event){
 }
 function agaiNotificationStationRows(){
   return (typeof sortedCasernesForDisplay==='function'?sortedCasernesForDisplay(CASERNES):CASERNES)
-    .filter(function(station){return station&&/^CIS[0-9]{2,}$/.test(station.id);});
+    .filter(function(station){return station&&(station.id==='EMAJ'||/^CIS[0-9]{2,}$/.test(station.id));});
 }
 function agaiNotificationRule(station,type){
   return AGAI_NOTIFICATION_CONFIG?.rules?.find(function(row){
@@ -93,6 +93,12 @@ function agaiNotificationsConfigRender(){
   if(!stations.some(function(station){return station.id===AGAI_NOTIFICATION_STATION;}))
     AGAI_NOTIFICATION_STATION=stations[0]?.id||'';
   const station=AGAI_NOTIFICATION_STATION;
+  const emSection=station==='EMAJ';
+  const types=emSection?AGAI_NOTIFICATION_TYPES.filter(function(type){return [
+    'intervention_pending','pilp_pending','intervention_started','pilp_started',
+    'intervention_review'].includes(type[0]);}):AGAI_NOTIFICATION_TYPES;
+  const roleChoices=emSection?AGAI_NOTIFICATION_ROLES.filter(function(role){return [
+    'chef_corps','responsable_formation','superadmin'].includes(role[0]);}):AGAI_NOTIFICATION_ROLES;
   const setting=AGAI_NOTIFICATION_CONFIG.stations?.find(function(row){return row.caserne_id===station;})||{};
   const accounts=(AGAI_NOTIFICATION_CONFIG.accounts||[]).filter(function(row){return row.caserne_id===station;});
   target.innerHTML='<div class="panel"><div class="panel-title">🔔 Notifications réelles · toutes les casernes</div>'
@@ -100,7 +106,10 @@ function agaiNotificationsConfigRender(){
     +'<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:7px">'
     +stations.map(function(item){
       const option=AGAI_NOTIFICATION_CONFIG.stations?.find(function(row){return row.caserne_id===item.id;})||{};
-      const active=AGAI_NOTIFICATION_TYPES.filter(function(type){return agaiNotificationRule(item.id,type[0]).enabled;}).length;
+      const active=(item.id==='EMAJ'?AGAI_NOTIFICATION_TYPES.filter(function(type){return [
+        'intervention_pending','pilp_pending','intervention_started','pilp_started',
+        'intervention_review'].includes(type[0]);}):AGAI_NOTIFICATION_TYPES)
+        .filter(function(type){return agaiNotificationRule(item.id,type[0]).enabled;}).length;
       return '<button type="button" class="btn sm" style="text-align:left;border-color:'+(item.id===station?'#C0392B':'#CBD5E1')+'" onclick="agaiNotificationSelectStation(\''+item.id+'\')"><strong>'
         +escHtml(item.nom)+'</strong><br><span style="font-size:11px;color:'+(option.notifications_enabled?'#166534':'#92400E')+'">'
         +(option.notifications_enabled?'Activées':'Désactivées')+' · '+active+' catégorie(s) configurée(s)</span></button>';
@@ -109,33 +118,33 @@ function agaiNotificationsConfigRender(){
     +'<h3 style="font-size:15px;margin:0 0 8px">'+escHtml(stations.find(function(item){return item.id===station;})?.nom||station)+'</h3>'
     +'<label style="display:block;font-size:13px;font-weight:700"><input type="checkbox" id="agai-notif-station-enabled" '
     +(setting.notifications_enabled?'checked':'')+'> Autoriser les notifications pour cette caserne</label>'
-    +'<div style="font-size:12px;margin:10px 0;padding:9px;border:1px solid #E2E8F0;border-radius:8px">'
+    +(emSection?'':'<div style="font-size:12px;margin:10px 0;padding:9px;border:1px solid #E2E8F0;border-radius:8px">'
     +'<label><input type="checkbox" id="agai-notif-threshold-enabled" '+(setting.alert_threshold_enabled?'checked':'')+'> Alerter lorsque les interventions en attente atteignent un seuil</label>'
     +'<div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:7px">'
     +'<label>Premier seuil <input class="fi" type="number" id="agai-notif-threshold-start" min="1" max="100" value="'+Number(setting.alert_start||10)+'" style="width:75px"></label>'
-    +'<label>Puis tous les <input class="fi" type="number" id="agai-notif-threshold-step" min="1" max="50" value="'+Number(setting.alert_step||5)+'" style="width:75px"></label></div></div>'
+    +'<label>Puis tous les <input class="fi" type="number" id="agai-notif-threshold-step" min="1" max="50" value="'+Number(setting.alert_step||5)+'" style="width:75px"></label></div></div>')
     +'<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:10px;margin-top:12px">'
-    +AGAI_NOTIFICATION_TYPES.map(function(type){
+    +types.map(function(type){
       const rule=agaiNotificationRule(station,type[0]);
       const roles=new Set(rule.role_codes||[]),recipients=new Set(rule.recipient_ids||[]);
       return '<div style="border:1px solid #E2E8F0;border-radius:9px;padding:10px">'
         +'<label style="font-size:12px;font-weight:700"><input type="checkbox" data-notif-type="'+type[0]+'" '+(rule.enabled?'checked':'')+'> '+escHtml(type[1])+'</label>'
         +'<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:4px;margin:8px 0">'
-        +AGAI_NOTIFICATION_ROLES.map(function(role){return '<label style="font-size:11px"><input type="checkbox" data-notif-role="'+type[0]+'" value="'+role[0]+'" '
+        +roleChoices.map(function(role){return '<label style="font-size:11px"><input type="checkbox" data-notif-role="'+type[0]+'" value="'+role[0]+'" '
           +(roles.has(role[0])?'checked':'')+'> '+escHtml(role[1])+'</label>';}).join('')+'</div>'
         +(AGAI_REMINDER_TYPES.has(type[0])?'<label style="display:block;font-size:11px;margin:6px 0"><input type="checkbox" data-notif-mandatory="'+type[0]+'" '
           +(rule.mandatory?'checked':'')+'> Obligatoire dans AGAI : l’agent ne peut pas suspendre ce rappel dans ses préférences</label>':'')
-        +'<details><summary style="font-size:11px;cursor:pointer">Ajouter des personnes précises</summary>'
+        +(emSection?'':'<details><summary style="font-size:11px;cursor:pointer">Ajouter des personnes précises</summary>'
         +'<div style="max-height:150px;overflow:auto">'+accounts.map(function(account){return '<label style="display:block;font-size:11px;padding:3px"><input type="checkbox" data-notif-user="'+type[0]+'" value="'
-          +escHtml(account.auth_user_id)+'" '+(recipients.has(account.auth_user_id)?'checked':'')+'> '+escHtml(account.login)+'</label>';}).join('')+'</div></details></div>';
+          +escHtml(account.auth_user_id)+'" '+(recipients.has(account.auth_user_id)?'checked':'')+'> '+escHtml(account.login)+'</label>';}).join('')+'</div></details>')+'</div>';
     }).join('')+'</div>'
     +'<div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:14px"><button type="button" class="btn pr" id="agai-notif-save" '
     +(AGAI_NOTIFICATION_SAVING?'disabled':'')+' onclick="agaiNotificationsConfigSave()">Enregistrer pour cette caserne</button>'
-    +'<button type="button" class="btn" onclick="agaiNotificationsCopyRoles()">Copier les catégories et rôles aux autres casernes</button></div>'
+    +(emSection?'':'<button type="button" class="btn" onclick="agaiNotificationsCopyRoles()">Copier les catégories et rôles aux autres casernes</button>')+'</div>'
     +'<div id="agai-notif-config-message" role="status" style="font-size:12px;margin-top:7px"></div></section></div>';
 }
 function agaiNotificationSelectStation(station){
-  if(!/^CIS[0-9]{2,}$/.test(station))return;
+  if(station!=='EMAJ'&&!/^CIS[0-9]{2,}$/.test(station))return;
   AGAI_NOTIFICATION_STATION=station;agaiNotificationsConfigRender();
 }
 async function agaiNotificationsConfigLoad(){
@@ -161,7 +170,10 @@ async function agaiNotificationsConfigSave(){
   if(threshold&&(!Number.isInteger(start)||start<1||start>100||!Number.isInteger(step)||step<1||step>50)){
     showToast('Seuils invalides.','warn');return;
   }
-  const rows=AGAI_NOTIFICATION_TYPES.map(function(type){return {
+  const types=station==='EMAJ'?AGAI_NOTIFICATION_TYPES.filter(function(type){return [
+    'intervention_pending','pilp_pending','intervention_started','pilp_started',
+    'intervention_review'].includes(type[0]);}):AGAI_NOTIFICATION_TYPES;
+  const rows=types.map(function(type){return {
     type:type[0],enabled:!!document.querySelector('[data-notif-type="'+type[0]+'"]:checked'),
     mandatory:AGAI_REMINDER_TYPES.has(type[0])&&!!document.querySelector('[data-notif-mandatory="'+type[0]+'"]:checked'),
     roles:agaiNotificationChecked('notif-role',type[0]),
@@ -172,6 +184,14 @@ async function agaiNotificationsConfigSave(){
   const message=document.getElementById('agai-notif-config-message');if(message)message.textContent='Enregistrement…';
   let saved=0;
   try{
+    if(station==='EMAJ'){
+      await fmpaPlanRequest('rpc/agai_emaj_notification_set',{
+        p_enabled:enabled,p_rules:rows.map(function(row){return {
+          type:row.type,enabled:row.enabled,roles:row.roles};})});
+      await agaiNotificationsConfigLoad();
+      showToast('Notifications de l’État-Major enregistrées.','success');
+      return;
+    }
     // Couper d'abord la caserne si demandé ; l'activation n'arrive qu'après
     // la réussite de toutes les règles.
     if(!enabled||!threshold)await fmpaPlanRequest('rpc/agai_station_option_set',{
@@ -203,10 +223,11 @@ async function agaiNotificationsConfigSave(){
 function agaiNotificationsCopyRoles(){
   if(!isSuperAdmin()||!AGAI_NOTIFICATION_CONFIG)return;
   const source=AGAI_NOTIFICATION_STATION;
+  if(source==='EMAJ')return;
   confirmModal('Copier les catégories et les rôles de '+escHtml(CASERNES.find(function(item){return item.id===source;})?.nom||source)
     +' aux autres casernes ? Les personnes choisies individuellement ne sont pas copiées. Les autres casernes resteront désactivées tant que vous ne les activerez pas.',
     async function(){
-      const stations=agaiNotificationStationRows().filter(function(row){return row.id!==source;});
+      const stations=agaiNotificationStationRows().filter(function(row){return row.id!==source&&row.id!=='EMAJ';});
       let completed=0;
       try{
         for(const station of stations){

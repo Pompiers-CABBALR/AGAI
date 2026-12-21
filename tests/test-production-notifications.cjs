@@ -73,6 +73,17 @@ test('les filtres de sécurité et les rôles sont calculés avant tout envoi',a
   assert.equal(receive({fonction:'Équipier',rights:['Tireur PILP']},undefined,{active:true},new Set(),pilpRule),true);
   assert.equal(receive({fonction:'Équipier',rights:['Tireur PILP']},undefined,{active:true},new Set(['agent']),pilpRule),false);
   assert.equal(receive({fonction:'Équipier',rights:['Interventions']},undefined,{active:true},new Set(),pilpRule),false);
+  const formationLink={login:'formation',auth_user_id:'00000000-0000-0000-0000-000000000002',
+    caserne_id:'CIS05',app_role:'responsable_formation'};
+  assert.equal(mod.recipientAllowed(formationLink,{fonction:'Responsable formation'},undefined,
+    {active:true},new Set(),{role_codes:['responsable_formation'],recipient_ids:[]},
+    new Set(),'',now,'EMAJ'),true);
+  assert.equal(mod.recipientAllowed(formationLink,{fonction:'Responsable formation'},undefined,
+    {active:true},new Set(),{role_codes:['personnel'],recipient_ids:[]},
+    new Set(),'',now,'EMAJ'),false);
+  assert.equal(mod.recipientAllowed(formationLink,{fonction:'Responsable formation'},undefined,
+    {active:true},new Set(['formation']),{role_codes:['responsable_formation'],recipient_ids:[]},
+    new Set(),'',now,'EMAJ'),false);
   assert.equal(mod.preferenceAllows({enabled:true,muted_types:[],mute_until:'2026-12-31T23:59:59Z'},'intervention_pending',now),false);
   assert.equal(mod.preferenceAllows({enabled:true,muted_types:['intervention_pending']},'intervention_pending',now),false);
   assert.equal(mod.preferenceAllows({enabled:false},'intervention_pending',now),false);

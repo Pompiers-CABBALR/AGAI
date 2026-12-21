@@ -3,6 +3,11 @@
 // VUES GLOBALES — Superadmin & Chef de corps
 // ══════════════════════════════════════════════════════
 function showGlobalView(role){
+  if(role==='superadmin'&&!isSuperAdmin()){
+    showToast('Activez vos pouvoirs superadministrateur pour cette vue.','warn');
+    return;
+  }
+  if(role==='chef_corps'&&GLOBAL_ROLE!=='chef_corps'&&!isSuperAdmin())return;
   document.getElementById('app').style.display='none';
   const gv=document.getElementById('global-view');
   gv.style.display='block';
@@ -644,6 +649,7 @@ function saOpenEtatMajorTrainers(){
   if(btn)showFormTab('repertoire',btn);
 }
 function renderSuperAdmin(){
+  if(!isSuperAdmin())return;
   // Lecture seule : ouvrir la superadministration ne déclenche aucune
   // réparation ni écriture automatique vers Supabase.
   const body=document.getElementById('gv-body');
@@ -685,7 +691,8 @@ function renderSuperAdmin(){
              ${chefCorpsCandidates.map(u=>`<option value="${escHtml(u.l)}"${cc&&cc.l===u.l?' selected':''}>${escHtml((u.nom||'')+' '+(u.prenom||''))} · ${escHtml(u._sourceCaserneNom||'État-Major')}</option>`).join('')}
            </select>
            <div style="display:flex;align-items:center;gap:6px;margin-top:6px;">
-             <button class="btn sm" style="font-size:11px;" onclick="editCompteSpecial('chef_corps')">&#x1F511; Modifier le mot de passe</button>
+             <button class="btn sm" style="font-size:11px;" onclick="ccEditMesInfos()">✏️ Fonction secondaire et informations</button>
+             <button class="btn sm" style="font-size:11px;" onclick="editCompteSpecial('chef_corps')">&#x1F511; Mot de passe et droits</button>
            </div>
            <div style="font-size:10px;color:#777;margin-top:4px;">Désignation unique, modifiable uniquement par le superadmin. Les identifiants actuels sont conservés.</div>
          </div>
@@ -1824,6 +1831,7 @@ function changeSACaserne(cid){
 }
 // Superadmin accède directement à une caserne depuis la vue globale
 function saAccederCaserne(cid){
+  if(!isSuperAdmin())return;
   const c=CASERNES.find(x=>x.id===cid);
   if(!c)return;
   CURRENT_CASERNE_ID=cid;
@@ -1861,6 +1869,7 @@ function saAccederCaserne(cid){
 }
 // Superadmin accède à l'espace chef de corps
 function saAccederChefCorps(){
+  if(!isSuperAdmin())return;
   renderChefCorps();
   document.getElementById('gv-title').textContent='Chef de Corps — Tableau de bord';
   document.getElementById('gv-role').textContent='Statistiques consolidées (vue superadmin)';
@@ -1879,6 +1888,7 @@ function saAccederEtatMajor(){
   if(backBtn){backBtn.innerHTML='🌐 Gestion globale';backBtn.onclick=saRetourEtatMajor;}
 }
 function saRetourEtatMajor(){
+  if(!isSuperAdmin())return;
   CURRENT_CASERNE_ID=null;
   const backBtn=document.getElementById('cc-back-dash');
   if(backBtn)backBtn.classList.add('hidden');
@@ -1888,18 +1898,21 @@ function saRetourEtatMajor(){
 // ── Chef de corps : accès à son espace de saisie (caserne État-Major) ──
 function ccAccederEspaceSaisie(){
   if(GLOBAL_ROLE!=='chef_corps'&&!isSuperAdmin())return;
+  const superAdminWorkspace=isSuperAdmin();
   CURRENT_CASERNE_ID='EMAJ';
   initCaserneData('EMAJ');
   // Donner au chef de corps les droits de saisie dans cet espace
-  if(CU){
+  if(CU&&!superAdminWorkspace){
     const acc=GLOBAL_ACCOUNTS.find(function(a){return a.role==='chef_corps';});
     CU.rights=(acc&&Array.isArray(acc.rightsCC))?acc.rightsCC.slice():["Interventions","Formation","Chef d'agrès","Historique complet"];
+    if(!CU.rights.includes('Administration'))CU.rights.push('Administration');
   }
   syncCaserneContext();
+  if(typeof loadEtatMajorRoleRoster==='function')loadEtatMajorRoleRoster();
   const c=CASERNES.find(x=>x.id==='EMAJ');
   const t2u=document.getElementById('t2u'),t2r=document.getElementById('t2r');
   if(t2u)t2u.textContent=(CU?CU.l:'')+' — '+(c?c.nom:'État-Major');
-  if(t2r)t2r.textContent='Chef de Corps · '+(c?c.nom:'État-Major');
+  if(t2r)t2r.textContent=(superAdminWorkspace?'Super Administrateur':'Chef de Corps')+' · '+(c?c.nom:'État-Major');
   // Basculer de la vue globale vers l'app
   document.getElementById('global-view').style.display='none';
   if(typeof _rcRefreshRealtimeScope==='function')_rcRefreshRealtimeScope();
@@ -1940,10 +1953,10 @@ function ccAccederEspaceSaisie(){
 // ── Chef de corps : retour à son tableau de bord ──
 function ccRetourTableauBord(){
   CURRENT_CASERNE_ID=null;
-  if(CU)CU.rights=[];
+  if(CU&&GLOBAL_ROLE==='chef_corps')CU.rights=[];
   const backBtn=document.getElementById('cc-back-dash');
   if(backBtn)backBtn.classList.add('hidden');
-  showGlobalView('chef_corps');
+  showGlobalView(GLOBAL_ROLE==='superadmin'?'superadmin':'chef_corps');
 }
 
 // ── Chef de corps : éditer ses propres informations (compte global) ──
@@ -1963,7 +1976,8 @@ function ccEditMesInfos(){
     </div>
     <div class="fg"><div class="fgl">Grade</div><select class="fi" id="cc-grade">${GRADES.map(g=>`<option${g===acc.grade?' selected':''}>${g}</option>`).join('')}</select></div>
     <div class="fg"><div class="fgl">Date de mise en place du nouveau grade</div><input class="fi" type="date" id="cc-grade-effective"/><div style="font-size:10px;color:var(--t2);margin-top:3px;">Obligatoire si le grade est modifié.</div></div>
-    <div class="fg"><div class="fgl">Fonction</div><select class="fi" id="cc-fonction">${FONCTIONS.map(f=>`<option${f===acc.fonction?' selected':''}>${f}</option>`).join('')}</select></div>
+    <div class="fg"><div class="fgl">Fonction</div><input class="fi" value="Chef de corps" disabled></div>
+    <div class="fg"><div class="fgl">Fonction secondaire</div><select class="fi" id="cc-fonction2"><option value="">— Aucune —</option>${["Chef d'agrès tout engin","Chef d'agrès 1 équipe","Chef d'équipe","Équipier"].map(f=>`<option${f===acc.fonction2?' selected':''}>${f}</option>`).join('')}</select></div>
     <div class="fg"><div class="fgl">Matricule</div><input class="fi" type="text" id="cc-matricule" value="${escHtml(acc.matricule||'')}"/></div>
     <div class="fg"><div class="fgl">Fonctions formateur</div>
       <div style="background:#F8F9FA;border:1px solid var(--brd);border-radius:8px;padding:8px;">
@@ -1989,7 +2003,7 @@ function ccSaveMesInfos(){
   const nom=document.getElementById('cc-nom').value.trim();
   const grade=document.getElementById('cc-grade').value;
   const gradeEffective=document.getElementById('cc-grade-effective').value;
-  const fonction=document.getElementById('cc-fonction').value;
+  const fonction2=document.getElementById('cc-fonction2').value;
   const matricule=document.getElementById('cc-matricule').value.trim();
   const err=document.getElementById('cc-infos-err');
   if(!prenom||!nom){err.style.display='block';err.textContent='Le prénom et le nom sont obligatoires.';return;}
@@ -1998,14 +2012,14 @@ function ccSaveMesInfos(){
   const ff=[...document.querySelectorAll('.cc-ff:checked')].map(c=>c.value);
   // Écriture dans le compte GLOBAL (source de vérité pour le chef de corps)
   if(gradeChanged)recordPersonnelGradeChange(acc,grade,gradeEffective,CU&&CU.l);
-  acc.prenom=prenom;acc.nom=nom;acc.fonction=fonction;acc.matricule=matricule;acc.fonctionsFormateur=ff;
+  acc.prenom=prenom;acc.nom=nom;acc.fonction='Chef de corps';acc.fonction2=fonction2;acc.matricule=matricule;acc.fonctionsFormateur=ff;
   // Répercuter sur la session courante
-  if(CU){CU.prenom=prenom;CU.nom=nom;CU.grade=acc.grade;CU.gradeHistory=JSON.parse(JSON.stringify(normalizePersonnelGradeHistory(acc)));CU._gradeHistoryUpdatedAt=Number(acc._gradeHistoryUpdatedAt||0);CU.fonction=fonction;CU.matricule=matricule;CU.fonctionsFormateur=ff;}
+  if(CU&&CU.l===acc.l){CU.prenom=prenom;CU.nom=nom;CU.grade=acc.grade;CU.gradeHistory=JSON.parse(JSON.stringify(normalizePersonnelGradeHistory(acc)));CU._gradeHistoryUpdatedAt=Number(acc._gradeHistoryUpdatedAt||0);CU.fonction='Chef de corps';CU.fonction2=fonction2;CU.matricule=matricule;CU.fonctionsFormateur=ff;}
   saveData();cM();
   showToast('Informations enregistrées ✓','success');
   // Rafraîchir l'affichage selon le contexte (tableau de bord ou espace de saisie)
   if(CURRENT_CASERNE_ID==='EMAJ'){try{rProfil();}catch(e){}}
-  else{try{showGlobalView('chef_corps');}catch(e){}}
+  else{try{showGlobalView(GLOBAL_ROLE==='superadmin'?'superadmin':'chef_corps');}catch(e){}}
 }
 
 function editCompteSpecial(role){

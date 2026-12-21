@@ -2903,6 +2903,11 @@ async function doLogin(){
 // VUES GLOBALES — Superadmin & Chef de corps
 // ══════════════════════════════════════════════════════
 function showGlobalView(role){
+  if(role==='superadmin'&&!isSuperAdmin()){
+    showToast('Activez vos pouvoirs superadministrateur pour cette vue.','warn');
+    return;
+  }
+  if(role==='chef_corps'&&GLOBAL_ROLE!=='chef_corps'&&!isSuperAdmin())return;
   document.getElementById('app').style.display='none';
   const gv=document.getElementById('global-view');
   gv.style.display='block';
@@ -3544,6 +3549,7 @@ function saOpenEtatMajorTrainers(){
   if(btn)showFormTab('repertoire',btn);
 }
 function renderSuperAdmin(){
+  if(!isSuperAdmin())return;
   // Lecture seule : ouvrir la superadministration ne déclenche aucune
   // réparation ni écriture automatique vers Supabase.
   const body=document.getElementById('gv-body');
@@ -3585,7 +3591,8 @@ function renderSuperAdmin(){
              ${chefCorpsCandidates.map(u=>`<option value="${escHtml(u.l)}"${cc&&cc.l===u.l?' selected':''}>${escHtml((u.nom||'')+' '+(u.prenom||''))} · ${escHtml(u._sourceCaserneNom||'État-Major')}</option>`).join('')}
            </select>
            <div style="display:flex;align-items:center;gap:6px;margin-top:6px;">
-             <button class="btn sm" style="font-size:11px;" onclick="editCompteSpecial('chef_corps')">&#x1F511; Modifier le mot de passe</button>
+             <button class="btn sm" style="font-size:11px;" onclick="ccEditMesInfos()">✏️ Fonction secondaire et informations</button>
+             <button class="btn sm" style="font-size:11px;" onclick="editCompteSpecial('chef_corps')">&#x1F511; Mot de passe et droits</button>
            </div>
            <div style="font-size:10px;color:#777;margin-top:4px;">Désignation unique, modifiable uniquement par le superadmin. Les identifiants actuels sont conservés.</div>
          </div>
@@ -4724,6 +4731,7 @@ function changeSACaserne(cid){
 }
 // Superadmin accède directement à une caserne depuis la vue globale
 function saAccederCaserne(cid){
+  if(!isSuperAdmin())return;
   const c=CASERNES.find(x=>x.id===cid);
   if(!c)return;
   CURRENT_CASERNE_ID=cid;
@@ -4761,6 +4769,7 @@ function saAccederCaserne(cid){
 }
 // Superadmin accède à l'espace chef de corps
 function saAccederChefCorps(){
+  if(!isSuperAdmin())return;
   renderChefCorps();
   document.getElementById('gv-title').textContent='Chef de Corps — Tableau de bord';
   document.getElementById('gv-role').textContent='Statistiques consolidées (vue superadmin)';
@@ -4779,6 +4788,7 @@ function saAccederEtatMajor(){
   if(backBtn){backBtn.innerHTML='🌐 Gestion globale';backBtn.onclick=saRetourEtatMajor;}
 }
 function saRetourEtatMajor(){
+  if(!isSuperAdmin())return;
   CURRENT_CASERNE_ID=null;
   const backBtn=document.getElementById('cc-back-dash');
   if(backBtn)backBtn.classList.add('hidden');
@@ -4788,18 +4798,21 @@ function saRetourEtatMajor(){
 // ── Chef de corps : accès à son espace de saisie (caserne État-Major) ──
 function ccAccederEspaceSaisie(){
   if(GLOBAL_ROLE!=='chef_corps'&&!isSuperAdmin())return;
+  const superAdminWorkspace=isSuperAdmin();
   CURRENT_CASERNE_ID='EMAJ';
   initCaserneData('EMAJ');
   // Donner au chef de corps les droits de saisie dans cet espace
-  if(CU){
+  if(CU&&!superAdminWorkspace){
     const acc=GLOBAL_ACCOUNTS.find(function(a){return a.role==='chef_corps';});
     CU.rights=(acc&&Array.isArray(acc.rightsCC))?acc.rightsCC.slice():["Interventions","Formation","Chef d'agrès","Historique complet"];
+    if(!CU.rights.includes('Administration'))CU.rights.push('Administration');
   }
   syncCaserneContext();
+  if(typeof loadEtatMajorRoleRoster==='function')loadEtatMajorRoleRoster();
   const c=CASERNES.find(x=>x.id==='EMAJ');
   const t2u=document.getElementById('t2u'),t2r=document.getElementById('t2r');
   if(t2u)t2u.textContent=(CU?CU.l:'')+' — '+(c?c.nom:'État-Major');
-  if(t2r)t2r.textContent='Chef de Corps · '+(c?c.nom:'État-Major');
+  if(t2r)t2r.textContent=(superAdminWorkspace?'Super Administrateur':'Chef de Corps')+' · '+(c?c.nom:'État-Major');
   // Basculer de la vue globale vers l'app
   document.getElementById('global-view').style.display='none';
   if(typeof _rcRefreshRealtimeScope==='function')_rcRefreshRealtimeScope();
@@ -4840,10 +4853,10 @@ function ccAccederEspaceSaisie(){
 // ── Chef de corps : retour à son tableau de bord ──
 function ccRetourTableauBord(){
   CURRENT_CASERNE_ID=null;
-  if(CU)CU.rights=[];
+  if(CU&&GLOBAL_ROLE==='chef_corps')CU.rights=[];
   const backBtn=document.getElementById('cc-back-dash');
   if(backBtn)backBtn.classList.add('hidden');
-  showGlobalView('chef_corps');
+  showGlobalView(GLOBAL_ROLE==='superadmin'?'superadmin':'chef_corps');
 }
 
 // ── Chef de corps : éditer ses propres informations (compte global) ──
@@ -4863,7 +4876,8 @@ function ccEditMesInfos(){
     </div>
     <div class="fg"><div class="fgl">Grade</div><select class="fi" id="cc-grade">${GRADES.map(g=>`<option${g===acc.grade?' selected':''}>${g}</option>`).join('')}</select></div>
     <div class="fg"><div class="fgl">Date de mise en place du nouveau grade</div><input class="fi" type="date" id="cc-grade-effective"/><div style="font-size:10px;color:var(--t2);margin-top:3px;">Obligatoire si le grade est modifié.</div></div>
-    <div class="fg"><div class="fgl">Fonction</div><select class="fi" id="cc-fonction">${FONCTIONS.map(f=>`<option${f===acc.fonction?' selected':''}>${f}</option>`).join('')}</select></div>
+    <div class="fg"><div class="fgl">Fonction</div><input class="fi" value="Chef de corps" disabled></div>
+    <div class="fg"><div class="fgl">Fonction secondaire</div><select class="fi" id="cc-fonction2"><option value="">— Aucune —</option>${["Chef d'agrès tout engin","Chef d'agrès 1 équipe","Chef d'équipe","Équipier"].map(f=>`<option${f===acc.fonction2?' selected':''}>${f}</option>`).join('')}</select></div>
     <div class="fg"><div class="fgl">Matricule</div><input class="fi" type="text" id="cc-matricule" value="${escHtml(acc.matricule||'')}"/></div>
     <div class="fg"><div class="fgl">Fonctions formateur</div>
       <div style="background:#F8F9FA;border:1px solid var(--brd);border-radius:8px;padding:8px;">
@@ -4889,7 +4903,7 @@ function ccSaveMesInfos(){
   const nom=document.getElementById('cc-nom').value.trim();
   const grade=document.getElementById('cc-grade').value;
   const gradeEffective=document.getElementById('cc-grade-effective').value;
-  const fonction=document.getElementById('cc-fonction').value;
+  const fonction2=document.getElementById('cc-fonction2').value;
   const matricule=document.getElementById('cc-matricule').value.trim();
   const err=document.getElementById('cc-infos-err');
   if(!prenom||!nom){err.style.display='block';err.textContent='Le prénom et le nom sont obligatoires.';return;}
@@ -4898,14 +4912,14 @@ function ccSaveMesInfos(){
   const ff=[...document.querySelectorAll('.cc-ff:checked')].map(c=>c.value);
   // Écriture dans le compte GLOBAL (source de vérité pour le chef de corps)
   if(gradeChanged)recordPersonnelGradeChange(acc,grade,gradeEffective,CU&&CU.l);
-  acc.prenom=prenom;acc.nom=nom;acc.fonction=fonction;acc.matricule=matricule;acc.fonctionsFormateur=ff;
+  acc.prenom=prenom;acc.nom=nom;acc.fonction='Chef de corps';acc.fonction2=fonction2;acc.matricule=matricule;acc.fonctionsFormateur=ff;
   // Répercuter sur la session courante
-  if(CU){CU.prenom=prenom;CU.nom=nom;CU.grade=acc.grade;CU.gradeHistory=JSON.parse(JSON.stringify(normalizePersonnelGradeHistory(acc)));CU._gradeHistoryUpdatedAt=Number(acc._gradeHistoryUpdatedAt||0);CU.fonction=fonction;CU.matricule=matricule;CU.fonctionsFormateur=ff;}
+  if(CU&&CU.l===acc.l){CU.prenom=prenom;CU.nom=nom;CU.grade=acc.grade;CU.gradeHistory=JSON.parse(JSON.stringify(normalizePersonnelGradeHistory(acc)));CU._gradeHistoryUpdatedAt=Number(acc._gradeHistoryUpdatedAt||0);CU.fonction='Chef de corps';CU.fonction2=fonction2;CU.matricule=matricule;CU.fonctionsFormateur=ff;}
   saveData();cM();
   showToast('Informations enregistrées ✓','success');
   // Rafraîchir l'affichage selon le contexte (tableau de bord ou espace de saisie)
   if(CURRENT_CASERNE_ID==='EMAJ'){try{rProfil();}catch(e){}}
-  else{try{showGlobalView('chef_corps');}catch(e){}}
+  else{try{showGlobalView(GLOBAL_ROLE==='superadmin'?'superadmin':'chef_corps');}catch(e){}}
 }
 
 function editCompteSpecial(role){
@@ -12913,7 +12927,7 @@ function renderChefCorpsPersonnelRow(cc,rights,editable){
     +'<td style="font-size:12px;font-weight:500;">'+escHtml(cc.nom||'')+' <span style="font-size:10px;background:#DBEAFE;color:#1D4ED8;padding:2px 7px;border-radius:8px;font-weight:600;">Chef de corps · compte global</span></td>'
     +'<td style="font-size:12px;">'+escHtml(cc.prenom||'')+'</td>'
     +'<td style="font-size:12px;color:var(--t2);">'+escHtml(cc.grade||'')+'</td>'
-    +'<td style="font-size:12px;color:var(--t2);">'+escHtml(cc.fonction||'')+'</td>'
+    +'<td style="font-size:12px;color:var(--t2);">Chef de corps</td>'
     +'<td style="font-size:12px;color:var(--t2);">'+escHtml(cc.fonction2||'—')+'</td>'
     +'<td style="font-family:monospace;font-size:11px;color:var(--t2);">'+escHtml(cc.l||'')+'</td>'
     +'<td style="color:var(--t2);font-size:11px;">—</td>'
@@ -12921,6 +12935,45 @@ function renderChefCorpsPersonnelRow(cc,rights,editable){
     +'<td style="font-size:11px;color:var(--t2);">'+escHtml(trainer)+'</td>'
     +'<td style="text-align:center;">'+(editable?'<button class="btn sm" onclick="ccEditMesInfos()">✏️ Modifier</button>':'—')+'</td>'
     +'</tr>';
+}
+let EMAJ_ROLE_ROSTER=null;
+async function loadEtatMajorRoleRoster(){
+  if(CURRENT_CASERNE_ID!=='EMAJ'||!CU)return;
+  try{
+    const rows=await etatMajorReadRpc('agai_emaj_role_roster');
+    if(Array.isArray(rows)){
+      EMAJ_ROLE_ROSTER=rows;
+      if(CURRENT_CASERNE_ID==='EMAJ'&&document.getElementById('tab-users')?.classList.contains('active'))rAdm();
+    }
+  }catch(_error){}
+}
+function etatMajorTrainingLead(){
+  for(const station of OP_CASERNES()){
+    const user=(CASERNE_DATA[station.id]?.users||[]).find(function(item){return item&&item.responsableFormation===true;});
+    if(user)return {user:user,station:station};
+  }
+  const official=EMAJ_ROLE_ROSTER?.find(function(item){return item.role==='responsable_formation';});
+  if(official)return {user:{l:official.login,prenom:official.firstName,nom:official.lastName,
+    fonction:'Responsable formation',fonction2:official.fonction2,grade:official.grade,
+    fonctionsFormateur:official.fonctions},
+    station:CASERNES.find(function(item){return item.id===official.stationId;})};
+  const account=SUPERADMIN_ACCESS_AUDIT?.accounts?.find(function(item){return item.appRole==='responsable_formation';});
+  if(!account)return null;
+  return {user:{l:account.login,prenom:account.firstName,nom:account.lastName,
+    fonction:'Responsable formation',fonction2:''},station:CASERNES.find(function(item){return item.id===account.caserneId;})};
+}
+function renderEtatMajorTrainingLeadRow(entry,rights){
+  const user=entry.user,station=entry.station;
+  const readonly=rights.map(function(){return '<td style="text-align:center;">—</td>';}).join('');
+  const manage=isSuperAdmin()&&station
+    ?'<button type="button" class="btn sm" onclick="saAccederCaserne(\''+escHtml(station.id)+'\');showT(\'users\',document.getElementById(\'nav-users\'))">Gérer via '+escHtml(station.nom)+'</button>':'';
+  return '<tr style="background:#F5F3FF;">'
+    +'<td>—</td><td><strong>'+escHtml(user.nom||'')+'</strong> <span class="admin-person-badge">Responsable formation · État-Major</span></td>'
+    +'<td>'+escHtml(user.prenom||'')+'</td><td>'+escHtml(user.grade||'—')+'</td>'
+    +'<td>Responsable formation</td><td>'+escHtml(user.fonction2||'—')+'</td>'
+    +'<td>'+escHtml(user.l||'')+'</td><td>—</td>'+readonly
+    +'<td>'+escHtml((user.fonctionsFormateur||[]).join(', ')||'—')+'</td>'
+    +'<td>'+manage+'</td></tr>';
 }
 function rAdm(){
   // Reconstruire les selects grade/fonction seulement si le formulaire est fermé
@@ -13006,11 +13059,13 @@ function rAdm(){
     const nomCell=(isSA&&!saEditable)?`<td style="font-size:12px;font-weight:500;"><div class="admin-person-name"><span>${u.nom}</span>${badgesHtml}</div></td>`:`<td><div class="admin-person-name"><input type="text" value="${u.nom}" data-login="${u.l}" data-field="nom" onchange="updateUser(this.dataset.login,this.dataset.field,this.value)" style="width:80px;padding:3px 6px;border:1px solid var(--brd);border-radius:5px;font-size:12px;"/>${badgesHtml}</div></td>`;
     const prenomCell=(isSA&&!saEditable)?`<td style="font-size:12px;">${u.prenom}</td>`:`<td><input type="text" value="${u.prenom}" data-login="${u.l}" data-field="prenom" onchange="updateUser(this.dataset.login,this.dataset.field,this.value)" style="width:70px;padding:3px 6px;border:1px solid var(--brd);border-radius:5px;font-size:12px;"/></td>`;
     const gradeCell=(isSA&&!saEditable)?`<td style="font-size:12px;color:var(--t2);">${u.grade||''}</td>`:`<td><div style="display:flex;align-items:center;gap:3px;"><select data-login="${u.l}" onchange="requestPersonnelGradeChange(this)" style="width:110px;padding:3px 5px;border:1px solid var(--brd);border-radius:5px;font-size:11px;">${GRADES.map(g=>`<option${g===u.grade?' selected':''}>${g}</option>`).join('')}</select><button type="button" onclick="showPersonnelGradeHistory('${u.l}')" title="Historique des grades" style="padding:3px 5px;border:1px solid var(--brd);background:#fff;border-radius:5px;cursor:pointer;">📅</button></div></td>`;
-    const fonctionCell=(isSA&&!saEditable)?`<td style="font-size:12px;color:var(--t2);">${u.fonction||''}</td>`:`<td><select data-login="${u.l}" data-field="fonction" onchange="updateUser(this.dataset.login,this.dataset.field,this.value)" style="width:160px;padding:3px 5px;border:1px solid var(--brd);border-radius:5px;font-size:11px;">${FONCTIONS.map(f=>`<option${f===(u.fonction||'Équipier')?' selected':''}>${f}</option>`).join('')}</select></td>`;
+    const fonctionCell=u.responsableFormation===true
+      ?'<td style="font-size:12px;color:var(--t2);">Responsable formation</td>'
+      :(isSA&&!saEditable)?`<td style="font-size:12px;color:var(--t2);">${u.fonction||''}</td>`:`<td><select data-login="${u.l}" data-field="fonction" onchange="updateUser(this.dataset.login,this.dataset.field,this.value)" style="width:160px;padding:3px 5px;border:1px solid var(--brd);border-radius:5px;font-size:11px;">${FONCTIONS.map(f=>`<option${f===(u.fonction||'Équipier')?' selected':''}>${f}</option>`).join('')}</select></td>`;
     // Fonction secondaire (pour Chef de centre et Adjoint au chef de centre)
-    const showFonct2=u.fonction==='Chef de centre'||u.fonction==='Adjoint au chef de centre';
+    const showFonct2=u.fonction==='Chef de centre'||u.fonction==='Adjoint au chef de centre'||u.responsableFormation===true;
     const fonct2Opts=["Chef d'agrès tout engin","Chef d'agrès 1 équipe","Chef d'équipe","Équipier"];
-    const fonct2Cell=showFonct2?(isSA&&!saEditable)?`<td style="font-size:12px;color:var(--t2);">${u.fonction2||''}</td>`:`<td><select onchange="updateUser('${u.l}','fonction2',this.value)" style="width:160px;padding:3px 5px;border:1px solid var(--brd);border-radius:5px;font-size:11px;"><option value="">— Aucune —</option>${fonct2Opts.map(f=>`<option${f===(u.fonction2||'')?' selected':''}>${f}</option>`).join('')}</select></td>`:`<td style="color:var(--t2);font-size:11px;text-align:center;">—</td>`;
+    const fonct2Cell=showFonct2?(isSA&&!saEditable||u.responsableFormation===true&&!isSuperAdmin())?`<td style="font-size:12px;color:var(--t2);">${u.fonction2||'—'}</td>`:`<td><select onchange="updateUser('${u.l}','fonction2',this.value)" style="width:160px;padding:3px 5px;border:1px solid var(--brd);border-radius:5px;font-size:11px;"><option value="">— Aucune —</option>${fonct2Opts.map(f=>`<option${f===(u.fonction2||'')?' selected':''}>${f}</option>`).join('')}</select></td>`:`<td style="color:var(--t2);font-size:11px;text-align:center;">—</td>`;
     const pwdCell=(isSA&&!saEditable)?'<td style="color:var(--t2);font-size:11px;">—</td>':`<td style="white-space:nowrap;">
       <button style="background:var(--bg);color:var(--t2);border:1px solid var(--brd);border-radius:5px;padding:3px 8px;font-size:11px;cursor:pointer;" onclick="showResetPwd('${u.l}')">&#x1F511; Modifier</button>
       ${u.l!==CU.l?`<button type="button" class="btn sm" onclick="agaiPinResetOther('${u.l}')" title="Réinitialiser le code personnel à six chiffres">Code 6 chiffres</button>`:''}
@@ -13051,7 +13106,11 @@ function rAdm(){
     return `<tr>${matriculeCell}${nomCell}${prenomCell}${gradeCell}${fonctionCell}${fonct2Cell}<td style="font-family:monospace;font-size:11px;color:var(--t2);">${u.l}</td>${pwdCell}${rightsCell}${formateurCell}${delCell}</tr>`;
   }).join('');
   // Compte global : visible dans l'État-major, sans créer une seconde fiche utilisateur.
-  if(cc)tbody.innerHTML=renderChefCorpsPersonnelRow(cc,RIGHTS_SHORT,isSuperAdmin())+tbody.innerHTML;
+  if(cc){
+    const trainingLead=etatMajorTrainingLead();
+    tbody.innerHTML=renderChefCorpsPersonnelRow(cc,RIGHTS_SHORT,isSuperAdmin())
+      +(trainingLead?renderEtatMajorTrainingLeadRow(trainingLead,RIGHTS_SHORT):'')+tbody.innerHTML;
+  }
   const outsideBox=document.getElementById('admin-personnel-outside');
   const archiveBox=document.getElementById('admin-personnel-archives');
   if(outsideBox||archiveBox){
@@ -22124,7 +22183,7 @@ function exportAdminMonthlyExcel(){
 //   2. Si oui → un bandeau invite l'utilisateur à recharger (il garde la main).
 //   3. Le rechargement reste toujours manuel afin de ne jamais interrompre
 //      un départ, une intervention ou une consultation opérationnelle.
-const APP_VERSION='V202612_0038';
+const APP_VERSION='V202612_0039';
 const _VER_CHECK_MS=2*60*1000;      // contrôle toutes les 2 minutes
 let _verNouvelle=null;              // version détectée en ligne
 let _verReloading=false;
@@ -24132,6 +24191,23 @@ function _reloadActiveView(){
 let _agaiSuperAdminToggleBusy=false,_agaiAdminToggleBusy=false;
 let _agaiSuperAdminPinTimer=null,_agaiAdminPinTimer=null;
 let _agaiSuperAdminPinExpired=false,_agaiAdminPinExpired=false;
+const AGAI_ELEVATED_PIN_MS=30*60*1000;
+function agaiLeaveExpiredSuperAdminView(){
+  if(!CU||GLOBAL_ROLE!=='superadmin')return;
+  const globalView=document.getElementById('global-view');
+  if((!globalView||globalView.style.display==='none')&&CURRENT_CASERNE_ID!=='EMAJ'){
+    applyNavRights();return;
+  }
+  const home=getSuperAdminAccount()?.caserneId||CU.caserneId;
+  if(home&&home!=='EMAJ'){
+    CURRENT_CASERNE_ID=home;initCaserneData(home);syncCaserneContext();
+  }
+  if(globalView)globalView.style.display='none';
+  const app=document.getElementById('app');if(app)app.style.display='flex';
+  const back=document.getElementById('cc-back-dash');if(back)back.classList.add('hidden');
+  applyNavRights();
+  const nav=document.getElementById('nav-home');if(nav)showT('home',nav);
+}
 async function toggleSuperAdminRole(){
   if(_agaiSuperAdminToggleBusy)return;
   _agaiSuperAdminToggleBusy=true;
@@ -24145,9 +24221,10 @@ async function toggleSuperAdminRole(){
           window._superAdminDisabled=true;_agaiSuperAdminPinExpired=true;
           const button=document.getElementById('nav-superadmin-toggle');
           if(button){button.style.background='rgba(192,57,43,.8)';button.title='Super-Admin désactivé';}
+          agaiLeaveExpiredSuperAdminView();
           showToast('Pouvoir superadministrateur expiré : ressaisissez le code.','info');
         }
-      },10*60*1000+1000);
+      },AGAI_ELEVATED_PIN_MS-5000);
     }else{
       clearTimeout(_agaiSuperAdminPinTimer);
       if(!await agaiPinRevoke('superadmin'))return;
@@ -24161,6 +24238,7 @@ async function toggleSuperAdminRole(){
   }
   showToast(isNow?'Super-admin activ\u00e9':'Mode normal activ\u00e9',isNow?'success':'info');
   syncCaserneContext();
+  if(!isNow)agaiLeaveExpiredSuperAdminView();
   if(isNow&&_agaiSuperAdminPinExpired){_agaiSuperAdminPinExpired=false;applyNavRights();}
   else _reloadActiveView();
   }finally{_agaiSuperAdminToggleBusy=false;}
@@ -24182,9 +24260,10 @@ async function toggleAdminRole(){
           window._adminRoleDisabled=true;_agaiAdminPinExpired=true;
           const button=document.getElementById('nav-role-toggle');
           if(button){button.style.background='rgba(192,57,43,.8)';button.title='Admin désactivé';}
+          applyNavRights();
           showToast('Pouvoir administrateur expiré : ressaisissez le code pour le réactiver.','info');
         }
-      },10*60*1000+1000);
+      },AGAI_ELEVATED_PIN_MS-5000);
     }else{
       clearTimeout(_agaiAdminPinTimer);
       if(!await agaiPinRevoke('admin'))return;
@@ -36048,7 +36127,7 @@ let AGAI_NOTIFICATION_SW=null;
 function agaiNotificationWorker(){
   if(AGAI_NOTIFICATION_SW)return AGAI_NOTIFICATION_SW;
   if(typeof navigator==='undefined'||!('serviceWorker' in navigator))return Promise.resolve(null);
-  AGAI_NOTIFICATION_SW=navigator.serviceWorker.register('agai-push-sw.js?v=V202612_0038',{scope:'/AGAI/'})
+  AGAI_NOTIFICATION_SW=navigator.serviceWorker.register('agai-push-sw.js?v=V202612_0039',{scope:'/AGAI/'})
     .catch(function(){return null;});
   return AGAI_NOTIFICATION_SW;
 }
@@ -36081,7 +36160,7 @@ function agaiNotificationDetail(event){
 }
 function agaiNotificationStationRows(){
   return (typeof sortedCasernesForDisplay==='function'?sortedCasernesForDisplay(CASERNES):CASERNES)
-    .filter(function(station){return station&&/^CIS[0-9]{2,}$/.test(station.id);});
+    .filter(function(station){return station&&(station.id==='EMAJ'||/^CIS[0-9]{2,}$/.test(station.id));});
 }
 function agaiNotificationRule(station,type){
   return AGAI_NOTIFICATION_CONFIG?.rules?.find(function(row){
@@ -36097,6 +36176,12 @@ function agaiNotificationsConfigRender(){
   if(!stations.some(function(station){return station.id===AGAI_NOTIFICATION_STATION;}))
     AGAI_NOTIFICATION_STATION=stations[0]?.id||'';
   const station=AGAI_NOTIFICATION_STATION;
+  const emSection=station==='EMAJ';
+  const types=emSection?AGAI_NOTIFICATION_TYPES.filter(function(type){return [
+    'intervention_pending','pilp_pending','intervention_started','pilp_started',
+    'intervention_review'].includes(type[0]);}):AGAI_NOTIFICATION_TYPES;
+  const roleChoices=emSection?AGAI_NOTIFICATION_ROLES.filter(function(role){return [
+    'chef_corps','responsable_formation','superadmin'].includes(role[0]);}):AGAI_NOTIFICATION_ROLES;
   const setting=AGAI_NOTIFICATION_CONFIG.stations?.find(function(row){return row.caserne_id===station;})||{};
   const accounts=(AGAI_NOTIFICATION_CONFIG.accounts||[]).filter(function(row){return row.caserne_id===station;});
   target.innerHTML='<div class="panel"><div class="panel-title">🔔 Notifications réelles · toutes les casernes</div>'
@@ -36104,7 +36189,10 @@ function agaiNotificationsConfigRender(){
     +'<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:7px">'
     +stations.map(function(item){
       const option=AGAI_NOTIFICATION_CONFIG.stations?.find(function(row){return row.caserne_id===item.id;})||{};
-      const active=AGAI_NOTIFICATION_TYPES.filter(function(type){return agaiNotificationRule(item.id,type[0]).enabled;}).length;
+      const active=(item.id==='EMAJ'?AGAI_NOTIFICATION_TYPES.filter(function(type){return [
+        'intervention_pending','pilp_pending','intervention_started','pilp_started',
+        'intervention_review'].includes(type[0]);}):AGAI_NOTIFICATION_TYPES)
+        .filter(function(type){return agaiNotificationRule(item.id,type[0]).enabled;}).length;
       return '<button type="button" class="btn sm" style="text-align:left;border-color:'+(item.id===station?'#C0392B':'#CBD5E1')+'" onclick="agaiNotificationSelectStation(\''+item.id+'\')"><strong>'
         +escHtml(item.nom)+'</strong><br><span style="font-size:11px;color:'+(option.notifications_enabled?'#166534':'#92400E')+'">'
         +(option.notifications_enabled?'Activées':'Désactivées')+' · '+active+' catégorie(s) configurée(s)</span></button>';
@@ -36113,33 +36201,33 @@ function agaiNotificationsConfigRender(){
     +'<h3 style="font-size:15px;margin:0 0 8px">'+escHtml(stations.find(function(item){return item.id===station;})?.nom||station)+'</h3>'
     +'<label style="display:block;font-size:13px;font-weight:700"><input type="checkbox" id="agai-notif-station-enabled" '
     +(setting.notifications_enabled?'checked':'')+'> Autoriser les notifications pour cette caserne</label>'
-    +'<div style="font-size:12px;margin:10px 0;padding:9px;border:1px solid #E2E8F0;border-radius:8px">'
+    +(emSection?'':'<div style="font-size:12px;margin:10px 0;padding:9px;border:1px solid #E2E8F0;border-radius:8px">'
     +'<label><input type="checkbox" id="agai-notif-threshold-enabled" '+(setting.alert_threshold_enabled?'checked':'')+'> Alerter lorsque les interventions en attente atteignent un seuil</label>'
     +'<div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:7px">'
     +'<label>Premier seuil <input class="fi" type="number" id="agai-notif-threshold-start" min="1" max="100" value="'+Number(setting.alert_start||10)+'" style="width:75px"></label>'
-    +'<label>Puis tous les <input class="fi" type="number" id="agai-notif-threshold-step" min="1" max="50" value="'+Number(setting.alert_step||5)+'" style="width:75px"></label></div></div>'
+    +'<label>Puis tous les <input class="fi" type="number" id="agai-notif-threshold-step" min="1" max="50" value="'+Number(setting.alert_step||5)+'" style="width:75px"></label></div></div>')
     +'<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:10px;margin-top:12px">'
-    +AGAI_NOTIFICATION_TYPES.map(function(type){
+    +types.map(function(type){
       const rule=agaiNotificationRule(station,type[0]);
       const roles=new Set(rule.role_codes||[]),recipients=new Set(rule.recipient_ids||[]);
       return '<div style="border:1px solid #E2E8F0;border-radius:9px;padding:10px">'
         +'<label style="font-size:12px;font-weight:700"><input type="checkbox" data-notif-type="'+type[0]+'" '+(rule.enabled?'checked':'')+'> '+escHtml(type[1])+'</label>'
         +'<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:4px;margin:8px 0">'
-        +AGAI_NOTIFICATION_ROLES.map(function(role){return '<label style="font-size:11px"><input type="checkbox" data-notif-role="'+type[0]+'" value="'+role[0]+'" '
+        +roleChoices.map(function(role){return '<label style="font-size:11px"><input type="checkbox" data-notif-role="'+type[0]+'" value="'+role[0]+'" '
           +(roles.has(role[0])?'checked':'')+'> '+escHtml(role[1])+'</label>';}).join('')+'</div>'
         +(AGAI_REMINDER_TYPES.has(type[0])?'<label style="display:block;font-size:11px;margin:6px 0"><input type="checkbox" data-notif-mandatory="'+type[0]+'" '
           +(rule.mandatory?'checked':'')+'> Obligatoire dans AGAI : l’agent ne peut pas suspendre ce rappel dans ses préférences</label>':'')
-        +'<details><summary style="font-size:11px;cursor:pointer">Ajouter des personnes précises</summary>'
+        +(emSection?'':'<details><summary style="font-size:11px;cursor:pointer">Ajouter des personnes précises</summary>'
         +'<div style="max-height:150px;overflow:auto">'+accounts.map(function(account){return '<label style="display:block;font-size:11px;padding:3px"><input type="checkbox" data-notif-user="'+type[0]+'" value="'
-          +escHtml(account.auth_user_id)+'" '+(recipients.has(account.auth_user_id)?'checked':'')+'> '+escHtml(account.login)+'</label>';}).join('')+'</div></details></div>';
+          +escHtml(account.auth_user_id)+'" '+(recipients.has(account.auth_user_id)?'checked':'')+'> '+escHtml(account.login)+'</label>';}).join('')+'</div></details>')+'</div>';
     }).join('')+'</div>'
     +'<div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:14px"><button type="button" class="btn pr" id="agai-notif-save" '
     +(AGAI_NOTIFICATION_SAVING?'disabled':'')+' onclick="agaiNotificationsConfigSave()">Enregistrer pour cette caserne</button>'
-    +'<button type="button" class="btn" onclick="agaiNotificationsCopyRoles()">Copier les catégories et rôles aux autres casernes</button></div>'
+    +(emSection?'':'<button type="button" class="btn" onclick="agaiNotificationsCopyRoles()">Copier les catégories et rôles aux autres casernes</button>')+'</div>'
     +'<div id="agai-notif-config-message" role="status" style="font-size:12px;margin-top:7px"></div></section></div>';
 }
 function agaiNotificationSelectStation(station){
-  if(!/^CIS[0-9]{2,}$/.test(station))return;
+  if(station!=='EMAJ'&&!/^CIS[0-9]{2,}$/.test(station))return;
   AGAI_NOTIFICATION_STATION=station;agaiNotificationsConfigRender();
 }
 async function agaiNotificationsConfigLoad(){
@@ -36165,7 +36253,10 @@ async function agaiNotificationsConfigSave(){
   if(threshold&&(!Number.isInteger(start)||start<1||start>100||!Number.isInteger(step)||step<1||step>50)){
     showToast('Seuils invalides.','warn');return;
   }
-  const rows=AGAI_NOTIFICATION_TYPES.map(function(type){return {
+  const types=station==='EMAJ'?AGAI_NOTIFICATION_TYPES.filter(function(type){return [
+    'intervention_pending','pilp_pending','intervention_started','pilp_started',
+    'intervention_review'].includes(type[0]);}):AGAI_NOTIFICATION_TYPES;
+  const rows=types.map(function(type){return {
     type:type[0],enabled:!!document.querySelector('[data-notif-type="'+type[0]+'"]:checked'),
     mandatory:AGAI_REMINDER_TYPES.has(type[0])&&!!document.querySelector('[data-notif-mandatory="'+type[0]+'"]:checked'),
     roles:agaiNotificationChecked('notif-role',type[0]),
@@ -36176,6 +36267,14 @@ async function agaiNotificationsConfigSave(){
   const message=document.getElementById('agai-notif-config-message');if(message)message.textContent='Enregistrement…';
   let saved=0;
   try{
+    if(station==='EMAJ'){
+      await fmpaPlanRequest('rpc/agai_emaj_notification_set',{
+        p_enabled:enabled,p_rules:rows.map(function(row){return {
+          type:row.type,enabled:row.enabled,roles:row.roles};})});
+      await agaiNotificationsConfigLoad();
+      showToast('Notifications de l’État-Major enregistrées.','success');
+      return;
+    }
     // Couper d'abord la caserne si demandé ; l'activation n'arrive qu'après
     // la réussite de toutes les règles.
     if(!enabled||!threshold)await fmpaPlanRequest('rpc/agai_station_option_set',{
@@ -36207,10 +36306,11 @@ async function agaiNotificationsConfigSave(){
 function agaiNotificationsCopyRoles(){
   if(!isSuperAdmin()||!AGAI_NOTIFICATION_CONFIG)return;
   const source=AGAI_NOTIFICATION_STATION;
+  if(source==='EMAJ')return;
   confirmModal('Copier les catégories et les rôles de '+escHtml(CASERNES.find(function(item){return item.id===source;})?.nom||source)
     +' aux autres casernes ? Les personnes choisies individuellement ne sont pas copiées. Les autres casernes resteront désactivées tant que vous ne les activerez pas.',
     async function(){
-      const stations=agaiNotificationStationRows().filter(function(row){return row.id!==source;});
+      const stations=agaiNotificationStationRows().filter(function(row){return row.id!==source&&row.id!=='EMAJ';});
       let completed=0;
       try{
         for(const station of stations){

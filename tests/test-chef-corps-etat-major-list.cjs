@@ -17,7 +17,7 @@ function sourceOf(source,name){
   }
   throw Error(name+' incomplet');
 }
-function renderWith(station,editable,users){
+function renderWith(station,editable,users,trainingLead){
   const tbody={innerHTML:''};
   const chef={l:'chef.corps',nom:'Chef',prenom:'Corps',grade:'Colonel',matricule:'123',
     fonction:'Chef de corps',rightsCC:['Interventions','Formation'],fonctionsFormateur:['FMPA']};
@@ -26,11 +26,18 @@ function renderWith(station,editable,users){
     GLOBAL_ROLE:editable?'superadmin':'chef_corps',GRADES:[],FONCTIONS:[],CU:{l:'test'},
     document:{getElementById:id=>id==='admin-tbody'?tbody:null},
     getChefCorpsAccount:()=>chef,isSuperAdmin:()=>editable,
+    OP_CASERNES:()=>[{id:'CIS05',nom:'UT Lapugnoy'}],
+    CASERNE_DATA:{CIS05:{users:trainingLead?[trainingLead]:[]}},
+    CASERNES:[{id:'CIS05',nom:'UT Lapugnoy'}],
+    SUPERADMIN_ACCESS_AUDIT:null,
+    EMAJ_ROLE_ROSTER:null,
     sortByName:list=>list,getCaserneAdmins:()=>[],
     escHtml:value=>String(value).replace(/&/g,'&amp;').replace(/</g,'&lt;')
   };
   vm.createContext(context);
   vm.runInContext(sourceOf(moduleSource,'renderChefCorpsPersonnelRow'),context);
+  vm.runInContext(sourceOf(moduleSource,'etatMajorTrainingLead'),context);
+  vm.runInContext(sourceOf(moduleSource,'renderEtatMajorTrainingLeadRow'),context);
   vm.runInContext(sourceOf(moduleSource,'rAdm'),context);
   context.rAdm();
   return tbody.innerHTML;
@@ -43,6 +50,15 @@ test('le chef de corps global apparaît dans l’État-major du superadmin sans 
   assert.match(html,/ccEditMesInfos\(\)/);
   assert.equal((html.match(/<td\b/g)||[]).length,17);
   assert.equal((html.match(/<input type="checkbox"/g)||[]).length,7);
+});
+
+test('le responsable formation rattaché à Lapugnoy figure virtuellement dans l’État-Major',()=>{
+  const html=renderWith('EMAJ',true,[],{l:'formation.test',nom:'Formation',prenom:'Test',
+    responsableFormation:true,fonction2:"Chef d'agrès tout engin",fonctionsFormateur:['FMPA']});
+  assert.match(html,/Responsable formation · État-Major/);
+  assert.match(html,/formation\.test/);
+  assert.match(html,/Gérer via UT Lapugnoy/);
+  assert.equal((html.match(/formation\.test/g)||[]).length,1);
 });
 
 test('la ligne globale ne se duplique pas et reste non modifiable hors superadmin actif',()=>{
