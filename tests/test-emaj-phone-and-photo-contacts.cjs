@@ -39,8 +39,9 @@ test('chef de corps : l’habilitation téléphonique est par caserne et vérifi
 
 test('code boîte à clés : visible à la demande, édition serveur réservée à l’admin local',()=>{
   assert.match(options,/function agaiKeyboxHomeRender\(\)/);
-  assert.match(options,/async function agaiKeyboxRead\(source\)/);
-  assert.match(options,/AGAI_KEYBOX_HIDE_TIMER=setTimeout\(agaiKeyboxHide,20000\)/);
+  assert.match(options,/async function agaiKeyboxRead\(source,requestId\)/);
+  assert.match(options,/function agaiKeyboxPressStart\(source,event\)/);
+  assert.match(options,/function agaiKeyboxPressEnd\(\)\{agaiKeyboxHide\(\);\}/);
   assert.match(keybox,/actor\.app_role<>'administrateur_caserne'/);
   assert.match(keybox,/actor\.caserne_id is distinct from p_station/);
 });

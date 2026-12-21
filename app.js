@@ -22075,7 +22075,7 @@ function exportAdminMonthlyExcel(){
 //   2. Si oui → un bandeau invite l'utilisateur à recharger (il garde la main).
 //   3. Le rechargement reste toujours manuel afin de ne jamais interrompre
 //      un départ, une intervention ou une consultation opérationnelle.
-const APP_VERSION='V202612_0030';
+const APP_VERSION='V202612_0031';
 const _VER_CHECK_MS=2*60*1000;      // contrôle toutes les 2 minutes
 let _verNouvelle=null;              // version détectée en ligne
 let _verReloading=false;
@@ -35427,8 +35427,10 @@ function weekendForecastDecide(id,approve){
 let AGAI_STATION_OPTIONS=Object.create(null);
 let AGAI_STATION_OPTIONS_FETCHED_AT=0;
 let AGAI_STATION_OPTIONS_LOADING=false;
-let AGAI_KEYBOX_HIDE_TIMER=0;
 let AGAI_KEYBOX_VISIBLE_STATION='';
+let AGAI_KEYBOX_PRESS_ID=0;
+let AGAI_KEYBOX_PRESS_ACTIVE=false;
+let AGAI_KEYBOX_PRESS_SOURCE='';
 
 function agaiStationOption(station){
   return AGAI_STATION_OPTIONS[station]||null;
@@ -35507,11 +35509,17 @@ async function agaiStationOptionSet(station,option,enabled,input){
   }
 }
 function agaiKeyboxHide(){
-  if(AGAI_KEYBOX_HIDE_TIMER){clearTimeout(AGAI_KEYBOX_HIDE_TIMER);AGAI_KEYBOX_HIDE_TIMER=0;}
+  AGAI_KEYBOX_PRESS_ID++;
+  AGAI_KEYBOX_PRESS_ACTIVE=false;
+  AGAI_KEYBOX_PRESS_SOURCE='';
   AGAI_KEYBOX_VISIBLE_STATION='';
   ['agai-keybox-value','agai-keybox-home-value'].forEach(function(id){
     const output=document.getElementById(id);
     if(output){output.textContent='';output.hidden=true;}
+  });
+  ['agai-keybox-read','agai-keybox-home-read'].forEach(function(id){
+    const button=document.getElementById(id);
+    if(button){button.textContent='Maintenir';button.setAttribute('aria-pressed','false');}
   });
 }
 function agaiKeyboxHomeRender(){
@@ -35535,25 +35543,52 @@ function agaiKeyboxProfileRender(){
   const label=document.getElementById('agai-keybox-station');
   if(label)label.textContent=CASERNES.find(item=>item.id===station)?.nom||station;
 }
-async function agaiKeyboxRead(source){
-  agaiKeyboxHide();
+function agaiKeyboxPressStart(source,event){
+  if(event?.type==='pointerdown'&&(event.button!==0||event.isPrimary===false))return;
+  if(AGAI_KEYBOX_PRESS_ACTIVE)return;
   if(!CU||!agaiStationOptionEnabled(CU.caserneId,'keybox'))return;
+  event?.preventDefault();
+  agaiKeyboxHide();
+  AGAI_KEYBOX_PRESS_ACTIVE=true;
+  AGAI_KEYBOX_PRESS_SOURCE=source;
+  const requestId=AGAI_KEYBOX_PRESS_ID;
+  const button=document.getElementById(source==='home'?'agai-keybox-home-read':'agai-keybox-read');
+  if(button){button.textContent='Chargement…';button.setAttribute('aria-pressed','true');}
+  void agaiKeyboxRead(source,requestId);
+}
+function agaiKeyboxKeyDown(source,event){
+  if(event.key!==' '&&event.key!=='Enter')return;
+  event.preventDefault();
+  if(!event.repeat)agaiKeyboxPressStart(source,event);
+}
+function agaiKeyboxKeyUp(event){
+  if(event.key===' '||event.key==='Enter')agaiKeyboxPressEnd();
+}
+function agaiKeyboxPressEnd(){agaiKeyboxHide();}
+async function agaiKeyboxRead(source,requestId){
+  if(!AGAI_KEYBOX_PRESS_ACTIVE||requestId!==AGAI_KEYBOX_PRESS_ID
+    ||!CU||!agaiStationOptionEnabled(CU.caserneId,'keybox'))return;
   const station=CU.caserneId,login=CU.l;
   const home=source==='home';
   const button=document.getElementById(home?'agai-keybox-home-read':'agai-keybox-read');
-  if(button)button.disabled=true;
   try{
     const result=await fmpaPlanRequest('rpc/agai_station_keybox_read',{p_station:station});
-    if(!CU||CU.caserneId!==station||CU.l!==login||!agaiStationOptionEnabled(station,'keybox'))return;
+    if(!AGAI_KEYBOX_PRESS_ACTIVE||requestId!==AGAI_KEYBOX_PRESS_ID
+      ||AGAI_KEYBOX_PRESS_SOURCE!==source||!CU||CU.caserneId!==station||CU.l!==login
+      ||!agaiStationOptionEnabled(station,'keybox'))return;
     const output=document.getElementById(home?'agai-keybox-home-value':'agai-keybox-value');
     if(output){
       output.textContent=result&&result.configured?String(result.code):'Aucun code défini pour cette caserne.';
       output.hidden=false;
       AGAI_KEYBOX_VISIBLE_STATION=station;
-      AGAI_KEYBOX_HIDE_TIMER=setTimeout(agaiKeyboxHide,20000);
     }
-  }catch(error){showToast('Code indisponible ou accès refusé.','warn');}
-  finally{if(button)button.disabled=false;}
+  }catch(error){
+    if(AGAI_KEYBOX_PRESS_ACTIVE&&requestId===AGAI_KEYBOX_PRESS_ID)
+      showToast('Code indisponible ou accès refusé.','warn');
+  }finally{
+    if(button&&AGAI_KEYBOX_PRESS_ACTIVE&&requestId===AGAI_KEYBOX_PRESS_ID)
+      button.textContent='Maintenir';
+  }
 }
 async function agaiKeyboxSet(){
   const input=document.getElementById('agai-keybox-new');
@@ -35574,6 +35609,11 @@ async function agaiKeyboxSet(){
 }
 if(typeof document!=='undefined'&&typeof document.addEventListener==='function')
   document.addEventListener('visibilitychange',function(){if(document.hidden)agaiKeyboxHide();});
+if(typeof window!=='undefined'&&typeof window.addEventListener==='function'){
+  window.addEventListener('pointerup',agaiKeyboxPressEnd);
+  window.addEventListener('pointercancel',agaiKeyboxPressEnd);
+  window.addEventListener('blur',agaiKeyboxPressEnd);
+}
 
 // Habilitations téléphoniques du chef de corps : lues du serveur, jamais de
 // CASERNE_DATA. Un droit absent ou illisible n'autorise aucune attribution.
@@ -35820,7 +35860,7 @@ let AGAI_NOTIFICATION_SW=null;
 function agaiNotificationWorker(){
   if(AGAI_NOTIFICATION_SW)return AGAI_NOTIFICATION_SW;
   if(typeof navigator==='undefined'||!('serviceWorker' in navigator))return Promise.resolve(null);
-  AGAI_NOTIFICATION_SW=navigator.serviceWorker.register('agai-push-sw.js?v=V202612_0030',{scope:'/AGAI/'})
+  AGAI_NOTIFICATION_SW=navigator.serviceWorker.register('agai-push-sw.js?v=V202612_0031',{scope:'/AGAI/'})
     .catch(function(){return null;});
   return AGAI_NOTIFICATION_SW;
 }
