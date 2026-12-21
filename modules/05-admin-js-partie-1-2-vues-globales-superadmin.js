@@ -506,7 +506,7 @@ function renderSuperAdminOperationalStations(){
   const stationName=function(id){const station=CASERNES.find(function(item){return item.id===id;});return station?station.nom:id;};
   return '<div style="background:#fff;border:1px solid #E2E8F0;border-radius:14px;padding:16px;margin-bottom:16px;">'
     +'<h3 style="font-size:15px;margin:0 0 5px;">État-Major · casernes d’exercice</h3>'
-    +'<p style="font-size:12px;color:#64748B;">Ces accès permettent la prise d’appel et les interventions. Ils ne donnent pas les pouvoirs de superadmin et ne déplacent ni les fiches ni les engagements passés.</p>'
+    +'<p style="font-size:12px;color:#64748B;">Ces accès délimitent les casernes où la prise d’appel et les interventions sont possibles, sous réserve des droits du compte. Ils ne donnent pas les pouvoirs de superadmin et ne déplacent ni les fiches ni les engagements passés.</p>'
     +(rows.length?rows.map(function(account){
       const login=escHtml(account.login), home=account.caserneId;
       const stations=Array.isArray(account.operationalStations)?account.operationalStations:[];
