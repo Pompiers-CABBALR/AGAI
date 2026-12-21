@@ -43,7 +43,7 @@ function sortByName(list){
 function fullName(u){return u?u.nom+' '+u.prenom:'';}
 function fullNameAff(u){return u?(u.nom+' '+u.prenom).trim():'';}
 function shortName(u){return u?u.nom+' '+u.prenom.charAt(0)+'.':'';}
-const PERSONNEL_STATUS_LABELS={actif:'Actif',arret:'Arrêt de travail',disponibilite:'Mise en disponibilité',suspension:'Suspension administrative',demission:'Démission',licenciement:'Licenciement',retraite:'Retraite',mutation:'Mutation'};
+const PERSONNEL_STATUS_LABELS={actif:'Actif',arret:'Arrêt de travail',disponibilite:'Mise en disponibilité',suspension:'Suspension administrative',demission:'Démission',licenciement:'Radiation',retraite:'Retraite',mutation:'Mutation'};
 const PERSONNEL_AUDIT_FIELDS={nom:'nom',prenom:'prénom',matricule:'matricule',grade:'grade',fonction:'fonction',fonction2:'fonction secondaire',rights:'droits',fonctionsFormateur:'fonctions de formateur',responsableFormation:'responsable formation',appRole:'rôle applicatif',p:'mot de passe',status:'situation',starts_on:'début',ends_on:'fin'};
 let _personnelAuditRequest=0;
 function personnelAuditValue(value){
