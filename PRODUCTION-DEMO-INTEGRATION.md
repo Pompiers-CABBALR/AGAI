@@ -27,3 +27,9 @@
 - Publier par lots réversibles avec critères de retour arrière. Ne pas supprimer de données existantes par migration.
 
 La priorité manuelle et le retrait du bandeau d'impression sont publiés depuis V202612_0020. Les vues des effectifs et formateurs, puis les statistiques agrégées du chef de corps sont publiées en V21 à V24. Le calendrier FMPA partagé est préparé ici : mois pédagogique distinct de la date réelle, demandes et décisions, horaires de caserne et journal d'audit. Les événements communs et son intégration au planning annuel restent à faire. Les accès opérationnels multi-casernes et le transfert du responsable formation vers l'État-Major ne sont pas encore réalisés.
+
+## Transfert du responsable formation : garde-fou
+
+- Le compte technique de Valéry Leriche appartient encore à CIS05. Le transfert physique immédiat n'est pas sûr : il conserve des disponibilités de Lapugnoy pour les semaines récentes ou futures, en plus de ses interventions historiques. La consigne est de **conserver** ces engagements, pas de les annuler ou de les déplacer dans les archives.
+- La migration `20261221080529_formation_emaj_transfer_preflight.sql` ajoute uniquement un diagnostic en lecture seule, accessible au superadministrateur. Il compte les fiches historiques et les engagements encore liés à la caserne d'origine, vérifie le compte Auth et la fiche source, et signale explicitement qu'un transfert direct n'est pas prêt. Aucun appel de cette fonction ne modifie les données.
+- Le rattachement métier daté à l'État-Major doit être séparé de la caserne d'exercice. Avant de l'activer, il faut faire dépendre les sélecteurs d'équipage, la disponibilité, les astreintes téléphoniques et les statistiques/indemnités de cette double relation, avec une date d'effet sans rétroactivité. La caserne d'exercice Lapugnoy restera accordée. Le code de cette branche ne prétend pas effectuer ce basculement.
