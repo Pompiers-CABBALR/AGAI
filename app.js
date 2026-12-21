@@ -21949,7 +21949,7 @@ function exportAdminMonthlyExcel(){
 //   2. Si oui → un bandeau invite l'utilisateur à recharger (il garde la main).
 //   3. Le rechargement reste toujours manuel afin de ne jamais interrompre
 //      un départ, une intervention ou une consultation opérationnelle.
-const APP_VERSION='V202612_0021';
+const APP_VERSION='V202612_0022';
 const _VER_CHECK_MS=2*60*1000;      // contrôle toutes les 2 minutes
 let _verNouvelle=null;              // version détectée en ligne
 let _verReloading=false;
@@ -30282,24 +30282,30 @@ function deleteFmpa(id){
 // FORMATION
 // ══════════════════════════════════════════════════════
 function rFormation() {
+  const repertoire=document.getElementById('form-btn-repertoire');
+  const canRead=!!(CU&&['responsable_formation','superadmin'].includes(CU.appRole));
+  if(repertoire)repertoire.style.display=canRead?'':'none';
   // Conserver le sous-onglet actif si possible, sinon fmpa par défaut
   const activeBtn=document.querySelector('#form-subtabs .btn.pr');
   if(activeBtn){
     const m=activeBtn.getAttribute('onclick').match(/'([^']+)'/);
-    if(m)return showFormTab(m[1],activeBtn);
+    if(m)return showFormTab(m[1]==='repertoire'&&!canRead?'fmpa':m[1],m[1]==='repertoire'&&!canRead?document.getElementById('form-btn-fmpa'):activeBtn);
   }
   showFormTab('fmpa', document.getElementById('form-btn-fmpa'));
 }
 
 function showFormTab(tab, btn) {
+  if(tab==='repertoire'&&!(CU&&['responsable_formation','superadmin'].includes(CU.appRole)))return;
   document.querySelectorAll('#form-subtabs .btn').forEach(b => b.classList.remove('pr'));
   if (btn) btn.classList.add('pr');
   document.getElementById('form-tab-fmpa').style.display = tab === 'fmpa' ? '' : 'none';
   document.getElementById('form-tab-stagiaires').style.display = tab === 'stagiaires' ? '' : 'none';
   document.getElementById('form-tab-formateurs').style.display = tab === 'formateurs' ? '' : 'none';
+  document.getElementById('form-tab-repertoire').style.display = tab === 'repertoire' ? '' : 'none';
   if (tab === 'fmpa') rFmpaInit();
   else if (tab === 'stagiaires') rFormStagiaires();
   else if (tab === 'formateurs') rFormFormateurs();
+  else if (tab === 'repertoire') refreshEtatMajorTrainers();
 }
 
 // ── Heures stagiaires ──
@@ -30480,7 +30486,6 @@ function rFormFormateurs(){
   if(btn){btn.style.display='';btn.textContent='+ Nouvelle formation';}
   rFormFormList();
   rFormFormRecap();
-  refreshEtatMajorTrainers();
 }
 
 async function refreshEtatMajorTrainers(){
@@ -30501,7 +30506,7 @@ async function refreshEtatMajorTrainers(){
     });
     panel.innerHTML='<div class="panel-title">👨‍🏫 Formateurs par caserne <button type="button" class="btn sm" onclick="refreshEtatMajorTrainers()">Actualiser</button></div>'
       +'<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:10px;">'
-      +sortedCasernesForDisplay(OP_CASERNES()).map(function(station){
+      +[{id:'EMAJ',nom:'État-Major'},...sortedCasernesForDisplay(OP_CASERNES()).filter(function(station){return station.id!=='EMAJ';})].map(function(station){
         const trainers=byStation.get(station.id)||[];
         return '<div style="border:1px solid var(--brd);border-radius:8px;padding:9px;">'
           +'<strong>'+escHtml(station.nom)+'</strong>'
@@ -30509,6 +30514,8 @@ async function refreshEtatMajorTrainers(){
             const functions=Array.isArray(person.fonctions)?person.fonctions.join(', '):'';
             return '<div style="font-size:12px;border-top:1px solid var(--brd);margin-top:5px;padding-top:5px;">'
               +escHtml([person.grade,person.nom,person.prenom].filter(Boolean).join(' '))
+              +(person.fonction?'<div style="font-size:11px;color:var(--t2);">'+escHtml(person.fonction)+'</div>':'')
+              +(station.id==='EMAJ'&&person.caserne_exercice&&person.caserne_exercice!=='EMAJ'?'<div style="font-size:11px;color:#92400E;">Rattachement opérationnel actuel : '+escHtml((CASERNES.find(function(item){return item.id===person.caserne_exercice;})||{}).nom||person.caserne_exercice)+'</div>':'')
               +(functions?'<div style="font-size:11px;color:var(--t2);">'+escHtml(functions)+'</div>':'')+'</div>';
           }).join(''):'<div style="font-size:11px;color:var(--t2);margin-top:5px;">Aucun formateur déclaré</div>')
           +'</div>';

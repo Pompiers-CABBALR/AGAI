@@ -2,10 +2,20 @@ const test=require('node:test');
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const vm=require('node:vm');
+const html=fs.readFileSync('index.html','utf8');
 
 const escape=value=>String(value).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 const stations=[{id:'CIS02',nom:'UT Divion',couleur:'#145DBF'},
   {id:'CIS05',nom:'UT Lapugnoy',couleur:'#CA3128'}];
+
+test('la liste des formateurs est séparée des rapports et masquée sans rôle autorisé',()=>{
+  assert.match(html,/id="form-btn-repertoire"[^>]+style="display:none;"/);
+  const formateurs=html.slice(html.indexOf('id="form-tab-formateurs"'),html.indexOf('id="form-tab-repertoire"'));
+  assert.doesNotMatch(formateurs,/id="etat-major-trainers-panel"/);
+  assert.match(html.slice(html.indexOf('id="form-tab-repertoire"')),/id="etat-major-trainers-panel"/);
+  const source=fs.readFileSync('modules/20-formations-js.js','utf8');
+  assert.match(source,/tab==='repertoire'&&\!\(CU&&\['responsable_formation','superadmin'\]/);
+});
 
 for(const file of ['modules/05-admin-js-partie-1-2-vues-globales-superadmin.js','app.js']){
   const source=fs.readFileSync(file,'utf8');
@@ -43,8 +53,9 @@ for(const file of ['modules/20-formations-js.js','app.js']){
     let calls=0;
     const ctx={CU:{l:'agent',appRole:'agent'},
       document:{getElementById:id=>id==='etat-major-trainers-panel'?panel:null},
-      etatMajorReadRpc:async()=>{calls++;return [{caserne_id:'CIS02',nom:'<script>',prenom:'Agent',grade:'Caporal',fonctions:['FMPA']}];},
-      OP_CASERNES:()=>stations,sortedCasernesForDisplay:items=>items,escHtml:escape};
+      etatMajorReadRpc:async()=>{calls++;return [{caserne_id:'CIS02',nom:'<script>',prenom:'Agent',grade:'Caporal',fonctions:['FMPA']},
+        {caserne_id:'EMAJ',nom:'Formateur',prenom:'Exemple',grade:'Lieutenant',fonction:'Responsable formation',caserne_exercice:'CIS05',fonctions:['Secourisme']}];},
+      CASERNES:stations,OP_CASERNES:()=>stations,sortedCasernesForDisplay:items=>items,escHtml:escape};
     vm.runInNewContext(source.slice(start,end),ctx);
     await ctx.refreshEtatMajorTrainers();
     assert.equal(panel.style.display,'none');
@@ -57,6 +68,8 @@ for(const file of ['modules/20-formations-js.js','app.js']){
     await ctx.refreshEtatMajorTrainers();
     assert.equal(calls,1);
     assert.match(panel.innerHTML,/UT Divion/);
+    assert.match(panel.innerHTML,/État-Major/);
+    assert.match(panel.innerHTML,/Rattachement opérationnel actuel : UT Lapugnoy/);
     assert.match(panel.innerHTML,/&lt;script&gt;/);
     assert.doesNotMatch(panel.innerHTML,/<script>/);
     ctx.etatMajorReadRpc=async()=>{throw new Error('offline');};
