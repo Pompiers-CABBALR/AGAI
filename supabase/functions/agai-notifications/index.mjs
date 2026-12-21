@@ -11,7 +11,13 @@ const encoder = new TextEncoder();
 const EVENT_TYPES = new Set([
   'intervention_pending','pilp_pending','intervention_started','pilp_started',
   'intervention_review','astreinte_change_requested','renfort_requested',
-  'relief_requested','pending_threshold'
+  'relief_requested','pending_threshold','dispo_reminder',
+  'week_validation_reminder','piquet_validation_reminder','fmpa_reminder',
+  'inter_uti_reminder','sainte_barbe_reminder','common_event_reminder'
+]);
+const REMINDER_TYPES = new Set([
+  'dispo_reminder','week_validation_reminder','piquet_validation_reminder',
+  'fmpa_reminder','inter_uti_reminder','sainte_barbe_reminder','common_event_reminder'
 ]);
 
 function cors() { return {
@@ -152,15 +158,167 @@ function recipientAllowed(link,profile,access,credential,crew,rule,teamLeads,pho
   return (rule.recipient_ids||[]).includes(link.auth_user_id) ||
     (rule.role_codes||[]).some(code=>roles.has(code));
 }
-function preferenceAllows(preference,eventType,now) {
+function preferenceAllows(preference,eventType,now,mandatory=false) {
+  if(mandatory)return true;
   return preference?.enabled!==false &&
     !(preference?.mute_until&&Date.parse(preference.mute_until)>now.getTime()) &&
     !preference?.muted_types?.includes(eventType);
 }
+function reminderParisClock(now=new Date()) {
+  const parts=Object.fromEntries(new Intl.DateTimeFormat('en-CA',{
+    timeZone:'Europe/Paris',year:'numeric',month:'2-digit',day:'2-digit',
+    hour:'2-digit',minute:'2-digit',hourCycle:'h23'
+  }).formatToParts(now).filter(part=>part.type!=='literal').map(part=>[part.type,part.value]));
+  return {date:parts.year+'-'+parts.month+'-'+parts.day,
+    minutes:Number(parts.hour)*60+Number(parts.minute)};
+}
+function reminderDateShift(date,days) {
+  const d=new Date(date+'T12:00:00Z');
+  d.setUTCDate(d.getUTCDate()+days);
+  return d.toISOString().slice(0,10);
+}
+function reminderDayIndex(date) {return new Date(date+'T12:00:00Z').getUTCDay();}
+function reminderDue(targetDate,schedule,clock) {
+  const due=reminderDateShift(targetDate,-Number(schedule.days_before));
+  const [hour,minute]=String(schedule.time).split(':').map(Number);
+  const days=(Date.parse(clock.date+'T12:00:00Z')-Date.parse(due+'T12:00:00Z'))/86400000;
+  const late=days*1440+clock.minutes-hour*60-minute;
+  return late>=0&&late<15;
+}
+function reminderWeekStarts(clock,weekStartDay) {
+  const dates=[];
+  for(let delta=-7;delta<=43;delta++){
+    const date=reminderDateShift(clock.date,delta);
+    if(reminderDayIndex(date)===weekStartDay)dates.push(date);
+  }
+  return dates;
+}
+function reminderDeadline(weekStart,config,kind) {
+  const startDay=Number(config?.weekStartDay??1);
+  const deadline=config?.[kind]||{dayOfWeek:kind==='deadline'?5:0,hour:18,minute:0};
+  return {date:reminderDateShift(weekStart,-7+(Number(deadline.dayOfWeek)-startDay+7)%7),
+    minutes:Number(deadline.hour)*60+Number(deadline.minute)};
+}
+function reminderRuleEnabled(station,type,options,rules) {
+  return options.some(row=>row.caserne_id===station&&row.notifications_enabled===true)
+    &&rules.some(row=>row.caserne_id===station&&row.event_type===type&&row.enabled===true);
+}
+async function scanReminders(now=new Date()) {
+  const settings=await database('agai_notification_reminder_settings?select=caserne_id,reminder_type,enabled,schedules&enabled=eq.true');
+  if(!settings?.length)return {created:0,reason:'no_enabled_schedule'};
+  const clock=reminderParisClock(now);
+  const [options,rules,configs,dates,shared]=await Promise.all([
+    database('agai_station_options?select=caserne_id,notifications_enabled'),
+    database('agai_notification_rules?select=caserne_id,event_type,enabled'),
+    database('records?select=caserne,data&type=eq.config&deleted=eq.false'),
+    database(query('agai_fmpa_dates',{select:'id,caserne_id,session_date,status',
+      session_date:'gte.'+clock.date,order:'session_date.asc',limit:'500'})),
+    database(query('agai_shared_calendar_events',{select:'id,event_kind,event_date,title',
+      event_date:'gte.'+clock.date,order:'event_date.asc',limit:'200'}))
+  ]);
+  const configByStation=new Map((configs||[]).map(row=>[row.caserne,row.data||{}]));
+  const events=[];
+  const append=(station,type,source,subjectDate,schedule,details)=>{
+    if(!reminderRuleEnabled(station,type,options||[],rules||[]))return;
+    if(!reminderDue(subjectDate,schedule,clock))return;
+    events.push({caserne_id:station,event_type:type,source_id:source,
+      dedupe_key:[source,subjectDate,schedule.days_before,schedule.time].join(':'),
+      details:{...details,subject_date:subjectDate,days_before:schedule.days_before,
+        reminder_time:schedule.time}});
+  };
+  for(const setting of settings){
+    const type=setting.reminder_type,schedules=setting.schedules||[];
+    if(!REMINDER_TYPES.has(type)||!Array.isArray(schedules)||!schedules.length)continue;
+    if(['dispo_reminder','week_validation_reminder','piquet_validation_reminder'].includes(type)){
+      const station=setting.caserne_id,config=configByStation.get(station);
+      if(!config)continue;
+      const astr=config.astrConfig||{},startDay=Number(astr.weekStartDay??1);
+      for(const weekStart of reminderWeekStarts(clock,startDay)){
+        const week=weekStart.replaceAll('-','');
+        if(type==='week_validation_reminder'&&config.disposValidated?.[week]===true)continue;
+        if(type==='piquet_validation_reminder'&&config.piquetsValidated?.[week]===true)continue;
+        const deadline=reminderDeadline(weekStart,astr,
+          type==='dispo_reminder'?'deadline':'deadlinePiquet');
+        for(const schedule of schedules){
+          const dueDate=reminderDateShift(deadline.date,-Number(schedule.days_before));
+          const [hour,minute]=schedule.time.split(':').map(Number);
+          if(dueDate>deadline.date||dueDate===deadline.date&&hour*60+minute>=deadline.minutes)continue;
+          append(station,type,week,deadline.date,schedule,{week_key:week,deadline_date:deadline.date});
+        }
+      }
+    }else if(type==='fmpa_reminder'){
+      for(const item of dates||[]){
+        if(item.caserne_id!==setting.caserne_id||item.status!=='confirmed')continue;
+        for(const schedule of schedules)append(item.caserne_id,type,item.id,
+          item.session_date,schedule,{event_date:item.session_date});
+      }
+    }else if(setting.caserne_id==='EMAJ'){
+      const kind=type==='inter_uti_reminder'?'inter_uti'
+        :type==='sainte_barbe_reminder'?'sainte_barbe':'common';
+      for(const item of shared||[]){
+        if(item.event_kind!==kind)continue;
+        for(const station of options||[]){
+          if(!/^CIS[0-9]{2,}$/.test(station.caserne_id))continue;
+          for(const schedule of schedules)append(station.caserne_id,type,item.id,
+            item.event_date,schedule,{event_date:item.event_date,
+              ...(kind==='common'?{title:item.title}:{})});
+        }
+      }
+    }
+  }
+  if(events.length>500)throw new Error('reminder_batch_limit');
+  if(events.length)await database('agai_notification_events?on_conflict=caserne_id,event_type,dedupe_key',{
+    method:'POST',headers:{Prefer:'resolution=ignore-duplicates'},body:JSON.stringify(events)
+  });
+  return {created:events.length};
+}
+async function reminderCurrent(event) {
+  if(!REMINDER_TYPES.has(event.event_type))return {valid:true,submitted:new Set()};
+  const type=event.event_type,details=event.details||{};
+  const scope=['inter_uti_reminder','sainte_barbe_reminder','common_event_reminder'].includes(type)
+    ?'EMAJ':event.caserne_id;
+  const settings=await database(query('agai_notification_reminder_settings',{
+    select:'enabled,schedules',caserne_id:'eq.'+scope,reminder_type:'eq.'+type,limit:'1'
+  }));
+  const entry=settings?.[0];
+  if(!entry?.enabled||!entry.schedules?.some(item=>
+    item.days_before===details.days_before&&item.time===details.reminder_time))
+    return {valid:false,submitted:new Set()};
+  if(['fmpa_reminder','inter_uti_reminder','sainte_barbe_reminder',
+    'common_event_reminder'].includes(type)){
+    const table=type==='fmpa_reminder'?'agai_fmpa_dates':'agai_shared_calendar_events';
+    const select=type==='fmpa_reminder'?'caserne_id,session_date,status':'event_kind,event_date';
+    const item=(await database(query(table,{select,id:'eq.'+event.source_id,limit:'1'})))?.[0];
+    const valid=type==='fmpa_reminder'
+      ?item?.caserne_id===event.caserne_id&&item?.status==='confirmed'
+        &&item?.session_date===details.event_date
+      :item?.event_kind===(type==='inter_uti_reminder'?'inter_uti'
+        :type==='sainte_barbe_reminder'?'sainte_barbe':'common')
+        &&item?.event_date===details.event_date;
+    return {valid,submitted:new Set()};
+  }
+  const week=String(details.week_key||'');
+  if(!/^\d{8}$/.test(week)||week!==event.source_id)return {valid:false,submitted:new Set()};
+  const config=(await database(query('records',{select:'data',type:'eq.config',
+    caserne:'eq.'+event.caserne_id,deleted:'eq.false',limit:'1'})))?.[0]?.data;
+  if(!config)return {valid:false,submitted:new Set()};
+  if(type==='week_validation_reminder'&&config.disposValidated?.[week]===true
+    ||type==='piquet_validation_reminder'&&config.piquetsValidated?.[week]===true)
+    return {valid:false,submitted:new Set()};
+  const deadline=reminderDeadline(week.slice(0,4)+'-'+week.slice(4,6)+'-'+week.slice(6,8),
+    config.astrConfig||{},type==='dispo_reminder'?'deadline':'deadlinePiquet');
+  if(deadline.date!==details.deadline_date)return {valid:false,submitted:new Set()};
+  if(type!=='dispo_reminder')return {valid:true,submitted:new Set()};
+  const rows=await database(query('records',{select:'data',type:'eq.dispo',
+    caserne:'eq.'+event.caserne_id,deleted:'eq.false','data->>wk':'eq.'+week}));
+  const submitted=new Set((rows||[]).filter(row=>row.data?.slots&&
+    Object.keys(row.data.slots).length>0).map(row=>row.data.login));
+  return {valid:true,submitted};
+}
 async function dispatch(event) {
   const [options, rules, links, users, teams, duties, access, credentials] = await Promise.all([
     database(query('agai_station_options',{select:'notifications_enabled',caserne_id:'eq.'+event.caserne_id,limit:'1'})),
-    database(query('agai_notification_rules',{select:'enabled,role_codes,recipient_ids',caserne_id:'eq.'+event.caserne_id,event_type:'eq.'+event.event_type,limit:'1'})),
+    database(query('agai_notification_rules',{select:'enabled,role_codes,recipient_ids,mandatory',caserne_id:'eq.'+event.caserne_id,event_type:'eq.'+event.event_type,limit:'1'})),
     database(query('agai_auth_links',{select:'auth_user_id,login,caserne_id,app_role',
       or:'(caserne_id.eq.'+event.caserne_id+',app_role.eq.superadmin,app_role.eq.chef_corps)'})),
     database(query('records',{select:'data',caserne:'eq.'+event.caserne_id,type:'eq.user',deleted:'eq.false'})),
@@ -171,6 +329,8 @@ async function dispatch(event) {
   ]);
   if (!options?.[0]?.notifications_enabled || !rules?.[0]?.enabled) return {done:true,reason:'disabled'};
   const rule = rules[0];
+  const reminder=await reminderCurrent(event);
+  if(!reminder.valid)return {done:true,reason:'stale_reminder'};
   const profileByLogin = new Map((users||[]).map(row => [row.data?.l,row.data]));
   const external=(links||[]).filter(link=>link.caserne_id!==event.caserne_id
     &&(rule.role_codes||[]).includes(link.app_role));
@@ -195,6 +355,7 @@ async function dispatch(event) {
   const credentialByLogin = new Map((credentials||[]).map(row => [row.login,row]));
   const preselected = new Map();
   for (const link of links||[]) {
+    if(event.event_type==='dispo_reminder'&&reminder.submitted.has(link.login))continue;
     const profile = profileByLogin.get(link.login);
     if (recipientAllowed(link,profile,accessByLogin.get(link.login),credentialByLogin.get(link.login),
       crew,rule,teamLeads,phoneLogin,now,event.caserne_id))
@@ -206,7 +367,8 @@ async function dispatch(event) {
   })):[];
   const preferenceByUser=new Map((preferences||[]).map(row=>[row.user_id,row]));
   const chosen=new Set(ids.filter(id=>{
-    return preferenceAllows(preferenceByUser.get(id),event.event_type,now);
+    return preferenceAllows(preferenceByUser.get(id),event.event_type,now,
+      REMINDER_TYPES.has(event.event_type)&&rule.mandatory===true);
   }));
   const existingInbox = await database(query('agai_notification_inbox',{
     select:'event_id,user_id',event_id:'eq.'+event.id
@@ -254,6 +416,24 @@ async function verifyDispatch(id,signature) {
   const expected = new Uint8Array(await crypto.subtle.sign('HMAC',key,encoder.encode(String(id))));
   const actual = Uint8Array.from(String(signature).match(/../g),hex => parseInt(hex,16));
   return expected.length===actual.length && expected.every((byte,index) => byte===actual[index]);
+}
+async function verifyReminderScan(minute,signature) {
+  if(!Number.isSafeInteger(minute)||Math.abs(minute-Math.floor(Date.now()/60000))>2
+    ||!/^[a-f0-9]{64}$/.test(String(signature||'')))return false;
+  const secret=await database('rpc/agai_notification_service_secret',{method:'POST',body:'{}'});
+  const key=await crypto.subtle.importKey('raw',encoder.encode(secret),
+    {name:'HMAC',hash:'SHA-256'},false,['sign']);
+  const expected=new Uint8Array(await crypto.subtle.sign('HMAC',key,
+    encoder.encode('scan:'+minute)));
+  const actual=Uint8Array.from(signature.match(/../g),hex=>parseInt(hex,16));
+  let different=0;
+  for(let index=0;index<expected.length;index++)different|=expected[index]^actual[index];
+  return different===0;
+}
+async function handleReminderScan(input) {
+  if(!await verifyReminderScan(Number(input.minute),input.signature))
+    return reply({error:'signature_refused'},403);
+  return reply(await scanReminders());
 }
 async function handleDispatch(input) {
   if (!await verifyDispatch(Number(input.id),input.signature)) return reply({error:'signature_refused'},403);
@@ -334,7 +514,7 @@ async function handleUser(req,input) {
       select:'notifications_enabled',caserne_id:'eq.'+actor.caserne_id,limit:'1'
     }));
     const rules = await database(query('agai_notification_rules',{
-      select:'event_type,enabled,role_codes,recipient_ids',caserne_id:'eq.'+actor.caserne_id
+      select:'event_type,enabled,role_codes,recipient_ids,mandatory',caserne_id:'eq.'+actor.caserne_id
     }));
     const [userRows,teamRows,dutyRows]=await Promise.all([
       database(query('records',{select:'data',caserne:'eq.'+actor.caserne_id,type:'eq.user',deleted:'eq.false'})),
@@ -349,8 +529,10 @@ async function handleUser(req,input) {
     const available=option?.[0]?.notifications_enabled&&currentPersonnelStatus(profile)==='actif'
       ?(rules||[]).filter(rule=>rule.enabled&&((rule.recipient_ids||[]).includes(actor.user_id)
         ||(rule.role_codes||[]).some(code=>roles.has(code)))).map(rule=>rule.event_type):[];
+    const mandatory=(rules||[]).filter(rule=>rule.enabled&&rule.mandatory
+      &&available.includes(rule.event_type)).map(rule=>rule.event_type);
     return reply({preference:preference?.[0]||{enabled:true,muted_types:[],mute_until:null},
-      stationEnabled:option?.[0]?.notifications_enabled===true,available,
+      stationEnabled:option?.[0]?.notifications_enabled===true,available,mandatory,
       automaticPause:currentPersonnelStatus(profile)!=='actif',rules});
   }
   if (input.action==='inbox' || input.action==='mark_read') {
@@ -375,7 +557,7 @@ async function handleUser(req,input) {
       return reply({error:'Réservé au superadmin'},403);
     const [stations,rules,accounts] = await Promise.all([
       database('agai_station_options?select=caserne_id,notifications_enabled,alert_threshold_enabled,alert_start,alert_step'),
-      database('agai_notification_rules?select=caserne_id,event_type,enabled,role_codes,recipient_ids'),
+      database('agai_notification_rules?select=caserne_id,event_type,enabled,role_codes,recipient_ids,mandatory'),
       database('agai_auth_links?select=auth_user_id,login,caserne_id,app_role')
     ]);
     return reply({stations,rules,accounts});
@@ -392,9 +574,11 @@ if (typeof Deno!=='undefined') Deno.serve(async req => {
   let input;
   try { input=await req.json(); } catch { return reply({error:'Requête invalide'},400); }
   if (!input || typeof input.action!=='string') return reply({error:'Action invalide'},400);
-  try { return input.action==='dispatch' ? await handleDispatch(input) : await handleUser(req,input); }
+  try { return input.action==='dispatch' ? await handleDispatch(input)
+    :input.action==='scan_reminders'?await handleReminderScan(input):await handleUser(req,input); }
   catch { return reply({error:'Service momentanément indisponible'},503); }
 });
 
 export {endpointAllowed,currentPersonnelStatus,currentAccessStatus,crewLogins,rolesFor,
-  recipientAllowed,preferenceAllows};
+  recipientAllowed,preferenceAllows,reminderParisClock,reminderDateShift,
+  reminderDue,reminderWeekStarts,reminderDeadline,scanReminders,reminderCurrent};

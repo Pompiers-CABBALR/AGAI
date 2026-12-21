@@ -326,7 +326,12 @@ function showAstrTab(sub,btn){
   if(sub==='planning')rAstrPlanning();
   if(sub==='dispo')rAstrDispo();
   if(sub==='piquets'){astrPiquetWeek=0;rAstrPiquets();}
-  if(sub==='equipes'){rAstrEquipes();loadTeamAudit();}
+  if(sub==='equipes'){
+    rAstrEquipes();loadTeamAudit();
+    if(typeof agaiReminderSettingsLoad==='function')
+      agaiReminderSettingsLoad('agai-weekly-reminders',CURRENT_CASERNE_ID,
+        AGAI_WEEKLY_REMINDERS);
+  }
   if(sub==='weekend')rAstrWeekend();
   if(sub==='tel')rAstrTel();
 }
