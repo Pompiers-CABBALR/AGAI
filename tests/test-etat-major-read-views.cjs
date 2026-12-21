@@ -15,6 +15,32 @@ test('la liste des formateurs est séparée des rapports et masquée sans rôle 
   assert.match(html.slice(html.indexOf('id="form-tab-repertoire"')),/id="etat-major-trainers-panel"/);
   const source=fs.readFileSync('modules/20-formations-js.js','utf8');
   assert.match(source,/tab==='repertoire'&&\!\(CU&&\['responsable_formation','superadmin'\]/);
+  assert.match(html,/id="acc-etat-major-formation" hidden/);
+  assert.match(html,/Voir la liste des formateurs de toutes les casernes/);
+});
+test('le calendrier FMPA est visible pour tout agent, sans ouvrir les rapports de formation',()=>{
+  const rights=fs.readFileSync('modules/02-auth-js-partie-1-2-structure-casernes-numerotation.js','utf8');
+  const form=fs.readFileSync('modules/20-formations-js.js','utf8');
+  assert.match(rights,/function hasFormationRight\(\)\{[\s\S]*?return !!CU;/);
+  assert.match(form,/\['fmpa','stagiaires','formateurs'\]\.forEach/);
+  assert.match(form,/!\['calendrier','repertoire'\]\.includes\(tab\)&&!hasFormationManageRight\(\)/);
+  const calendarSql=fs.readFileSync('supabase/migrations/20261220202951_fmpa_shared_calendar.sql','utf8');
+  assert.match(calendarSql,/agai_fmpa_themes_read[\s\S]*actor\.can_login/);
+  assert.match(calendarSql,/agai_fmpa_dates_read[\s\S]*status = 'confirmed'/);
+});
+test('la carte État-Major montre le responsable formation sans déplacer sa caserne',()=>{
+  const source=fs.readFileSync('modules/05-admin-js-partie-1-2-vues-globales-superadmin.js','utf8');
+  const start=source.indexOf('function renderSuperAdminTrainingLead(){');
+  const end=source.indexOf('function refreshSuperAdminTrainingLead(){',start);
+  assert.ok(start>=0&&end>start);
+  const ctx={SUPERADMIN_ACCESS_AUDIT:{accounts:[{login:'formateur.test',firstName:'Valéry',lastName:'Exemple',caserneId:'CIS05',appRole:'responsable_formation'}]},
+    SUPERADMIN_ALL_STATIONS_LOADED:false,CASERNES:stations,OP_CASERNES:()=>stations,CASERNE_DATA:{},escHtml:escape};
+  vm.runInNewContext(source.slice(start,end),ctx);
+  const card=ctx.renderSuperAdminTrainingLead();
+  assert.match(card,/Valéry Exemple/);
+  assert.match(card,/Rattachement opérationnel conservé : UT Lapugnoy/);
+  assert.match(card,/saOpenEtatMajorTrainers/);
+  assert.doesNotMatch(card,/mot de passe|secret/i);
 });
 
 for(const file of ['modules/05-admin-js-partie-1-2-vues-globales-superadmin.js','app.js']){

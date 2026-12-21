@@ -16,7 +16,7 @@ test('la vue attend le chargement complet avant d’afficher les effectifs',()=>
   const rendered=[];
   const ctx={SUPERADMIN_ALL_STATIONS_LOADED:false,CASERNE_DATA:{CIS01:{users:[{nom:'Martin',prenom:'Anne'}],ivs:[{id:1}],equipes:[]}},
     OP_CASERNES:()=>[station],isInterventionComptabilisee:()=>true,
-    escHtml:value=>String(value),refreshSuperAdminStationAdmins:()=>{},renderSuperAdmin:()=>rendered.push(true),
+    escHtml:value=>String(value),refreshSuperAdminStationAdmins:()=>{},refreshSuperAdminTrainingLead:()=>{},renderSuperAdmin:()=>rendered.push(true),
     document:{getElementById:id=>nodes[id]||null,activeElement:{tagName:'BODY'}}};
   vm.runInNewContext(source+'\nglobalThis.renderRoster=renderSuperAdminStationRoster;globalThis.refreshRoster=refreshSuperAdminStationRoster;',ctx);
   assert.match(ctx.renderRoster(station),/Chargement des effectifs/);

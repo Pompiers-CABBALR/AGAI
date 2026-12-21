@@ -24,8 +24,21 @@ function openAccueilInterventionFilter(scope,status){
   showSubtab(scope,subtab,true);
   showT('interv',nav);
 }
+function accOpenEtatMajorTrainers(){
+  if(!CU||CU.appRole!=='responsable_formation')return;
+  const nav=document.getElementById('nav-formation');
+  if(nav)showT('formation',nav);
+  const button=document.getElementById('form-btn-repertoire');
+  if(button)showFormTab('repertoire',button);
+}
 function rAccueil(){
   if(!CU)return;
+  const training=document.getElementById('acc-etat-major-formation');
+  if(training)training.hidden=CU.appRole!=='responsable_formation';
+  if(typeof agaiChiefPhoneDutiesRender==='function')agaiChiefPhoneDutiesRender();
+  if(typeof agaiChiefPhoneDutiesLoad==='function')agaiChiefPhoneDutiesLoad();
+  if(typeof agaiKeyboxHomeRender==='function')agaiKeyboxHomeRender();
+  if(typeof agaiStationOptionsLoad==='function')agaiStationOptionsLoad();
   const h=N().getHours();
   const salut=h>=18?'Bonsoir':h>=12?'Bon après-midi':'Bonjour';
   const prenomAff=CU.prenom||(CU.nom||CU.l);

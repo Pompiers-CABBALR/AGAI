@@ -472,6 +472,7 @@ function refreshSuperAdminStationRoster(){
     if(target)target.innerHTML=renderSuperAdminStationRoster(station);
   });
   refreshSuperAdminStationAdmins();
+  refreshSuperAdminTrainingLead();
 }
 function superAdminStationRosterLoadFailed(){
   if(SUPERADMIN_ALL_STATIONS_LOADED)return;
@@ -588,6 +589,7 @@ async function loadSuperAdminAccessAudit(){
     const result=await response.json();
     if(!Array.isArray(result.accounts))throw new Error('invalid_response');
     SUPERADMIN_ACCESS_AUDIT=result;
+    refreshSuperAdminTrainingLead();
     const adminPanel=document.getElementById('sa-admin-overview');
     if(adminPanel)adminPanel.innerHTML=renderSuperAdminAdminOverview();
     refreshSuperAdminStationAdmins();
@@ -609,12 +611,43 @@ async function loadSuperAdminAccessAudit(){
 function superAdminSortedCasernes(){
   return sortedCasernesForDisplay(OP_CASERNES());
 }
+function renderSuperAdminTrainingLead(){
+  const server=SUPERADMIN_ACCESS_AUDIT?.accounts?.find(function(account){return account.appRole==='responsable_formation';});
+  let lead=server&&{login:server.login,prenom:server.firstName,nom:server.lastName,caserneId:server.caserneId};
+  if(!lead){
+    for(const station of OP_CASERNES()){
+      const user=(CASERNE_DATA[station.id]?.users||[]).find(function(item){return item.responsableFormation===true;});
+      if(user){lead={login:user.l,prenom:user.prenom,nom:user.nom,caserneId:station.id};break;}
+    }
+  }
+  const station=lead&&CASERNES.find(function(item){return item.id===lead.caserneId;});
+  return '<div style="background:#fff;border:1px solid #DBEAFE;border-radius:10px;padding:10px;margin-bottom:10px;">'
+    +'<div style="font-size:10px;font-weight:700;color:#1D4ED8;text-transform:uppercase;margin-bottom:4px;">Responsable formation · gestion État-Major</div>'
+    +(lead?'<div style="font-size:13px;font-weight:600;">'+escHtml([lead.prenom,lead.nom].filter(Boolean).join(' ')||lead.login)+'</div>'
+      +'<div style="font-size:11px;color:#64748B;">Rattachement opérationnel conservé : '+escHtml(station?.nom||lead.caserneId)+'</div>'
+      :'<div style="font-size:11px;color:#64748B;">'+(SUPERADMIN_ALL_STATIONS_LOADED||SUPERADMIN_ACCESS_AUDIT?'Aucun responsable formation désigné.':'Vérification du responsable formation…')+'</div>')
+    +'<button type="button" class="btn sm" style="margin-top:8px;" onclick="saOpenEtatMajorTrainers()">📋 Liste des formateurs</button></div>';
+}
+function refreshSuperAdminTrainingLead(){
+  const target=document.getElementById('sa-training-lead-card');
+  if(target)target.innerHTML=renderSuperAdminTrainingLead();
+}
+function saOpenEtatMajorTrainers(){
+  if(!isSuperAdmin())return;
+  saAccederEtatMajor();
+  const nav=document.getElementById('nav-formation');
+  if(nav)showT('formation',nav);
+  const btn=document.getElementById('form-btn-repertoire');
+  if(btn)showFormTab('repertoire',btn);
+}
 function renderSuperAdmin(){
   // Lecture seule : ouvrir la superadministration ne déclenche aucune
   // réparation ni écriture automatique vers Supabase.
   const body=document.getElementById('gv-body');
   if(typeof weekendForecastSettingsLoad==='function')weekendForecastSettingsLoad();
   if(typeof agaiStationOptionsLoad==='function')agaiStationOptionsLoad();
+  if(typeof agaiChiefPhoneGrantsLoad==='function')agaiChiefPhoneGrantsLoad();
+  if(typeof agaiStationPhotoRecipientsLoad==='function')agaiStationPhotoRecipientsLoad();
   // Section gestion des comptes (admins casernes + chef de corps)
   const sa=getSuperAdminAccount();
   const cc=getChefCorpsAccount();
@@ -708,6 +741,7 @@ function renderSuperAdmin(){
           <button class="btn sm" style="font-size:11px;" onclick="saSaveEmail('${c.id}')">&#x1F4BE; OK</button>
         </div>
       </div>
+      ${agaiStationPhotoRecipientFields(c.id)}
       <div style="margin-top:10px;border-top:1px solid #f0f0f0;padding-top:10px;">
         <div style="font-size:11px;font-weight:600;color:#666;margin-bottom:6px;">&#x1F4F1; PORTABLE D’ASTREINTE</div>
         <div style="display:flex;gap:6px;align-items:center;">
@@ -758,6 +792,8 @@ function renderSuperAdmin(){
       <div style="font-size:13px;font-weight:600;">${cc?escHtml(fullName(cc)):'Aucun chef de corps désigné'}</div>
       ${cc?`<div style="font-size:11px;color:#64748B;font-family:monospace;margin-top:2px;">${escHtml(cc.l||'')}</div>`:''}
     </div>
+    <div id="sa-training-lead-card">${renderSuperAdminTrainingLead()}</div>
+    <div id="sa-chief-phone-card">${agaiChiefPhoneGrantCard()}</div>
     <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;font-size:12px;">
       <div style="background:#fff;border-radius:8px;padding:8px;text-align:center;"><div style="font-size:22px;font-weight:700;color:${etatMajor.couleur};">${(etatMajorData.ivs||[]).filter(isInterventionComptabilisee).length}</div><div style="color:#666;">Interventions</div></div>
       <div style="background:#fff;border-radius:8px;padding:8px;text-align:center;"><div style="font-size:22px;font-weight:700;">${(etatMajorData.activites||[]).length}</div><div style="color:#666;">Activités</div></div>

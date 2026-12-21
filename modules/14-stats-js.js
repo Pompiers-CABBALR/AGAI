@@ -143,6 +143,8 @@ function canViewIndemnitesStatistics(){
 }
 
 function rStats(){
+  if(typeof CURRENT_CASERNE_ID!=='undefined'&&CURRENT_CASERNE_ID==='EMAJ'&&stVue==='indemnites'
+    &&typeof agaiChiefPhoneHoursLoad==='function')agaiChiefPhoneHoursLoad();
   // Nav fixée en haut
   const nav=document.getElementById('stats-nav');
   if(nav){
@@ -331,7 +333,22 @@ function indemnityAgentDailyDetailHTML(login){
   return '<div style="margin-top:12px;border:2px solid #111;border-radius:10px;overflow:hidden;"><div style="display:flex;justify-content:space-between;gap:10px;align-items:center;background:#F8FAFC;padding:9px 11px;border-bottom:2px solid #111;"><strong>Détail journalier — '+escHtml(detail.label)+'</strong><span style="font-size:11px;color:#475569;">'+detail.days.length+' jour'+(detail.days.length>1?'s':'')+'</span></div>'+(rows?'<div style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;font-size:12px;"><thead><tr style="background:#fff;border-bottom:1px solid #CBD5E1;"><th style="padding:6px 8px;text-align:left;">Date</th><th style="padding:6px 8px;text-align:center;">Heures</th><th style="padding:6px 8px;text-align:right;">Montant</th><th style="padding:6px 8px;text-align:left;">Répartition</th></tr></thead><tbody>'+rows+'</tbody></table></div>':'<div style="padding:14px;text-align:center;color:#64748B;">Aucune heure indemnisable sur cette période.</div>')+'</div>';
 }
 
+function statsIndemnityAgents(){
+  const agents=(USERS||[]).filter(function(user){return user&&user.l;}).slice();
+  if(CURRENT_CASERNE_ID==='EMAJ'){
+    const chief=typeof getChefCorpsAccount==='function'?getChefCorpsAccount():null;
+    if(chief?.l&&!agents.some(function(user){return user.l===chief.l;}))agents.push(chief);
+  }
+  return agents;
+}
 function rStatsIndemnites(){
+  if(CURRENT_CASERNE_ID==='EMAJ'&&getChefCorpsAccount()?.l
+    &&typeof AGAI_CHIEF_PHONE_HOURS_STATUS!=='undefined'
+    &&AGAI_CHIEF_PHONE_HOURS_STATUS!=='ready')
+    return '<div style="padding:20px;">Heures téléphoniques État-Major '
+      +(AGAI_CHIEF_PHONE_HOURS_STATUS==='error'
+        ?'indisponibles. <button class="btn" onclick="agaiChiefPhoneHoursLoad(true)">Réessayer</button>'
+        :'en cours de chargement…')+'</div>';
   const periodState=indemnityPeriodRows(CURRENT_CASERNE_ID);
   if(!periodState||periodState.status==='loading')return '<div style="padding:20px;">Chargement des périodes d’indemnités…</div>';
   if(periodState.status==='error')return '<div style="padding:20px;color:#991B1B;">'+escHtml(periodState.error)+' <button class="btn" onclick="delete indemnityPeriodsByStation[indemnityPeriodCacheKey(CURRENT_CASERNE_ID,stAnnee)];rStatsContent()">Réessayer</button></div>';
@@ -360,7 +377,7 @@ function rStatsIndemnites(){
   ];
   // Un superadministrateur rattaché à la caserne reste un agent opérationnel :
   // son statut d’administration ne doit pas l’exclure de ses indemnités.
-  const agents=[...(USERS||[])].filter(function(u){return u&&u.l;}).sort(function(a,b){return fullName(a).localeCompare(fullName(b),'fr');});
+  const agents=statsIndemnityAgents().sort(function(a,b){return fullName(a).localeCompare(fullName(b),'fr');});
   const rates=getStatsTaux();
   function emptyValue(){return {minutes:0,amount:0};}
   function emptyRow(user){const values={};categories.forEach(function(c){values[c.key]=emptyValue();});return {user:user,values:values,daily:{},unknownGrade:false};}
@@ -1609,7 +1626,7 @@ function adminMonthlyData(period){
   const fmpas=(fmpaGetData()||[]).filter(function(f){return (f.date||'').startsWith(period.prefixDate);});
   const stag=(formStagGetData()||[]).filter(function(f){return overlaps(f.ddebut,f.dfin);});
   const form=(formFormGetData()||[]).filter(function(f){return overlaps(f.ddebut,f.dfin);});
-  const astreintesTel=(USERS||[]).map(function(u){
+  const astreintesTel=statsIndemnityAgents().map(function(u){
     return {login:u.l,heures:astrTelTotalMois(u.l,period.year,period.month-1)};
   }).filter(function(a){return a.login&&a.heures>0;});
   return {interventions,renforts,activites,fmpas,stag,form,astreintesTel};
