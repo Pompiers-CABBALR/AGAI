@@ -2073,17 +2073,18 @@ function _agaiOnlineArmChecks(){
   _agaiOnlineAccessTimer=setInterval(_agaiOnlineCheckCurrent,60000);
 }
 async function _agaiSetPersonnelStatusServer(login,status,startsOn,endsOn){
-  if(!PERSONNEL_ONLINE_GATE||!_agaiOnlineAccessReady()||!CU)return null;
+  if(!PERSONNEL_ONLINE_GATE||!_agaiOnlineAccessReady()||!CU)return {error:'connection_unavailable'};
   const token=_agaiAuthAccessToken();
-  if(!token)return null;
+  if(!token)return {error:'session_expired'};
   try{
     const response=await _agaiAuthFetchWithTimeout(AUTH_LINK_ENDPOINT,{
       method:'POST',headers:_agaiAdminStationEdgeHeaders({'apikey':SB_KEY,'Authorization':'Bearer '+token,'Content-Type':'application/json'}),
       body:JSON.stringify({mode:'admin_personnel_status',login:login,status:status,startsOn:startsOn||null,endsOn:endsOn||null})
     },8000);
     const result=await response.json().catch(function(){return{};});
-    return response.ok&&result.status==='updated'&&result.login===login?result:null;
-  }catch(error){console.warn('[AGAI][PERSONNEL] Changement de statut différé :',error);return null;}
+    if(response.ok&&result.status==='updated'&&result.login===login)return result;
+    return {error:typeof result.error==='string'?result.error:'unexpected_response'};
+  }catch(error){console.warn('[AGAI][PERSONNEL] Changement de statut différé :',error);return {error:'network_error'};}
 }
 let _agaiAdminStationOptions=null;
 let _agaiAdminStationOptionsLogin='';
@@ -13116,6 +13117,21 @@ function openPersonnelLifecycle(encodedLogin){
   document.getElementById('mo').style.display='flex';
   if(editable)personnelLifecycleSyncFields();
 }
+function personnelLifecycleFailureMessage(result){
+  const code=result&&result.error||'';
+  const messages={
+    connection_unavailable:'Connexion au serveur indisponible. Le statut n’a pas été modifié.',
+    session_expired:'Session expirée. Reconnectez-vous avant de modifier ce statut.',
+    authentication_required:'Session expirée. Reconnectez-vous avant de modifier ce statut.',
+    forbidden:'Modification refusée : vérifiez la caserne et les droits sur ce dossier. Le statut reste inchangé.',
+    superadmin_approval_required:'Ce dossier nécessite l’accord d’un superadministrateur. Le statut reste inchangé.',
+    unknown_account:'Ce compte n’est plus reconnu par le serveur. Le statut reste inchangé.',
+    invalid_target:'Ce dossier ne peut pas être modifié depuis votre compte. Le statut reste inchangé.',
+    personnel_status_rejected:'Dates ou situation refusées par le serveur. Vérifiez le dossier avant de réessayer ; rien n’a été enregistré.',
+    network_error:'Le serveur n’a pas répondu. Le statut n’a pas été enregistré ; vérifiez la connexion avant de réessayer.'
+  };
+  return messages[code]||'Statut non modifié : le serveur n’a pas confirmé la décision. Vérifiez le dossier avant de réessayer.';
+}
 function savePersonnelLifecycle(encodedLogin){
   if(!PERSONNEL_ONLINE_GATE||!CU||!canManageUsersNow())return;
   const login=decodeURIComponent(encodedLogin||'');
@@ -13127,11 +13143,12 @@ function savePersonnelLifecycle(encodedLogin){
   const endValue=document.getElementById('personnel-lifecycle-end')?.value||'';
   const end=endValue?personnelIsoDate(endValue):'';
   const today=personnelLocalDate();
-  if(!start||!['actif','arret','disponibilite','suspension','demission','licenciement','retraite'].includes(status)
-    ||(endValue&&!end)||(end&&end<start)||(status==='disponibilite'&&!end)
-    ||(['demission','licenciement','retraite'].includes(status)&&end)){
-    showToast('Dates ou situation invalides.','warn');return;
+  if(!start||!['actif','arret','disponibilite','suspension','demission','licenciement','retraite'].includes(status)){
+    showToast('Choisissez une situation et une date d’effet valides.','warn');return;
   }
+  if(status==='disponibilite'&&!end){showToast('La mise en disponibilité exige une date de fin.','warn');return;}
+  if(endValue&&!end||end&&end<start){showToast('La date de fin doit être valide et suivre la date d’effet.','warn');return;}
+  if(['demission','licenciement','retraite'].includes(status)&&end){showToast('Cette sortie du personnel ne peut pas avoir de date de fin.','warn');return;}
   if(status==='actif'&&start!==today){showToast('La réactivation doit prendre effet aujourd’hui.','warn');return;}
   if(start>today&&personnelStatusAt(user,today)!=='actif'&&!personnelCanExtendPeriod(user,status,start,today)){
     showToast('Terminez d’abord la situation en cours avant d’en programmer une autre.','warn');return;
@@ -13142,9 +13159,10 @@ function savePersonnelLifecycle(encodedLogin){
     });
   if(start>today&&futureDecision){showToast('Une situation est déjà programmée ; corrigez-la avant d’en ajouter une autre.','warn');return;}
   const label=PERSONNEL_STATUS_LABELS[status]||status;
-  confirmModal('Confirmer « '+escHtml(label)+' » pour '+escHtml(fullName(user))+' à partir du '+escHtml(start)+' ?',async function(){
+  confirmModal('Confirmer « '+escHtml(label)+' » pour '+escHtml(fullName(user))+' à partir du '+escHtml(start)
+    +(end?' jusqu’au '+escHtml(end):'')+' ?',async function(){
     const result=await _agaiSetPersonnelStatusServer(login,status,start,end);
-    if(!result){showToast('Statut non modifié : vérification serveur indisponible ou refusée.','error');return;}
+    if(!result||result.error){showToast(personnelLifecycleFailureMessage(result),'error');return;}
     if(!personnelApplyDecision(user,status,start,end,CU.l,new Date().toISOString())){
       showToast('Le serveur a accepté le statut ; actualisez le dossier avant toute autre action.','warn');return;
     }
@@ -22075,7 +22093,7 @@ function exportAdminMonthlyExcel(){
 //   2. Si oui → un bandeau invite l'utilisateur à recharger (il garde la main).
 //   3. Le rechargement reste toujours manuel afin de ne jamais interrompre
 //      un départ, une intervention ou une consultation opérationnelle.
-const APP_VERSION='V202612_0032';
+const APP_VERSION='V202612_0033';
 const _VER_CHECK_MS=2*60*1000;      // contrôle toutes les 2 minutes
 let _verNouvelle=null;              // version détectée en ligne
 let _verReloading=false;
@@ -35860,7 +35878,7 @@ let AGAI_NOTIFICATION_SW=null;
 function agaiNotificationWorker(){
   if(AGAI_NOTIFICATION_SW)return AGAI_NOTIFICATION_SW;
   if(typeof navigator==='undefined'||!('serviceWorker' in navigator))return Promise.resolve(null);
-  AGAI_NOTIFICATION_SW=navigator.serviceWorker.register('agai-push-sw.js?v=V202612_0032',{scope:'/AGAI/'})
+  AGAI_NOTIFICATION_SW=navigator.serviceWorker.register('agai-push-sw.js?v=V202612_0033',{scope:'/AGAI/'})
     .catch(function(){return null;});
   return AGAI_NOTIFICATION_SW;
 }

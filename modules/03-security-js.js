@@ -604,17 +604,18 @@ function _agaiOnlineArmChecks(){
   _agaiOnlineAccessTimer=setInterval(_agaiOnlineCheckCurrent,60000);
 }
 async function _agaiSetPersonnelStatusServer(login,status,startsOn,endsOn){
-  if(!PERSONNEL_ONLINE_GATE||!_agaiOnlineAccessReady()||!CU)return null;
+  if(!PERSONNEL_ONLINE_GATE||!_agaiOnlineAccessReady()||!CU)return {error:'connection_unavailable'};
   const token=_agaiAuthAccessToken();
-  if(!token)return null;
+  if(!token)return {error:'session_expired'};
   try{
     const response=await _agaiAuthFetchWithTimeout(AUTH_LINK_ENDPOINT,{
       method:'POST',headers:_agaiAdminStationEdgeHeaders({'apikey':SB_KEY,'Authorization':'Bearer '+token,'Content-Type':'application/json'}),
       body:JSON.stringify({mode:'admin_personnel_status',login:login,status:status,startsOn:startsOn||null,endsOn:endsOn||null})
     },8000);
     const result=await response.json().catch(function(){return{};});
-    return response.ok&&result.status==='updated'&&result.login===login?result:null;
-  }catch(error){console.warn('[AGAI][PERSONNEL] Changement de statut différé :',error);return null;}
+    if(response.ok&&result.status==='updated'&&result.login===login)return result;
+    return {error:typeof result.error==='string'?result.error:'unexpected_response'};
+  }catch(error){console.warn('[AGAI][PERSONNEL] Changement de statut différé :',error);return {error:'network_error'};}
 }
 let _agaiAdminStationOptions=null;
 let _agaiAdminStationOptionsLogin='';
