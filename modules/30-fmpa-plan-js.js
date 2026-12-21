@@ -26,8 +26,8 @@ function fmpaSharedLabel(kind){
 function fmpaPlanCanRequest(){
   return !!CU&&/^CIS[0-9]{2,}$/.test(CURRENT_CASERNE_ID)
     &&CURRENT_CASERNE_ID===CU.caserneId
-    &&(['chef_centre','adjoint_chef_centre'].includes(CU.appRole)
-      ||['Chef de centre','Adjoint au chef de centre'].includes(CU.fonction));
+    &&typeof isAdminModeActive==='function'&&isAdminModeActive()
+    &&(CU.appRole==='administrateur_caserne'||isSuperAdmin());
 }
 function fmpaPlanCanHours(station){
   return !!CU&&(isSuperAdmin()||station===CURRENT_CASERNE_ID&&[

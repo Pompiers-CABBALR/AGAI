@@ -6,24 +6,26 @@ function rFormation() {
   const repertoire=document.getElementById('form-btn-repertoire');
   const canRead=!!(CU&&['responsable_formation','superadmin'].includes(CU.appRole));
   if(repertoire)repertoire.style.display=canRead?'':'none';
-  // Conserver le sous-onglet actif si possible, sinon fmpa par défaut
+  // Conserver le sous-onglet actif si possible, sinon calendrier par défaut.
   const activeBtn=document.querySelector('#form-subtabs .btn.pr');
   if(activeBtn){
     const m=activeBtn.getAttribute('onclick').match(/'([^']+)'/);
-    if(m)return showFormTab(m[1]==='repertoire'&&!canRead?'fmpa':m[1],m[1]==='repertoire'&&!canRead?document.getElementById('form-btn-fmpa'):activeBtn);
+    if(m)return showFormTab(m[1]==='repertoire'&&!canRead?'calendrier':m[1],m[1]==='repertoire'&&!canRead?document.getElementById('form-btn-calendrier'):activeBtn);
   }
-  showFormTab('fmpa', document.getElementById('form-btn-fmpa'));
+  showFormTab('calendrier', document.getElementById('form-btn-calendrier'));
 }
 
 function showFormTab(tab, btn) {
   if(tab==='repertoire'&&!(CU&&['responsable_formation','superadmin'].includes(CU.appRole)))return;
   document.querySelectorAll('#form-subtabs .btn').forEach(b => b.classList.remove('pr'));
   if (btn) btn.classList.add('pr');
+  document.getElementById('form-tab-calendrier').style.display = tab === 'calendrier' ? '' : 'none';
   document.getElementById('form-tab-fmpa').style.display = tab === 'fmpa' ? '' : 'none';
   document.getElementById('form-tab-stagiaires').style.display = tab === 'stagiaires' ? '' : 'none';
   document.getElementById('form-tab-formateurs').style.display = tab === 'formateurs' ? '' : 'none';
   document.getElementById('form-tab-repertoire').style.display = tab === 'repertoire' ? '' : 'none';
-  if (tab === 'fmpa') rFmpaInit();
+  if (tab === 'calendrier') rFmpaPlan();
+  else if (tab === 'fmpa') rFmpaInit();
   else if (tab === 'stagiaires') rFormStagiaires();
   else if (tab === 'formateurs') rFormFormateurs();
   else if (tab === 'repertoire') refreshEtatMajorTrainers();
@@ -699,7 +701,6 @@ function rFmpaInit(){
   const btn=document.getElementById('fmpa-new-btn');
   if(btn){btn.style.display='';btn.textContent='+ Nouvelle FMPA';}
   rFmpaList();
-  if(typeof rFmpaPlan==='function')rFmpaPlan();
 }
 
 // ── Liste ──
