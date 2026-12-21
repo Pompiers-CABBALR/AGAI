@@ -300,7 +300,7 @@ function pqWeeklyRenderDraft(){
   }).join(' ; ')+(leftAside.length>8?' ; … +'+(leftAside.length-8):'');
   let html='<div style="background:#F8FAFC;border:1px solid #CBD5E1;border-radius:8px;padding:10px;margin-bottom:8px;">'
     +'<div style="font-weight:700;font-size:13px;">Proposition sur toute la semaine — '+(_pqWeeklySnapshot?.engins.length||0)+' départ(s) VTU, 2 agents par créneau</div>'
-    +'<div style="font-size:11px;color:#475569;margin:4px 0 8px;">Chef d’agrès et conducteur distincts. Astreinte forte prioritaire, puis faible, autres équipes et sans équipe. '
+    +'<div style="font-size:11px;color:#475569;margin:4px 0 8px;">Chef d’agrès et conducteur distincts. Équipe principale prioritaire, puis secondaire, autres équipes et sans équipe. '
     +'Binômes conservés tant qu’ils sont disponibles ; à priorité égale, les longues plages et la charge hebdomadaire départagent. '+existing+' créneaux déjà couverts ; '
     +ready+' binômes proposés ; '+partialCount+' piquets incomplets ; '+blocked+' créneaux sans proposition enregistrable. Aucun enregistrement automatique.</div>'
     +'<div class="pq-weekly-list" style="max-height:50vh;overflow-y:auto;">';

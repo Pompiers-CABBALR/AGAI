@@ -247,10 +247,12 @@ function planningEquipeGroups(wKey){
   return groups;
 }
 function dispoOtherTeamHeading(eq,count,tone){
+  const rankLabel=typeof agaiDutyRankLabel==='function'?agaiDutyRankLabel:
+    index=>index===0?'Astreinte forte':'Astreinte faible';
   const duty=tone==='forte'
-    ?{label:'Astreinte forte',background:'#FCE7F3',color:'#9D174D',border:'#F9A8D4'}
+    ?{label:rankLabel(0),background:'#FCE7F3',color:'#9D174D',border:'#F9A8D4'}
     :tone==='faible'
-      ?{label:'Astreinte',background:'#FEF3C7',color:'#92400E',border:'#FCD34D'}
+      ?{label:typeof agaiDutyRankLabel==='function'?rankLabel(1):'Astreinte',background:'#FEF3C7',color:'#92400E',border:'#FCD34D'}
       :null;
   return '<div style="font-size:11px;font-weight:700;color:'+eq.color+';text-transform:uppercase;letter-spacing:.5px;margin:14px 0 8px;padding:4px 8px;border-left:3px solid '+eq.color+';background:'+eq.color+'18;border-radius:0 6px 6px 0;">'
     +escHtml(eq.nom)+' ('+count+')'
@@ -282,6 +284,7 @@ function isAstreinteTelephoneDesktopAllowed(){
   return typeof isReportPrintingAllowed==='function'&&isReportPrintingAllowed();
 }
 function rAstreintes(){
+  if(typeof agaiStationOptionsLoad==='function')agaiStationOptionsLoad();
   applyNavRights();
   const btnTel=document.getElementById('astr-btn-tel');
   if(btnTel)btnTel.style.display=isChefOuAdjoint()&&isAstreinteTelephoneDesktopAllowed()?'':'none';
@@ -422,8 +425,8 @@ function rAstrPlanning(){
   }
 
   let html=`<div style="display:flex;align-items:center;gap:10px;margin-bottom:12px;padding:8px 12px;background:var(--bg);border-radius:10px;border:1px solid var(--brd);flex-wrap:wrap;">
-    <span style="font-size:11px;color:#9D174D;font-weight:700;">Astreinte forte :</span> ${badge1}
-    <span style="font-size:11px;color:#92400E;font-weight:700;margin-left:8px;">Astreinte faible :</span> ${badge2}
+    <span style="font-size:11px;color:#9D174D;font-weight:700;">${typeof agaiDutyRankLabel==='function'?agaiDutyRankLabel(0):'Astreinte forte'} :</span> ${badge1}
+    <span style="font-size:11px;color:#92400E;font-weight:700;margin-left:8px;">${typeof agaiDutyRankLabel==='function'?agaiDutyRankLabel(1):'Astreinte faible'} :</span> ${badge2}
     ${validBadge}
   </div>`;
   html+=personnelPlanningLegendHTML();
@@ -539,7 +542,7 @@ function rAstrPlanning(){
         const palette=groupTone==='forte'?{bg:'#FCE7F3',fg:'#9D174D',line:'#DB2777'}
           :groupTone==='faible'?{bg:'#FEF3C7',fg:'#92400E',line:'#D97706'}
           :{bg:'#F1F5F9',fg:'#475569',line:'#94A3B8'};
-        const label=groupTone==='forte'?'Astreinte forte':groupTone==='faible'?'Astreinte faible'
+        const label=groupTone==='forte'?(typeof agaiDutyRankLabel==='function'?agaiDutyRankLabel(0):'Astreinte forte'):groupTone==='faible'?(typeof agaiDutyRankLabel==='function'?agaiDutyRankLabel(1):'Astreinte faible')
           :groupTone==='sans-equipe'?'Sans équipe':'Autre équipe';
         const heading=groupTone==='sans-equipe'?label:label+' · '+groupLabel;
         html+=`<tr><th scope="row" style="position:sticky;left:0;z-index:1;min-width:130px;max-width:130px;padding:5px 8px;text-align:left;white-space:normal;overflow-wrap:anywhere;line-height:1.3;background:${palette.bg};color:${palette.fg};border-left:4px solid ${palette.line};border-top:1px solid ${palette.line};font-size:10px;">${escHtml(heading)} (${groupCount})</th>`
@@ -714,7 +717,7 @@ function rAstrPlanning(){
     +'<div style="display:flex;align-items:center;gap:5px;font-size:11px;"><div style="width:20px;height:12px;border-radius:2px;background:#DBEAFE;border:2px solid #2563EB;box-sizing:border-box;"></div>Cr\u00e9neau actuel</div>'
     +'<div style="font-size:11px;color:var(--t2);margin-left:8px;"><span style="color:#854F0B;font-weight:700;">x</span> = piquets &nbsp;/&nbsp; <span style="color:#0369A1;font-weight:700;">y</span> = dispos</div>'
     +equipeGroups.map(function(group){
-      const label=group.tone==='forte'?'Astreinte forte':group.tone==='faible'?'Astreinte faible':'Équipe';
+      const label=group.tone==='forte'?(typeof agaiDutyRankLabel==='function'?agaiDutyRankLabel(0):'Astreinte forte'):group.tone==='faible'?(typeof agaiDutyRankLabel==='function'?agaiDutyRankLabel(1):'Astreinte faible'):'Équipe';
       return `<div style="display:flex;align-items:center;gap:5px;font-size:11px;"><div style="width:20px;height:12px;border-radius:2px;background:${group.eq.color};"></div>${label} · ${escHtml(group.eq.nom)}</div>`;
     }).join('')
     +(sansEqLeg.length?'<div style="display:flex;align-items:center;gap:5px;font-size:11px;"><div style="width:20px;height:12px;border-radius:2px;background:#888;"></div>Sans équipe</div>':'');
@@ -913,6 +916,7 @@ function astrDispoErrorSlotIsFuture(wk,login,key){
   return start.getTime()>Date.now();
 }
 function astrDispoErrorRequesterIsStrong(wk,login){
+  if(typeof agaiStationUsesStrongWeak==='function'&&!agaiStationUsesStrongWeak(CURRENT_CASERNE_ID))return false;
   const rotation=PLANNING_ROTATIONS[wk];
   const strongTeamId=Array.isArray(rotation)?rotation[0]:typeof rotation==='string'?rotation:'';
   const members=strongTeamId?getEquipeById(strongTeamId,wk)?.membres:[];
@@ -1797,7 +1801,7 @@ function rAstrDispo(){
   }
   const myGroup=myEq?planningEquipeGroups(wk).find(function(group){return group.eq.id===myEq.id;}):null;
   const teamTone=myGroup?.tone||'autre';
-  const teamLabel=teamTone==='forte'?'Astreinte forte':teamTone==='faible'?'Astreinte faible':'Hors astreinte';
+  const teamLabel=teamTone==='forte'?(typeof agaiDutyRankLabel==='function'?agaiDutyRankLabel(0):'Astreinte forte'):teamTone==='faible'?(typeof agaiDutyRankLabel==='function'?agaiDutyRankLabel(1):'Astreinte faible'):'Hors astreinte';
   const teamColors=teamTone==='forte'?['#FCE7F3','#9D174D','#F9A8D4']
     :teamTone==='faible'?['#FEF3C7','#92400E','#FCD34D']:['#F3F4F6','#374151','#D1D5DB'];
   infoEl.insertAdjacentHTML('afterbegin','<div style="display:inline-flex;align-items:center;gap:6px;max-width:100%;margin:0 0 7px;padding:5px 9px;border-radius:8px;background:'+teamColors[0]+';color:'+teamColors[1]+';border:1px solid '+teamColors[2]+';font-size:12px;font-weight:700;">'
@@ -2376,8 +2380,8 @@ function rAstrPiquets(){
   });
 
   let html='<div style="display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px;padding:8px 12px;background:var(--bg);border-radius:10px;border:1px solid var(--brd);">'
-    +'<span style="font-size:12px;color:#9D174D;font-weight:700;">◆ Astreinte forte :</span> '+badge1
-    +'<span style="font-size:12px;color:#854D0E;font-weight:700;margin-left:6px;">● Astreinte faible :</span> '+badge2
+    +'<span style="font-size:12px;color:#9D174D;font-weight:700;">◆ '+(typeof agaiDutyRankLabel==='function'?agaiDutyRankLabel(0):'Astreinte forte')+' :</span> '+badge1
+    +'<span style="font-size:12px;color:#854D0E;font-weight:700;margin-left:6px;">● '+(typeof agaiDutyRankLabel==='function'?agaiDutyRankLabel(1):'Astreinte faible')+' :</span> '+badge2
     +(piquetsValidated?'<span style="background:#22C55E;color:#fff;border-radius:10px;padding:2px 10px;font-size:11px;font-weight:600;">&#x2705; Validé</span>':'')
     +'</div>';
   if(piquetsValidated&&!isAdmin){

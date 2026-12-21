@@ -312,6 +312,8 @@ function tg(id,aid){
 
 function rProfil(){
   if(!CU)return;
+  if(typeof agaiKeyboxHide==='function')agaiKeyboxHide();
+  if(typeof agaiStationOptionsLoad==='function')agaiStationOptionsLoad();
   const ini=(CU.prenom||'?')[0].toUpperCase()+(CU.nom||'?')[0].toUpperCase();
   document.getElementById('prof-avatar').textContent=ini;
   document.getElementById('prof-name').textContent=(CU.prenom||'')+' '+(CU.nom||'');
@@ -349,6 +351,7 @@ function rProfil(){
     pilotPanel.style.display=isAccountLinkPilot?'':'none';
     if(isAccountLinkPilot)refreshAccountLinkPilotProfile();
   }
+  if(typeof agaiKeyboxProfileRender==='function')agaiKeyboxProfileRender();
 }
 async function saveProfil(){
   const mdp=document.getElementById('prof-mdp').value;
