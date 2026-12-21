@@ -1445,6 +1445,10 @@ let ccAnnee=new Date().getFullYear();
 let ccMois=0;
 let ccVue='annuel';
 let ccCaserne='all';
+let CC_STATS_ROWS=[];
+let CC_STATS_YEAR=null;
+let CC_STATS_LOADING=false;
+let CC_STATS_ERROR=false;
 
 const MOIS_NOMS=['Janvier','F\u00e9vrier','Mars','Avril','Mai','Juin','Juillet','Ao\u00fbt','Septembre','Octobre','Novembre','D\u00e9cembre'];
 
@@ -1456,15 +1460,42 @@ function renderChefCorps(){
   refreshChefCorpsStaffing();
 }
 
-async function etatMajorReadRpc(name){
+async function etatMajorReadRpc(name,params){
   const token=typeof _agaiAuthAccessToken==='function'?_agaiAuthAccessToken():'';
   if(!token)throw new Error('Session absente');
   const response=await _agaiAuthFetchWithTimeout(SB_URL.replace(/\/$/,'')+'/rest/v1/rpc/'+name,{
     method:'POST',headers:{apikey:SB_KEY,Authorization:'Bearer '+token,'Content-Type':'application/json'},
-    body:'{}'
+    body:JSON.stringify(params||{})
   },10000);
   if(!response.ok)throw new Error('Lecture refusée (HTTP '+response.status+')');
   return response.json();
+}
+async function refreshChefCorpsStats(force){
+  if(CC_STATS_LOADING)return;
+  const year=ccAnnee,login=CU&&CU.l;
+  if(force)CC_STATS_YEAR=null;
+  CC_STATS_LOADING=true;
+  try{
+    const data=await etatMajorReadRpc('agai_chef_corps_aggregate_stats',{p_year:year});
+    if(!CU||CU.l!==login||ccAnnee!==year)return;
+    if(!Array.isArray(data))throw new Error('Données statistiques invalides');
+    CC_STATS_ROWS=data.map(function(row){
+      const month=Number(row.month),total=Number(row.total);
+      if(!/^CIS[0-9]{2,}$/.test(row.caserne_id)||month<1||month>12
+        ||!Number.isSafeInteger(total)||total<0)return null;
+      return {_casId:row.caserne_id,n:String(row.nature||''),
+        com:String(row.commune||''),h:String(year)+String(month).padStart(2,'0')+'01_0000',total:total};
+    }).filter(Boolean);
+    CC_STATS_YEAR=year;CC_STATS_ERROR=false;
+  }catch(error){
+    if(CU&&CU.l===login&&ccAnnee===year){CC_STATS_ROWS=[];CC_STATS_YEAR=year;CC_STATS_ERROR=true;}
+  }finally{
+    CC_STATS_LOADING=false;
+    if(document.getElementById('cc-body'))renderChefCorpsBody();
+  }
+}
+function ccStatCount(rows){
+  return (rows||[]).reduce(function(total,row){return total+Number(row.total||0);},0);
 }
 async function refreshChefCorpsStaffing(){
   const panel=document.getElementById('cc-staffing');
@@ -1497,16 +1528,12 @@ async function refreshChefCorpsStaffing(){
 }
 
 function getIvsForCC(){
+  if(CC_STATS_YEAR!==ccAnnee)return [];
   const annStr=String(ccAnnee);
   const prefix=ccMois>0?annStr+String(ccMois).padStart(2,'0'):annStr;
   const cas=ccCaserne==='all'?OP_CASERNES():OP_CASERNES().filter(function(c){return c.id===ccCaserne;});
-  const all=[];
-  cas.forEach(function(c){
-    const d=CASERNE_DATA[c.id]||{ivs:[]};
-    (d.ivs||[]).filter(function(iv){return !iv._isPilip&&isInterventionComptabilisee(iv)&&statsInterventionInPeriod(iv,prefix);})
-      .forEach(function(iv){all.push(Object.assign({},iv,{_casId:c.id,_casNom:c.nom,_casCouleur:c.couleur}));});
-  });
-  return all;
+  const allowed=new Set(cas.map(function(c){return c.id;}));
+  return CC_STATS_ROWS.filter(function(row){return allowed.has(row._casId)&&statsInterventionInPeriod(row,prefix);});
 }
 
 function renderChefCorpsBody(){
@@ -1531,11 +1558,22 @@ function renderChefCorpsBody(){
       +'<select onchange="ccMois=parseInt(this.value);if(ccVue===\'annuel\'&&ccMois>0)ccVue=\'nat-mois\';renderChefCorpsBody()" style="padding:5px 10px;border-radius:8px;border:1px solid #ddd;font-size:12px;">'+moisOpts+'</select>'
       +'<div style="display:flex;gap:3px;flex-wrap:wrap;">'+btnHtml+'</div>'
       +'<select onchange="ccCaserne=this.value;renderChefCorpsBody()" style="padding:5px 10px;border-radius:8px;border:1px solid #ddd;font-size:12px;">'+casOpts+'</select>'
+      +'<button class="btn sm" onclick="refreshChefCorpsStats(true)">Actualiser les statistiques</button>'
       +'</div>';
   }
   const body=document.getElementById('cc-body');if(!body)return;
+  if(CC_STATS_YEAR!==ccAnnee){
+    body.innerHTML='<div class="panel">Chargement des statistiques agrégées…</div>';
+    if(!CC_STATS_LOADING)refreshChefCorpsStats();
+    return;
+  }
+  if(CC_STATS_ERROR){
+    body.innerHTML='<div class="panel" role="alert">Statistiques indisponibles. Aucune valeur n’est supposée égale à zéro. '
+      +'<button class="btn sm" onclick="refreshChefCorpsStats(true)">Réessayer</button></div>';
+    return;
+  }
   const ivs=getIvsForCC();
-  const total=ivs.length;
+  const total=ccStatCount(ivs);
   const cas=ccCaserne==='all'?OP_CASERNES():OP_CASERNES().filter(function(c){return c.id===ccCaserne;});
   const periodeLabel=ccMois>0?MOIS_NOMS[ccMois-1]+' '+ccAnnee:String(ccAnnee);
 
@@ -1545,7 +1583,7 @@ function renderChefCorpsBody(){
     +'<div style="font-size:32px;font-weight:700;">'+total+'</div>'
     +'<div style="font-size:11px;opacity:.7;">intervention'+(total>1?'s':'')+'</div></div>';
   cartes+='<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px;margin-bottom:12px;">'
-    +cas.map(function(c){const nb=ivs.filter(function(iv){return iv._casId===c.id;}).length;
+    +cas.map(function(c){const nb=ccStatCount(ivs.filter(function(iv){return iv._casId===c.id;}));
       return '<div style="background:#fff;border-radius:10px;padding:10px;text-align:center;border-left:4px solid '+c.couleur+';">'
         +'<div style="font-size:22px;font-weight:700;color:'+c.couleur+';">'+nb+'</div>'
         +'<div style="font-size:10px;color:var(--t2);margin-top:2px;">'+c.nom+'</div></div>';}).join('')+'</div>';
@@ -1557,8 +1595,8 @@ function renderChefCorpsBody(){
     let rows='';
     MOIS_NOMS.forEach(function(nom,mi){
       const mStr=String(ccAnnee)+String(mi+1).padStart(2,'0');
-      const nbTot=ivs.filter(function(iv){return statsInterventionInPeriod(iv,mStr);}).length;
-      const cols=cas.map(function(c){const nb=ivs.filter(function(iv){return iv._casId===c.id&&statsInterventionInPeriod(iv,mStr);}).length;return '<td style="padding:6px 8px;text-align:center;">'+(nb||'—')+'</td>';}).join('');
+      const nbTot=ccStatCount(ivs.filter(function(iv){return statsInterventionInPeriod(iv,mStr);}));
+      const cols=cas.map(function(c){const nb=ccStatCount(ivs.filter(function(iv){return iv._casId===c.id&&statsInterventionInPeriod(iv,mStr);}));return '<td style="padding:6px 8px;text-align:center;">'+(nb||'—')+'</td>';}).join('');
       rows+='<tr style="border-bottom:1px solid #f5f5f5;cursor:pointer;" onclick="ccMois='+(mi+1)+';ccVue=\'nat-mois\';renderChefCorpsBody()">'
         +'<td style="padding:6px 10px;font-size:12px;font-weight:500;">'+nom+'</td>'+cols
         +'<td style="padding:6px 8px;text-align:center;font-weight:700;">'+(nbTot||'—')+'</td></tr>';
@@ -1569,7 +1607,7 @@ function renderChefCorpsBody(){
       +'<thead><tr style="background:#f5f5f5;"><th style="padding:6px 10px;text-align:left;">Mois</th>'+ths+'<th style="padding:6px 8px;text-align:center;">Total</th></tr></thead>'
       +'<tbody>'+rows+'</tbody>'
       +'<tfoot><tr style="background:var(--t);color:#fff;font-weight:700;"><td style="padding:6px 10px;">TOTAL</td>'
-      +cas.map(function(c){return '<td style="padding:6px 8px;text-align:center;">'+ivs.filter(function(iv){return iv._casId===c.id;}).length+'</td>';}).join('')
+      +cas.map(function(c){return '<td style="padding:6px 8px;text-align:center;">'+ccStatCount(ivs.filter(function(iv){return iv._casId===c.id;}))+'</td>';}).join('')
       +'<td style="padding:6px 8px;text-align:center;">'+total+'</td></tr></tfoot></table></div>';
 
   } else if(ccVue==='nat-mois'){
@@ -1581,10 +1619,10 @@ function renderChefCorpsBody(){
       let cols='';
       moisActifs.forEach(function(mi){
         const mStr=String(ccAnnee)+String(mi).padStart(2,'0');
-        const nb=ivs.filter(function(iv){return iv.n===n.l&&statsInterventionInPeriod(iv,mStr);}).length;
+        const nb=ccStatCount(ivs.filter(function(iv){return iv.n===n.l&&statsInterventionInPeriod(iv,mStr);}));
         cols+='<td style="padding:4px 5px;text-align:center;font-size:11px;'+(nb?'font-weight:700;background:#EAF3DE;':'')+'">'+(nb||'—')+'</td>';
       });
-      const tot=ivs.filter(function(iv){return iv.n===n.l;}).length;
+      const tot=ccStatCount(ivs.filter(function(iv){return iv.n===n.l;}));
       rowsNM+='<tr style="border-bottom:1px solid #f5f5f5;'+(tot===0?'opacity:.4;':'')+'">'
         +'<td style="padding:5px 8px;font-size:11px;">'+n.i+' '+n.l+'</td>'+cols
         +'<td style="padding:4px 6px;text-align:center;font-weight:700;background:#f9f9f9;">'+(tot||'—')+'</td></tr>';
@@ -1603,10 +1641,10 @@ function renderChefCorpsBody(){
       let cols='';
       moisActifs.forEach(function(mi){
         const mStr=String(ccAnnee)+String(mi).padStart(2,'0');
-        const nb=ivs.filter(function(iv){return iv.com===com&&statsInterventionInPeriod(iv,mStr);}).length;
+        const nb=ccStatCount(ivs.filter(function(iv){return iv.com===com&&statsInterventionInPeriod(iv,mStr);}));
         cols+='<td style="padding:4px 5px;text-align:center;font-size:11px;'+(nb?'font-weight:700;background:#EAF3DE;':'')+'">'+(nb||'—')+'</td>';
       });
-      const tot=ivs.filter(function(iv){return iv.com===com;}).length;
+      const tot=ccStatCount(ivs.filter(function(iv){return iv.com===com;}));
       rowsCM+='<tr style="border-bottom:1px solid #f5f5f5;'+(tot===0?'opacity:.35;':'')+'">'
         +'<td style="padding:5px 8px;font-size:11px;">'+com+'</td>'+cols
         +'<td style="padding:4px 6px;text-align:center;font-weight:700;background:#f9f9f9;">'+(tot||'—')+'</td></tr>';
@@ -1621,9 +1659,9 @@ function renderChefCorpsBody(){
     const thNatCC=NAT.map(function(n){return '<th style="padding:3px 4px;text-align:center;font-size:9px;writing-mode:vertical-lr;transform:rotate(180deg);height:64px;max-width:20px;white-space:nowrap;">'+n.i+' '+n.l+'</th>';}).join('');
     let rowsCN='';
     allComsCC.forEach(function(com){
-      const tot=ivs.filter(function(iv){return iv.com===com;}).length;
+      const tot=ccStatCount(ivs.filter(function(iv){return iv.com===com;}));
       const cols=NAT.map(function(n){
-        const nb=ivs.filter(function(iv){return iv.com===com&&iv.n===n.l;}).length;
+        const nb=ccStatCount(ivs.filter(function(iv){return iv.com===com&&iv.n===n.l;}));
         return '<td style="padding:3px 4px;text-align:center;font-size:11px;'+(nb?'font-weight:700;background:#EAF3DE;':'')+'">'+(nb||'—')+'</td>';
       }).join('');
       rowsCN+='<tr style="border-bottom:1px solid #f5f5f5;'+(tot===0?'opacity:.35;':'')+'">'
