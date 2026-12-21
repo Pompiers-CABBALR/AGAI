@@ -79,7 +79,7 @@ test('le formulaire utilise le catalogue sans changer les champs enregistrés', 
 
 test('l’aperçu public est autonome et ne contient aucune action de sauvegarde', () => {
   const demoJs = fs.readFileSync(path.join(root, 'modules/animal-catalog-demo.js'), 'utf8');
-  assert.equal(demoJs.trim(), section.trim());
+  assert.equal(demoJs.replace(/\r\n/g,'\n').trim(), section.replace(/\r\n/g,'\n').trim());
   assert.doesNotThrow(() => vm.runInNewContext(demoJs, { document: {}, window: {} }, { timeout: 1000 }));
   const page = fs.readFileSync(path.join(root, 'catalogue-animal-demo.html'), 'utf8');
   assert.match(page, /modules\/animal-catalog-demo\.js/);

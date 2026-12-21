@@ -52,7 +52,7 @@ test('la vue superadmin regroupe les casernes accordées sans créer de fiche de
 
 test('le changement de caserne attend une file vide et conserve les autres copies locales',()=>{
   assert.match(security,/_rcSaving\|\|_rcPulling\|\|_rcHasActivePending\(\)/);
-  assert.match(animal,/if\(CU&&CU\.appRole==='administrateur_caserne'\)Object\.keys\(CASERNE_DATA\|\|\{\}\)/);
+  assert.match(animal,/CU\.appRole==='administrateur_caserne'[\s\S]*?Object\.keys\(CASERNE_DATA\|\|\{\}\)/);
   assert.match(animal,/data\.CASERNE_DATA\[cid\]=CASERNE_DATA\[cid\]/);
   assert.match(animal,/function agaiApplyAdminStationHeader\(\)/);
   assert.match(animal,/delete _sbHeaders\['x-agai-admin-caserne'\]/);
@@ -79,7 +79,7 @@ test('un changement refusé ou une file en attente ne quitte pas la caserne d’
     CURRENT_CASERNE_ID:'CIS01',SESSION_TOKEN:'session',
     _agaiAdminStationOptions:['CIS01','CIS02'],_agaiAdminStationOptionsLogin:'admin.test',
     _agaiAdminStationSwitching:false,_rcSaving:false,_rcPulling:false,
-    _rcHasActivePending:()=>true,isAdminModeActive:()=>true,
+    _rcHasActivePending:()=>true,isAdminModeActive:()=>true,_agaiCanSwitchStation:()=>true,
     document:{getElementById:id=>elements[id]},
     showToast:message=>events.push(message),agaiApplyAdminStationHeader:()=>events.push('header'),
     _rcPull:async()=>false,syncCaserneContext:()=>events.push('context'),

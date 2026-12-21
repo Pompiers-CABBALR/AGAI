@@ -12,6 +12,11 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 })
 
 const normalizeLogin = (value: unknown) => String(value ?? '').trim().toLowerCase()
+// La fonction État-Major est distincte du rattachement opérationnel : le
+// responsable formation peut conserver sa caserne d'origine et ses engagements.
+const isEtatMajorOperationalRole = (role: string, home: string) =>
+  (role === 'chef_corps' && home === 'EMAJ')
+  || (role === 'responsable_formation' && (home === 'EMAJ' || /^CIS[0-9]{2,}$/.test(home)))
 // La connexion et chaque vérification de session appliquent le statut serveur.
 // Ce verrou est déployé avant la fermeture de l'ancien accès anonyme.
 const personnelEnforcement = true
@@ -217,13 +222,16 @@ Deno.serve(async (req) => {
   }
 
   if (mode === 'my_admin_stations') {
-    if (callerRole !== 'administrateur_caserne') return json({ error: 'forbidden' }, 403)
+    const operational = isEtatMajorOperationalRole(callerRole, callerStation)
+    if (callerRole !== 'administrateur_caserne' && !operational)
+      return json({ error: 'forbidden' }, 403)
     const { data: link, error: linkError } = await admin.from('agai_auth_links')
       .select('auth_user_id,caserne_id,app_role').eq('login', callerLogin).maybeSingle()
     if (linkError || !link || link.auth_user_id !== caller.data.user.id
       || link.caserne_id !== callerStation || link.app_role !== callerRole)
       return json({ error: 'identity_link_invalid' }, 403)
-    const grants = await admin.from('agai_admin_station_grants')
+    const grants = await admin.from(operational
+      ? 'agai_etat_major_station_grants' : 'agai_admin_station_grants')
       .select('caserne_id').eq('login', callerLogin).eq('active', true)
     if (grants.error) return json({ error: 'admin_station_service_unavailable' }, 503)
     return json({ homeStation: callerStation,
@@ -233,8 +241,11 @@ Deno.serve(async (req) => {
   let effectiveStation = callerStation
   const requestedStation = String(req.headers.get('x-agai-admin-caserne') ?? '').trim()
   if (requestedStation && requestedStation !== callerStation) {
-    if (callerRole !== 'administrateur_caserne') return json({ error: 'forbidden' }, 403)
-    const granted = await admin.from('agai_admin_station_grants')
+    const operational = isEtatMajorOperationalRole(callerRole, callerStation)
+    if (callerRole !== 'administrateur_caserne' && !operational)
+      return json({ error: 'forbidden' }, 403)
+    const granted = await admin.from(operational
+      ? 'agai_etat_major_station_grants' : 'agai_admin_station_grants')
       .select('caserne_id').eq('login', callerLogin).eq('caserne_id', requestedStation)
       .eq('active', true).maybeSingle()
     if (granted.error || !granted.data) return json({ error: 'admin_station_not_allowed' }, 403)
@@ -262,6 +273,14 @@ Deno.serve(async (req) => {
       const key = normalizeLogin(grant.login)
       grantsByLogin.set(key, [...(grantsByLogin.get(key) ?? []), grant.caserne_id])
     }
+    const operationalGrants = await admin.from('agai_etat_major_station_grants')
+      .select('login,caserne_id,active').eq('active', true)
+    const operationalGrantsAvailable = !operationalGrants.error
+    const operationalByLogin = new Map<string, string[]>()
+    if (operationalGrantsAvailable) for (const grant of operationalGrants.data ?? []) {
+      const key = normalizeLogin(grant.login)
+      operationalByLogin.set(key, [...(operationalByLogin.get(key) ?? []), grant.caserne_id])
+    }
     const byLogin = new Map((links.data ?? []).map(link => [normalizeLogin(link.login), link]))
     const accounts = (credentials.data ?? []).map(account => {
       const link = byLogin.get(normalizeLogin(account.login))
@@ -272,11 +291,52 @@ Deno.serve(async (req) => {
         firstName: account.first_name,
         lastName: account.last_name,
         adminStations: grantsByLogin.get(normalizeLogin(account.login)) ?? [],
+        operationalStations: operationalByLogin.get(normalizeLogin(account.login)) ?? [],
         linkStatus: !link || !link.auth_user_id ? 'missing'
           : link.caserne_id !== account.caserne_id || link.app_role !== account.app_role ? 'mismatch' : 'linked',
       }
     })
-    return json({ accounts, grantsAvailable })
+    return json({ accounts, grantsAvailable, operationalGrantsAvailable })
+  }
+
+  if (mode === 'etat_major_station_grant' || mode === 'etat_major_station_grant_history') {
+    if (callerRole !== 'superadmin') return json({ error: 'forbidden' }, 403)
+    const { data: callerLink, error: callerLinkError } = await admin.from('agai_auth_links')
+      .select('auth_user_id,caserne_id,app_role').eq('login', callerLogin).maybeSingle()
+    if (callerLinkError || !callerLink || callerLink.auth_user_id !== caller.data.user.id
+      || callerLink.caserne_id !== callerStation || callerLink.app_role !== callerRole)
+      return json({ error: 'identity_link_invalid' }, 403)
+    const targetLogin = normalizeLogin(payload.login)
+    if (!targetLogin) return json({ error: 'invalid_target' }, 400)
+    const { data: target, error: targetError } = await admin.from('agai_identity_credentials')
+      .select('login,caserne_id,app_role,active').eq('login', targetLogin).maybeSingle()
+    if (targetError || !target?.active
+      || !isEtatMajorOperationalRole(target.app_role, target.caserne_id))
+      return json({ error: 'invalid_etat_major_target' }, 400)
+    const { data: targetLink, error: targetLinkError } = await admin.from('agai_auth_links')
+      .select('caserne_id,app_role,auth_user_id').eq('login', targetLogin).maybeSingle()
+    if (targetLinkError || !targetLink?.auth_user_id || targetLink.caserne_id !== target.caserne_id
+      || targetLink.app_role !== target.app_role) return json({ error: 'target_link_invalid' }, 409)
+    if (mode === 'etat_major_station_grant_history') {
+      const history = await admin.from('agai_etat_major_station_grant_audit')
+        .select('caserne_id,old_active,new_active,changed_by,changed_at')
+        .eq('login', targetLogin).order('changed_at', { ascending: false }).limit(100)
+      if (history.error) return json({ error: 'etat_major_station_history_unavailable' }, 503)
+      return json({ history: history.data ?? [] })
+    }
+    const targetStation = String(payload.caserneId ?? '').trim()
+    const enabled = payload.enabled === true
+    if (!/^CIS[0-9]{2,}$/.test(targetStation) || targetStation === target.caserne_id)
+      return json({ error: 'invalid_station' }, 400)
+    const { data: currentGrant, error: grantReadError } = await admin.from('agai_etat_major_station_grants')
+      .select('active').eq('login', targetLogin).eq('caserne_id', targetStation).maybeSingle()
+    if (grantReadError) return json({ error: 'etat_major_station_service_unavailable' }, 503)
+    if (currentGrant?.active === enabled || (!currentGrant && !enabled)) return json({ status: 'unchanged' })
+    const changed = await admin.from('agai_etat_major_station_grants').upsert({
+      login: targetLogin, caserne_id: targetStation, active: enabled, changed_by: callerLogin,
+    }, { onConflict: 'login,caserne_id' })
+    if (changed.error) return json({ error: 'etat_major_station_change_failed' }, 409)
+    return json({ status: enabled ? 'granted' : 'revoked' })
   }
 
   if (mode === 'admin_station_grant' || mode === 'admin_station_grant_history') {
