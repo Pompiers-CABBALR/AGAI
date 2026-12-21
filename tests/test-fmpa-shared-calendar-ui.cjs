@@ -64,4 +64,29 @@ for(const file of ['modules/30-fmpa-plan-js.js','app.js']){
     assert.equal(reads,0);
     assert.equal(root.innerHTML,'saisie en cours');
   });
+  test(`${file}: les dates communes sont visibles par tous mais éditables selon la fonction`,()=>{
+    const root={innerHTML:''};
+    const context={Date,Intl,CU:{l:'agent',appRole:'personnel',caserneId:'CIS05'},
+      CURRENT_CASERNE_ID:'CIS05',CASERNES:[{id:'CIS05',nom:'UT Lapugnoy'}],
+      document:{getElementById:id=>id==='fmpa-plan-root'?root:null},
+      sortedCasernesForDisplay:items=>items,isSuperAdmin:()=>false,escHtml:escape,
+      showToast:()=>{}};
+    vm.createContext(context);
+    vm.runInContext(moduleSource,context);
+    vm.runInContext(`FMPA_PLAN_YEAR=2027;FMPA_PLAN_EVENTS=[
+      {id:'11111111-1111-4111-8111-111111111111',event_kind:'inter_uti',
+       event_date:'2027-06-05',updated_at:'2026-12-21T09:00:00Z'},
+      {id:'22222222-2222-4222-8222-222222222222',event_kind:'sainte_barbe',
+       event_date:'2027-12-04',updated_at:'2026-12-21T09:00:00Z'}];`,context);
+    context.fmpaPlanRender();
+    assert.match(root.innerHTML,/Manœuvre inter-UTI/);
+    assert.match(root.innerHTML,/Sainte-Barbe communautaire/);
+    assert.doesNotMatch(root.innerHTML,/fmpa-shared-new-inter_uti/);
+    context.CU.appRole='responsable_formation';context.fmpaPlanRender();
+    assert.match(root.innerHTML,/fmpa-shared-new-inter_uti/);
+    assert.doesNotMatch(root.innerHTML,/fmpa-shared-new-sainte_barbe/);
+    context.CU.appRole='chef_corps';context.fmpaPlanRender();
+    assert.doesNotMatch(root.innerHTML,/fmpa-shared-new-inter_uti/);
+    assert.match(root.innerHTML,/fmpa-shared-new-sainte_barbe/);
+  });
 }

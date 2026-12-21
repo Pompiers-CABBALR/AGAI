@@ -1423,6 +1423,32 @@ html.appel-nature-fallback .app,html.appel-nature-fallback .cnt{height:auto;over
 .annual-duty-month{min-width:0;background:#fff;border:1px solid var(--brd);border-radius:10px;overflow:hidden}
 .annual-duty-month h3{margin:0;padding:9px 10px;background:#f1f5f9;color:#0f172a;font-size:15px}
 .annual-duty-row{width:100%;display:grid;grid-template-columns:minmax(47px,1.2fr) repeat(3,minmax(30px,1fr));gap:3px;align-items:center;padding:2px 6px;border:0;border-bottom:1px solid #e5e7eb;background:#fff;color:#0f172a;text-align:center;font:inherit;min-height:26px}
+.annual-duty-fmpa-row{grid-column:1/-1;display:grid;gap:2px;min-width:0;text-align:left;padding:2px 0}
+.annual-duty-fmpa-local,.annual-duty-shared-event,.annual-duty-fmpa-other{display:block;border-radius:4px;padding:3px 4px;font-size:11px;font-weight:700;line-height:1.2;overflow-wrap:anywhere}
+.annual-duty-fmpa-local{border:1px solid #7c3aed;background:#ede9fe;color:#4c1d95}
+.annual-duty-shared-event{border:1px solid #0f766e;background:#ccfbf1;color:#115e59}
+.annual-duty-fmpa-other{border:1px solid #cbd5e1;background:#f1f5f9;color:#334155}
+.annual-weekend-crew{grid-column:1/-1;min-width:0;text-align:left;padding:2px 4px;border-radius:4px;font-size:11px;overflow-wrap:anywhere;background:#fff3e8;color:#8c390e}
+.annual-weekend-confirmed{background:#e8f7ed;color:#17633a}
+.annual-weekend-incomplete{background:#fff0d6;color:#9a3412;font-weight:700}
+.annual-weekend-missing{background:#fff1f2;color:#9f1239}
+.annual-weekend-panel{margin:18px 0;padding:16px;border:1px solid #f1b58d;border-radius:12px;background:#fffaf6;color:#352b28}
+.annual-weekend-panel h3{margin:0 0 8px}
+.annual-weekend-panel p{font-size:14px;margin:6px 0}
+.annual-weekend-filter{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:12px;font-size:14px;font-weight:600}
+.annual-weekend-filter select{max-width:100%;padding:6px;border:1px solid #d6b7a3;border-radius:6px;background:#fff}
+.annual-weekend-half{margin-top:12px;border:1px solid #e8cbb8;border-radius:8px;padding:8px;background:#fff}
+.annual-weekend-half>summary{cursor:pointer;font-size:15px;font-weight:700;color:#7c2d12}
+.annual-weekend-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;max-height:680px;overflow:auto;margin-top:12px}
+.annual-weekend-day{background:#fff;border:1px solid #ecd7ca;border-radius:8px;padding:8px;font-size:14px}
+.annual-weekend-day summary{cursor:pointer;font-weight:600}
+.annual-weekend-day>div{margin-top:7px}
+.annual-weekend-form{display:flex;flex-wrap:wrap;gap:8px;align-items:end}
+.annual-weekend-form label{display:grid;gap:3px;min-width:150px;flex:1}
+.annual-weekend-form select,.annual-weekend-form input{width:100%;padding:7px;border:1px solid #d5c6be;border-radius:6px;background:#fff}
+.annual-weekend-form button,.annual-weekend-request button{border:0;border-radius:6px;background:#ad3d25;color:#fff;padding:7px 10px;cursor:pointer}
+.annual-weekend-request{padding:5px;border-top:1px solid #e8dfd9;overflow-wrap:anywhere}
+@media(max-width:800px){.annual-weekend-list{grid-template-columns:1fr}}
 button.annual-duty-row{cursor:pointer}
 button.annual-duty-row:hover,button.annual-duty-row:focus-visible{background:#eff6ff;outline:2px solid #2563eb;outline-offset:-2px}
 .annual-duty-columns{background:#e2e8f0;font-size:11px;font-weight:700;color:#334155;min-height:28px}

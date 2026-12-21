@@ -612,6 +612,7 @@ function renderSuperAdmin(){
   // Lecture seule : ouvrir la superadministration ne déclenche aucune
   // réparation ni écriture automatique vers Supabase.
   const body=document.getElementById('gv-body');
+  if(typeof weekendForecastSettingsLoad==='function')weekendForecastSettingsLoad();
   // Section gestion des comptes (admins casernes + chef de corps)
   const sa=getSuperAdminAccount();
   const cc=getChefCorpsAccount();
@@ -697,6 +698,7 @@ function renderSuperAdmin(){
       </div>
       <div id="sa-station-roster-${c.id}">${renderSuperAdminStationRoster(c)}</div>
       <div id="sa-station-admin-${c.id}" style="margin-top:10px;background:#F8FAFC;border:1px solid #E2E8F0;border-radius:8px;padding:8px;">${renderSuperAdminStationAdmins(c.id)}</div>
+      <div data-weekend-station-control="${c.id}" style="margin-top:10px;background:#FFF7ED;border:1px solid #FED7AA;border-radius:8px;padding:8px;">${typeof weekendForecastStationControl==='function'?weekendForecastStationControl(c):''}</div>
       <div style="margin-top:10px;border-top:1px solid #f0f0f0;padding-top:10px;">
         <div style="font-size:11px;font-weight:600;color:#666;margin-bottom:6px;">&#x2709;&#xFE0F; E-MAIL GÉNÉRIQUE</div>
         <div style="display:flex;gap:6px;align-items:center;">

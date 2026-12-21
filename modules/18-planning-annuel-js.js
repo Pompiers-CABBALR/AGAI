@@ -3,6 +3,54 @@
 // PLANNING ANNUEL DES ÉQUIPES DE GARDE
 // ══════════════════════════════════════════════════════
 let gardeAnnee=new Date().getFullYear();
+const GARDE_CALENDAR_CACHE=Object.create(null);
+const GARDE_CALENDAR_LOADING=Object.create(null);
+function gardeSharedSetEvents(year,events){
+  const cached=GARDE_CALENDAR_CACHE[year]||{dates:[],at:0};
+  cached.events=Array.isArray(events)?events:[];
+  GARDE_CALENDAR_CACHE[year]=cached;
+}
+function gardeCalendarLoad(year){
+  if(!CU||typeof fmpaPlanRequest!=='function'||GARDE_CALENDAR_LOADING[year])return;
+  const cached=GARDE_CALENDAR_CACHE[year];
+  if(cached&&Date.now()-cached.at<60000)return;
+  GARDE_CALENDAR_LOADING[year]=true;
+  Promise.all([
+    fmpaPlanRequest('agai_fmpa_dates?session_date=gte.'+year+'-01-01'
+      +'&session_date=lte.'+year+'-12-31&status=eq.confirmed'
+      +'&select=caserne_id,session_date,start_time,end_time'),
+    fmpaPlanRequest('agai_shared_calendar_events?event_date=gte.'+year+'-01-01'
+      +'&event_date=lte.'+year+'-12-31&select=event_kind,event_date')
+  ]).then(([dates,events])=>{
+    GARDE_CALENDAR_CACHE[year]={dates,events,at:Date.now()};
+  }).catch(()=>{
+    GARDE_CALENDAR_CACHE[year]={dates:cached?.dates||[],events:cached?.events||[],at:Date.now()};
+  }).finally(()=>{
+    delete GARDE_CALENDAR_LOADING[year];
+    const body=document.getElementById('astr-garde-body');
+    if(gardeAnnee===year&&body&&!body.contains(document.activeElement))rAstrGarde();
+  });
+}
+function gardeCalendarDayInfo(date){
+  const cached=GARDE_CALENDAR_CACHE[Number(date.slice(0,4))];
+  if(!cached)return {html:'',detail:''};
+  const dates=(cached.dates||[]).filter(item=>item.session_date===date);
+  const events=(cached.events||[]).filter(item=>item.event_date===date);
+  if(!dates.length&&!events.length)return {html:'',detail:''};
+  const own=dates.filter(item=>item.caserne_id===CURRENT_CASERNE_ID);
+  const other=dates.filter(item=>item.caserne_id!==CURRENT_CASERNE_ID);
+  const time=item=>item.start_time&&item.end_time
+    ?String(item.start_time).slice(0,5)+'–'+String(item.end_time).slice(0,5)
+    :'horaires à préciser';
+  const labels=events.map(item=>item.event_kind==='inter_uti'
+    ?'Manœuvre inter-UTI':'Sainte-Barbe communautaire');
+  const summary=own.map(item=>'🎓 FMPA de votre caserne · '+time(item))
+    .concat(labels).concat(other.length?['FMPA · '+other.length+' autre(s) caserne(s)']:[]);
+  return {html:'<span class="annual-duty-fmpa-row" aria-hidden="true">'
+    +summary.map((label,index)=>'<span class="'+(index<own.length?'annual-duty-fmpa-local':
+      index<own.length+labels.length?'annual-duty-shared-event':'annual-duty-fmpa-other')+'">'
+      +escHtml(label)+'</span>').join('')+'</span>',detail:summary.join(' · ')};
+}
 
 // Une date civile affiche l'équipe qui prend la semaine à l'heure de relève
 // configurée pour la caserne. Le 1er janvier peut donc appartenir à la rotation
@@ -46,12 +94,17 @@ function gardeMonthHTML(year,month,cache){
     const transition=date.getDay()===(ASTR_CONFIG.weekStartDay??1);
     const hour=astrScheduleForWeek(wk).weekStartHour;
     const detail=['Forte','Astreinte','Renfort'].map((role,i)=>role+' : '+(teams[i]?.nom||'non définie')).join(' · ');
-    rows+='<button type="button" class="annual-duty-row'+(current?' annual-duty-today':'')+(transition?' annual-duty-transition':'')+'" onclick="openGardeWeek(\''+wk+'\')" title="'+escHtml(dateLabel+' — '+detail+(transition?' · relève à '+pad(hour)+' h':''))+'" aria-label="'+escHtml(dateLabel+' — '+detail)+'">'
+    const dateKey=year+'-'+pad(month+1)+'-'+pad(day);
+    const calendar=typeof gardeCalendarDayInfo==='function'
+      ?gardeCalendarDayInfo(dateKey):{html:'',detail:''};
+    const weekend=typeof weekendForecastDayInfo==='function'
+      ?weekendForecastDayInfo(dateKey,wk,teams[0]):{html:'',detail:''};
+    rows+='<button type="button" class="annual-duty-row'+(current?' annual-duty-today':'')+(transition?' annual-duty-transition':'')+'" onclick="openGardeWeek(\''+wk+'\')" title="'+escHtml(dateLabel+' — '+detail+(calendar.detail?' · '+calendar.detail:'')+(weekend.detail?' · '+weekend.detail:'')+(transition?' · relève à '+pad(hour)+' h':''))+'" aria-label="'+escHtml(dateLabel+' — '+detail+(calendar.detail?' · '+calendar.detail:'')+(weekend.detail?' · '+weekend.detail:''))+'">'
       +'<span class="annual-duty-date">'+escHtml(dayFormatter.format(date))+' '+pad(day)+'</span>'
       +teams.map(function(eq){
         const color=eq&&/^#[0-9a-f]{6}$/i.test(eq.color||'')?eq.color:'#64748B';
         return '<span class="annual-duty-team'+(eq?'':' annual-duty-empty')+'" style="--annual-team-color:'+color+';">'+(eq?escHtml(gardeTeamShortLabel(eq)):'—')+'</span>';
-      }).join('')+'</button>';
+      }).join('')+calendar.html+weekend.html+'</button>';
   }
   return '<section class="annual-duty-month" aria-label="'+escHtml(monthName+' '+year)+'">'
     +'<h3>'+escHtml(monthName.charAt(0).toUpperCase()+monthName.slice(1))+'</h3>'
@@ -66,6 +119,8 @@ function openGardeWeek(wk){
 function rAstrGarde(){
   const body=document.getElementById('astr-garde-body');
   if(!body)return;
+  if(typeof gardeCalendarLoad==='function')gardeCalendarLoad(gardeAnnee);
+  if(typeof weekendForecastLoad==='function')weekendForecastLoad(gardeAnnee);
 
   /* ── Construire les semaines de l'année ── */
   const semaines=[];
@@ -162,7 +217,8 @@ function rAstrGarde(){
     +thSlots
     +'</tr></thead>'
     +'<tbody>'+rows+'</tbody>'
-    +'</table></div></details>':'');
+    +'</table></div></details>':'')
+    +(typeof weekendForecastPanel==='function'?weekendForecastPanel(gardeAnnee):'');
 }
 
 function setGardeSlot(wk,si,eqId){

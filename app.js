@@ -3498,6 +3498,7 @@ function renderSuperAdmin(){
   // Lecture seule : ouvrir la superadministration ne déclenche aucune
   // réparation ni écriture automatique vers Supabase.
   const body=document.getElementById('gv-body');
+  if(typeof weekendForecastSettingsLoad==='function')weekendForecastSettingsLoad();
   // Section gestion des comptes (admins casernes + chef de corps)
   const sa=getSuperAdminAccount();
   const cc=getChefCorpsAccount();
@@ -3583,6 +3584,7 @@ function renderSuperAdmin(){
       </div>
       <div id="sa-station-roster-${c.id}">${renderSuperAdminStationRoster(c)}</div>
       <div id="sa-station-admin-${c.id}" style="margin-top:10px;background:#F8FAFC;border:1px solid #E2E8F0;border-radius:8px;padding:8px;">${renderSuperAdminStationAdmins(c.id)}</div>
+      <div data-weekend-station-control="${c.id}" style="margin-top:10px;background:#FFF7ED;border:1px solid #FED7AA;border-radius:8px;padding:8px;">${typeof weekendForecastStationControl==='function'?weekendForecastStationControl(c):''}</div>
       <div style="margin-top:10px;border-top:1px solid #f0f0f0;padding-top:10px;">
         <div style="font-size:11px;font-weight:600;color:#666;margin-bottom:6px;">&#x2709;&#xFE0F; E-MAIL GÉNÉRIQUE</div>
         <div style="display:flex;gap:6px;align-items:center;">
@@ -21987,7 +21989,7 @@ function exportAdminMonthlyExcel(){
 //   2. Si oui → un bandeau invite l'utilisateur à recharger (il garde la main).
 //   3. Le rechargement reste toujours manuel afin de ne jamais interrompre
 //      un départ, une intervention ou une consultation opérationnelle.
-const APP_VERSION='V202612_0025';
+const APP_VERSION='V202612_0026';
 const _VER_CHECK_MS=2*60*1000;      // contrôle toutes les 2 minutes
 let _verNouvelle=null;              // version détectée en ligne
 let _verReloading=false;
@@ -28482,6 +28484,54 @@ function _odSyncAfterSave(){if(typeof odScheduleSync==='function')odScheduleSync
 // PLANNING ANNUEL DES ÉQUIPES DE GARDE
 // ══════════════════════════════════════════════════════
 let gardeAnnee=new Date().getFullYear();
+const GARDE_CALENDAR_CACHE=Object.create(null);
+const GARDE_CALENDAR_LOADING=Object.create(null);
+function gardeSharedSetEvents(year,events){
+  const cached=GARDE_CALENDAR_CACHE[year]||{dates:[],at:0};
+  cached.events=Array.isArray(events)?events:[];
+  GARDE_CALENDAR_CACHE[year]=cached;
+}
+function gardeCalendarLoad(year){
+  if(!CU||typeof fmpaPlanRequest!=='function'||GARDE_CALENDAR_LOADING[year])return;
+  const cached=GARDE_CALENDAR_CACHE[year];
+  if(cached&&Date.now()-cached.at<60000)return;
+  GARDE_CALENDAR_LOADING[year]=true;
+  Promise.all([
+    fmpaPlanRequest('agai_fmpa_dates?session_date=gte.'+year+'-01-01'
+      +'&session_date=lte.'+year+'-12-31&status=eq.confirmed'
+      +'&select=caserne_id,session_date,start_time,end_time'),
+    fmpaPlanRequest('agai_shared_calendar_events?event_date=gte.'+year+'-01-01'
+      +'&event_date=lte.'+year+'-12-31&select=event_kind,event_date')
+  ]).then(([dates,events])=>{
+    GARDE_CALENDAR_CACHE[year]={dates,events,at:Date.now()};
+  }).catch(()=>{
+    GARDE_CALENDAR_CACHE[year]={dates:cached?.dates||[],events:cached?.events||[],at:Date.now()};
+  }).finally(()=>{
+    delete GARDE_CALENDAR_LOADING[year];
+    const body=document.getElementById('astr-garde-body');
+    if(gardeAnnee===year&&body&&!body.contains(document.activeElement))rAstrGarde();
+  });
+}
+function gardeCalendarDayInfo(date){
+  const cached=GARDE_CALENDAR_CACHE[Number(date.slice(0,4))];
+  if(!cached)return {html:'',detail:''};
+  const dates=(cached.dates||[]).filter(item=>item.session_date===date);
+  const events=(cached.events||[]).filter(item=>item.event_date===date);
+  if(!dates.length&&!events.length)return {html:'',detail:''};
+  const own=dates.filter(item=>item.caserne_id===CURRENT_CASERNE_ID);
+  const other=dates.filter(item=>item.caserne_id!==CURRENT_CASERNE_ID);
+  const time=item=>item.start_time&&item.end_time
+    ?String(item.start_time).slice(0,5)+'–'+String(item.end_time).slice(0,5)
+    :'horaires à préciser';
+  const labels=events.map(item=>item.event_kind==='inter_uti'
+    ?'Manœuvre inter-UTI':'Sainte-Barbe communautaire');
+  const summary=own.map(item=>'🎓 FMPA de votre caserne · '+time(item))
+    .concat(labels).concat(other.length?['FMPA · '+other.length+' autre(s) caserne(s)']:[]);
+  return {html:'<span class="annual-duty-fmpa-row" aria-hidden="true">'
+    +summary.map((label,index)=>'<span class="'+(index<own.length?'annual-duty-fmpa-local':
+      index<own.length+labels.length?'annual-duty-shared-event':'annual-duty-fmpa-other')+'">'
+      +escHtml(label)+'</span>').join('')+'</span>',detail:summary.join(' · ')};
+}
 
 // Une date civile affiche l'équipe qui prend la semaine à l'heure de relève
 // configurée pour la caserne. Le 1er janvier peut donc appartenir à la rotation
@@ -28525,12 +28575,17 @@ function gardeMonthHTML(year,month,cache){
     const transition=date.getDay()===(ASTR_CONFIG.weekStartDay??1);
     const hour=astrScheduleForWeek(wk).weekStartHour;
     const detail=['Forte','Astreinte','Renfort'].map((role,i)=>role+' : '+(teams[i]?.nom||'non définie')).join(' · ');
-    rows+='<button type="button" class="annual-duty-row'+(current?' annual-duty-today':'')+(transition?' annual-duty-transition':'')+'" onclick="openGardeWeek(\''+wk+'\')" title="'+escHtml(dateLabel+' — '+detail+(transition?' · relève à '+pad(hour)+' h':''))+'" aria-label="'+escHtml(dateLabel+' — '+detail)+'">'
+    const dateKey=year+'-'+pad(month+1)+'-'+pad(day);
+    const calendar=typeof gardeCalendarDayInfo==='function'
+      ?gardeCalendarDayInfo(dateKey):{html:'',detail:''};
+    const weekend=typeof weekendForecastDayInfo==='function'
+      ?weekendForecastDayInfo(dateKey,wk,teams[0]):{html:'',detail:''};
+    rows+='<button type="button" class="annual-duty-row'+(current?' annual-duty-today':'')+(transition?' annual-duty-transition':'')+'" onclick="openGardeWeek(\''+wk+'\')" title="'+escHtml(dateLabel+' — '+detail+(calendar.detail?' · '+calendar.detail:'')+(weekend.detail?' · '+weekend.detail:'')+(transition?' · relève à '+pad(hour)+' h':''))+'" aria-label="'+escHtml(dateLabel+' — '+detail+(calendar.detail?' · '+calendar.detail:'')+(weekend.detail?' · '+weekend.detail:''))+'">'
       +'<span class="annual-duty-date">'+escHtml(dayFormatter.format(date))+' '+pad(day)+'</span>'
       +teams.map(function(eq){
         const color=eq&&/^#[0-9a-f]{6}$/i.test(eq.color||'')?eq.color:'#64748B';
         return '<span class="annual-duty-team'+(eq?'':' annual-duty-empty')+'" style="--annual-team-color:'+color+';">'+(eq?escHtml(gardeTeamShortLabel(eq)):'—')+'</span>';
-      }).join('')+'</button>';
+      }).join('')+calendar.html+weekend.html+'</button>';
   }
   return '<section class="annual-duty-month" aria-label="'+escHtml(monthName+' '+year)+'">'
     +'<h3>'+escHtml(monthName.charAt(0).toUpperCase()+monthName.slice(1))+'</h3>'
@@ -28545,6 +28600,8 @@ function openGardeWeek(wk){
 function rAstrGarde(){
   const body=document.getElementById('astr-garde-body');
   if(!body)return;
+  if(typeof gardeCalendarLoad==='function')gardeCalendarLoad(gardeAnnee);
+  if(typeof weekendForecastLoad==='function')weekendForecastLoad(gardeAnnee);
 
   /* ── Construire les semaines de l'année ── */
   const semaines=[];
@@ -28641,7 +28698,8 @@ function rAstrGarde(){
     +thSlots
     +'</tr></thead>'
     +'<tbody>'+rows+'</tbody>'
-    +'</table></div></details>':'');
+    +'</table></div></details>':'')
+    +(typeof weekendForecastPanel==='function'?weekendForecastPanel(gardeAnnee):'');
 }
 
 function setGardeSlot(wk,si,eqId){
@@ -34648,6 +34706,7 @@ window.setInterval(function(){agaiRefreshLocalConflictDrafts().catch(function(er
 let FMPA_PLAN_YEAR=(function(){const d=new Date();return d.getFullYear()+(d.getMonth()===11?1:0);})();
 let FMPA_PLAN_THEMES=[];
 let FMPA_PLAN_DATES=[];
+let FMPA_PLAN_EVENTS=[];
 let FMPA_PLAN_LOADING=false;
 let FMPA_PLAN_BUSY=false;
 let FMPA_PLAN_RELOAD=false;
@@ -34659,6 +34718,14 @@ function fmpaPlanStations(){
 }
 function fmpaPlanCanPlan(){
   return !!CU&&(isSuperAdmin()||CU.appRole==='responsable_formation');
+}
+function fmpaSharedCanManage(kind){
+  return !!CU&&(isSuperAdmin()
+    ||kind==='inter_uti'&&CU.appRole==='responsable_formation'
+    ||kind==='sainte_barbe'&&CU.appRole==='chef_corps');
+}
+function fmpaSharedLabel(kind){
+  return kind==='inter_uti'?'Manœuvre inter-UTI':'Sainte-Barbe communautaire';
 }
 function fmpaPlanCanRequest(){
   return !!CU&&/^CIS[0-9]{2,}$/.test(CURRENT_CASERNE_ID)
@@ -34710,15 +34777,19 @@ async function rFmpaPlan(force){
   if(!root.querySelector('.fmpa-plan-content'))root.textContent='Chargement du programme…';
   try{
     const year=FMPA_PLAN_YEAR;
-    const [themes,dates]=await Promise.all([
+    const [themes,dates,events]=await Promise.all([
       fmpaPlanRequest('agai_fmpa_themes?program_year=eq.'+year
         +'&select=program_year,program_month,theme'),
       fmpaPlanRequest('agai_fmpa_dates?program_year=eq.'+year
-        +'&select=id,caserne_id,session_date,program_year,program_month,status,start_time,end_time,lieu,updated_at&order=session_date.asc')
+        +'&select=id,caserne_id,session_date,program_year,program_month,status,start_time,end_time,lieu,updated_at&order=session_date.asc'),
+      fmpaPlanRequest('agai_shared_calendar_events?event_date=gte.'+year+'-01-01'
+        +'&event_date=lte.'+year+'-12-31&select=id,event_kind,event_date,updated_at&order=event_date.asc')
     ]);
     if(year!==FMPA_PLAN_YEAR)return;
     FMPA_PLAN_THEMES=Array.isArray(themes)?themes:[];
     FMPA_PLAN_DATES=Array.isArray(dates)?dates:[];
+    FMPA_PLAN_EVENTS=Array.isArray(events)?events:[];
+    if(typeof gardeSharedSetEvents==='function')gardeSharedSetEvents(year,FMPA_PLAN_EVENTS);
     fmpaPlanRender();
   }catch(error){
     if(!root.querySelector('.fmpa-plan-content'))root.innerHTML=
@@ -34742,6 +34813,23 @@ function fmpaPlanRender(){
   const stations=fmpaPlanStations();
   const stationName=id=>(stations.find(station=>station.id===id)||{}).nom||id;
   const planner=fmpaPlanCanPlan();
+  const sharedForms=['inter_uti','sainte_barbe'].filter(fmpaSharedCanManage)
+    .map(kind=>'<div style="padding:8px;background:#F5F3FF;border-radius:8px;">'
+      +'<strong>'+escHtml(fmpaSharedLabel(kind))+'</strong> '
+      +'<input class="fi" type="date" id="fmpa-shared-new-'+kind+'" min="'+FMPA_PLAN_YEAR
+      +'-01-01" max="'+FMPA_PLAN_YEAR+'-12-31"> '
+      +'<button class="btn sm" onclick="fmpaSharedAdd(\''+kind+'\')">Ajouter la date</button></div>').join('');
+  const sharedCards=FMPA_PLAN_EVENTS.map(item=>{
+    const id=escHtml(item.id);
+    return '<div style="border:1px solid #E5E7EB;border-radius:8px;padding:8px;margin:6px 0;">'
+      +'<strong>'+escHtml(fmpaSharedLabel(item.event_kind))+'</strong> · '
+      +escHtml(fmpaPlanDateLabel(item.event_date))
+      +(fmpaSharedCanManage(item.event_kind)?'<details><summary>Corriger ou retirer</summary>'
+        +'<input class="fi" type="date" id="fmpa-shared-date-'+id+'" value="'+escHtml(item.event_date)+'"> '
+        +'<button class="btn sm" onclick="fmpaSharedChange(\''+id+'\')">Enregistrer</button> '
+        +'<button class="btn sm" onclick="fmpaSharedRemove(\''+id+'\')">Retirer</button></details>':'')
+      +'</div>';
+  }).join('');
   const stationOptions=stations.map(station=>'<option value="'+escHtml(station.id)
     +'">'+escHtml(station.nom)+'</option>').join('');
   const months=Array.from({length:12},(_,index)=>index+1).map(month=>{
@@ -34811,7 +34899,36 @@ function fmpaPlanRender(){
       +'<select class="fi" id="fmpa-request-month">'
       +Array.from({length:12},(_,i)=>'<option value="'+(i+1)+'">'+escHtml(fmpaPlanMonth(i+1))+'</option>').join('')
       +'</select> <button class="btn sm" onclick="fmpaPlanSubmit(\'request\')">Envoyer</button></div>':'')
+    +'<section style="border:1px solid #DDD6FE;border-radius:10px;padding:10px;margin-bottom:10px;">'
+    +'<h3 style="margin:0 0 7px;">Événements communs à toutes les casernes</h3>'
+    +'<p style="font-size:12px;color:var(--t2);">Visibles au planning annuel, sans rapport ni indemnité.</p>'
+    +sharedForms+(sharedCards||'<p>Aucune date commune enregistrée pour cette année.</p>')
+    +'</section>'
     +months+'</div>';
+}
+function fmpaSharedAdd(kind){
+  if(!fmpaSharedCanManage(kind))return;
+  const date=document.getElementById('fmpa-shared-new-'+kind)?.value;
+  if(!date||!date.startsWith(String(FMPA_PLAN_YEAR)+'-')){
+    showToast('Choisissez une date dans l’année affichée.','warn');return;
+  }
+  fmpaPlanWrite('agai_shared_event_save',{p_id:null,p_kind:kind,p_date:date});
+}
+function fmpaSharedChange(id){
+  const item=FMPA_PLAN_EVENTS.find(row=>row.id===id);
+  if(!item||!fmpaSharedCanManage(item.event_kind))return;
+  const date=document.getElementById('fmpa-shared-date-'+id)?.value;
+  if(!date||!date.startsWith(String(FMPA_PLAN_YEAR)+'-')){
+    showToast('Choisissez une date dans l’année affichée.','warn');return;
+  }
+  fmpaPlanWrite('agai_shared_event_save',{p_id:id,p_kind:item.event_kind,p_date:date,
+    p_expected_updated_at:item.updated_at});
+}
+function fmpaSharedRemove(id){
+  const item=FMPA_PLAN_EVENTS.find(row=>row.id===id);
+  if(!item||!fmpaSharedCanManage(item.event_kind))return;
+  confirmModal('Retirer cette date du calendrier commun ?',()=>fmpaPlanWrite(
+    'agai_shared_event_delete',{p_id:id,p_expected_updated_at:item.updated_at}));
 }
 async function fmpaPlanWrite(rpc,payload){
   if(FMPA_PLAN_BUSY)return;
@@ -34866,4 +34983,301 @@ function fmpaPlanUpdate(id,action){
     }
   }
   fmpaPlanWrite('agai_fmpa_update_date',payload);
+}
+
+// Prévision des équipages samedi/dimanche, activée par caserne par le superadmin.
+const WEEKEND_FORECAST=Object.create(null);
+const WEEKEND_FORECAST_LOADING=Object.create(null);
+const WEEKEND_FORECAST_SETTINGS=Object.create(null);
+const WEEKEND_FORECAST_TEAM_FILTER=Object.create(null);
+let WEEKEND_FORECAST_SETTINGS_LOADING=false;
+let WEEKEND_FORECAST_BUSY=false;
+
+function weekendForecastScope(year){
+  return year===2027&&!!CU&&WEEKEND_FORECAST_SETTINGS[CURRENT_CASERNE_ID]===true;
+}
+function weekendForecastSettingsLoad(force){
+  if(WEEKEND_FORECAST_SETTINGS_LOADING||!force&&WEEKEND_FORECAST_SETTINGS._at
+    &&Date.now()-WEEKEND_FORECAST_SETTINGS._at<60000)return;
+  WEEKEND_FORECAST_SETTINGS_LOADING=true;
+  fmpaPlanRequest('agai_weekend_station_settings?select=caserne_id,enabled')
+    .then(function(rows){
+      Object.keys(WEEKEND_FORECAST_SETTINGS).forEach(key=>delete WEEKEND_FORECAST_SETTINGS[key]);
+      rows.forEach(row=>{WEEKEND_FORECAST_SETTINGS[row.caserne_id]=row.enabled===true;});
+      WEEKEND_FORECAST_SETTINGS._at=Date.now();
+    }).catch(function(){WEEKEND_FORECAST_SETTINGS._at=Date.now();})
+    .finally(function(){
+      WEEKEND_FORECAST_SETTINGS_LOADING=false;
+      document.querySelectorAll?.('[data-weekend-station-control]').forEach(function(node){
+        const station=OP_CASERNES().find(item=>item.id===node.dataset.weekendStationControl);
+        if(station)node.innerHTML=weekendForecastStationControl(station);
+      });
+      const root=document.getElementById('weekend-forecast-panel');
+      if(gardeAnnee===2027&&document.getElementById('astr-garde-body')
+        &&!(root&&root.contains(document.activeElement)))rAstrGarde();
+    });
+}
+function weekendForecastStationControl(station){
+  const active=WEEKEND_FORECAST_SETTINGS[station.id]===true;
+  return '<label style="display:flex;align-items:center;gap:8px;font-size:12px;">'
+    +'<input type="checkbox" '+(active?'checked ':'')
+    +'onchange="weekendForecastSetStation(\''+station.id+'\',this.checked,this)">'
+    +'Équipage prévisionnel du week-end · '+(active?'activé':'désactivé')+'</label>'
+    +'<div style="font-size:11px;color:#64748b;margin-top:3px;">'
+    +'Activation par le superadmin après accord du chef de centre. Aucun piquet créé automatiquement.</div>';
+}
+async function weekendForecastSetStation(station,enabled,input){
+  input.disabled=true;
+  try{
+    await fmpaPlanRequest('rpc/agai_weekend_set_station',
+      {p_station:station,p_enabled:enabled});
+    WEEKEND_FORECAST_SETTINGS[station]=enabled;
+    WEEKEND_FORECAST_SETTINGS._at=Date.now();
+    const node=input.closest('[data-weekend-station-control]');
+    const info=OP_CASERNES().find(item=>item.id===station);
+    if(node&&info)node.innerHTML=weekendForecastStationControl(info);
+    if(station===CURRENT_CASERNE_ID&&document.getElementById('astr-garde-body'))rAstrGarde();
+    showToast('Réglage du week-end enregistré.','success');
+  }catch(error){
+    input.checked=!enabled;input.disabled=false;
+    showToast('Réglage non enregistré : vérifiez les droits superadmin.','warn');
+  }
+}
+function weekendForecastWeek(date){
+  return gardeWeekKeyForDay(new Date(date+'T12:00:00'));
+}
+function weekendForecastTeam(date){
+  return gardeTeamsForWeek(weekendForecastWeek(date))[0];
+}
+function weekendForecastDateLabel(date){
+  return new Intl.DateTimeFormat('fr-FR',{weekday:'long',day:'numeric',month:'long'})
+    .format(new Date(date+'T12:00:00'));
+}
+function weekendForecastUser(login){
+  const user=USERS.find(item=>item.l===login);
+  return user?fullName(user):login||'—';
+}
+function weekendForecastCovered(login,date,wk){
+  if(!login||!DISPOS[wk]?.[login])return false;
+  const day=new Date(date+'T12:00:00').getDay();
+  const index=(day-(ASTR_CONFIG.weekStartDay??1)+7)%7;
+  const gran=dispoGranularityFor(login,wk);
+  for(let slot=0;slot<getSlotsPerDay(gran);slot++){
+    if(DISPOS[wk][login][index+'_'+slot]!==true
+      ||!personnelDispoSlotAllowed(wk,login,index,slot,gran))return false;
+  }
+  return true;
+}
+function weekendForecastState(date,crew){
+  if(!crew)return {label:'À planifier',kind:'missing'};
+  if(!crew.chief_login||!crew.driver_login)
+    return {label:'Équipage incomplet · départ non garanti',kind:'incomplete'};
+  const wk=weekendForecastWeek(date);
+  return weekendForecastCovered(crew.chief_login,date,wk)
+    &&weekendForecastCovered(crew.driver_login,date,wk)
+    ?{label:'Couverture confirmée',kind:'confirmed'}
+    :{label:'Équipage prévu · disponibilité à confirmer',kind:'planned'};
+}
+function weekendForecastCrew(date){
+  return (WEEKEND_FORECAST[CURRENT_CASERNE_ID+':2027']?.crews||[])
+    .find(item=>item.service_date===date)||null;
+}
+function weekendForecastDayInfo(date,wk,strong){
+  if(!weekendForecastScope(Number(date.slice(0,4)))||date>'2027-12-31'
+    ||date<'2027-01-01'||![0,6].includes(new Date(date+'T12:00:00').getDay()))
+    return {html:'',detail:''};
+  const crew=weekendForecastCrew(date);
+  if(WEEKEND_FORECAST[CURRENT_CASERNE_ID+':2027']?.error)
+    return {html:'',detail:'Planning week-end indisponible'};
+  const state=weekendForecastState(date,crew);
+  const detail=strong
+    ?'Week-end : '+state.label+(crew?' · CA '+(crew.chief_login?weekendForecastUser(crew.chief_login):'à désigner')
+      +' · conducteur '+(crew.driver_login?weekendForecastUser(crew.driver_login):'à désigner'):'')
+    :'Week-end : équipe forte non programmée';
+  return {html:'<span class="annual-weekend-crew annual-weekend-'+state.kind+'" aria-hidden="true">'
+    +escHtml(strong&&crew?'🚒 CA '+(crew.chief_login?weekendForecastUser(crew.chief_login):'à désigner')
+      +' / conducteur '+(crew.driver_login?weekendForecastUser(crew.driver_login):'à désigner')+' · '+state.label
+      :'🚒 '+(strong?state.label:'Équipe forte à définir'))+'</span>',detail};
+}
+function weekendForecastLoad(year,force){
+  if(year!==2027||!CU)return;
+  if(!WEEKEND_FORECAST_SETTINGS._at){weekendForecastSettingsLoad();return;}
+  if(!weekendForecastScope(year))return;
+  const station=CURRENT_CASERNE_ID,key=station+':'+year;
+  if(WEEKEND_FORECAST_LOADING[key]||!force&&WEEKEND_FORECAST[key]
+    &&Date.now()-WEEKEND_FORECAST[key].at<60000)return;
+  WEEKEND_FORECAST_LOADING[key]=true;
+  Promise.all([
+    fmpaPlanRequest('agai_weekend_crews?caserne_id=eq.'+encodeURIComponent(station)
+      +'&service_date=gte.2027-01-01&service_date=lte.2027-12-31&select=service_date,team_id,chief_login,driver_login,revision,updated_at'),
+    fmpaPlanRequest('agai_weekend_requests?caserne_id=eq.'+encodeURIComponent(station)
+      +'&service_date=gte.2027-01-01&service_date=lte.2027-12-31&select=id,service_date,role_key,source_login,candidate_login,reason,status,created_at,decided_by&order=created_at.desc')
+  ]).then(function(result){
+    WEEKEND_FORECAST[key]={crews:result[0],requests:result[1],at:Date.now(),error:''};
+  }).catch(function(error){
+    WEEKEND_FORECAST[key]={crews:[],requests:[],at:Date.now(),error:String(error?.message||error)};
+  }).finally(function(){
+    delete WEEKEND_FORECAST_LOADING[key];
+    // Ne jamais effacer une sélection ou un motif que l'utilisateur est en train de saisir.
+    const root=document.getElementById('weekend-forecast-panel');
+    if(CURRENT_CASERNE_ID===station&&gardeAnnee===year&&document.getElementById('astr-garde-body')
+      &&!(root&&root.contains(document.activeElement)))rAstrGarde();
+  });
+}
+function weekendForecastDirectLocked(date,wk){
+  const hour=astrScheduleForWeek(wk).weekStartHour;
+  return Date.now()>=new Date(date+'T'+pad(hour)+':00:00').getTime()-7*86400000;
+}
+function weekendForecastCanEdit(date,team,wk){
+  if(!team||!CU)return false;
+  const manager=isSuperAdmin()||isAdminModeActive()
+    ||equipeCompositionForWeek(team,wk).resp===CU.l;
+  return manager&&!weekendForecastDirectLocked(date,wk);
+}
+function weekendForecastCanDecide(date,team,wk){
+  return !!team&&!!CU&&(isSuperAdmin()||isAdminModeActive()
+    ||equipeCompositionForWeek(team,wk).resp===CU.l);
+}
+function weekendForecastOptions(logins,selected){
+  return '<option value="">— Choisir —</option>'+logins.map(function(login){
+    return '<option value="'+escHtml(login)+'"'+(login===selected?' selected':'')+'>'
+      +escHtml(weekendForecastUser(login))+'</option>';
+  }).join('');
+}
+function weekendForecastDates(){
+  const dates=[];
+  for(let time=new Date('2027-01-01T12:00:00');time<=new Date('2027-12-31T12:00:00');time.setDate(time.getDate()+1)){
+    if(![0,6].includes(time.getDay()))continue;
+    const date=time.getFullYear()+'-'+pad(time.getMonth()+1)+'-'+pad(time.getDate());
+    dates.push(date);
+  }
+  return dates;
+}
+function weekendForecastApplyFilter(teamId){
+  const selected=teamId&&EQUIPES.some(team=>String(team.id)===teamId)?teamId:'';
+  WEEKEND_FORECAST_TEAM_FILTER[CURRENT_CASERNE_ID]=selected;
+  document.querySelectorAll('#weekend-forecast-panel .annual-weekend-day').forEach(function(node){
+    node.style.display=!selected||node.dataset.teamId===selected?'':'none';
+  });
+}
+function weekendForecastPanel(year){
+  if(!weekendForecastScope(year))return '';
+  const data=WEEKEND_FORECAST[CURRENT_CASERNE_ID+':'+year];
+  if(!data)return '<section class="annual-weekend-panel" id="weekend-forecast-panel">Chargement du planning prévisionnel des week-ends…</section>';
+  if(data.error)return '<section class="annual-weekend-panel" id="weekend-forecast-panel">'
+    +'Planning des week-ends momentanément indisponible. <button onclick="weekendForecastLoad(2027,true)">Réessayer</button></section>';
+  const selectedTeam=WEEKEND_FORECAST_TEAM_FILTER[CURRENT_CASERNE_ID]||'';
+  const rows=weekendForecastDates().map(function(date){
+    const wk=weekendForecastWeek(date),team=weekendForecastTeam(date),crew=weekendForecastCrew(date);
+    const state=weekendForecastState(date,crew);
+    const members=team?equipeCompositionForWeek(team,wk).membres:[];
+    const chiefMembers=members.filter(login=>{
+      const user=USERS.find(item=>item.l===login);
+      return user&&isChefAgresByGrade(user);
+    });
+    const editable=weekendForecastCanEdit(date,team,wk);
+    const assigned=crew&&(crew.chief_login===CU.l||crew.driver_login===CU.l);
+    const requests=data.requests.filter(item=>item.service_date===date);
+    const hour=astrScheduleForWeek(wk).weekStartHour;
+    const open=team&&date>='2026-12-15'&&new Date(date+'T'+pad(hour)+':00:00')>new Date();
+    const candidates=USERS.filter(user=>user.l!==CU.l
+      &&user.l!==crew?.chief_login&&user.l!==crew?.driver_login
+      &&(crew?.chief_login!==CU.l||isChefAgresByGrade(user)))
+      .map(user=>user.l);
+    const saveForm=editable?'<div class="annual-weekend-form">'
+      +'<label>Chef d’agrès <select id="weekend-chief-'+date+'">'
+      +weekendForecastOptions(chiefMembers,crew?.chief_login)+'</select></label>'
+      +'<label>Équipier conducteur <select id="weekend-driver-'+date+'">'
+      +weekendForecastOptions(members,crew?.driver_login)+'</select></label>'
+      +'<button type="button" onclick="weekendForecastSave(\''+date+'\')">Enregistrer</button></div>':'';
+    const requestForm=assigned&&open&&weekendForecastDirectLocked(date,wk)
+      ?'<div class="annual-weekend-form">'
+      +'<label>Remplaçant <select id="weekend-candidate-'+date+'">'
+      +weekendForecastOptions(candidates,'')+'</select></label>'
+      +'<label>Motif <input id="weekend-reason-'+date+'" maxlength="500" placeholder="Motif de la relève"></label>'
+      +'<button type="button" onclick="weekendForecastRequest(\''+date+'\')">Demander une relève</button></div>':'';
+    const requestList=requests.map(function(req){
+      const role=req.role_key==='chief'?'CA':'conducteur';
+      const status={candidate_pending:'accord du remplaçant attendu',approval_pending:'validation attendue',
+        approved:'validée',declined:'refusée'}[req.status]||req.status;
+      const respond=req.status==='candidate_pending'&&req.candidate_login===CU.l
+        ?'<button onclick="weekendForecastRespond(\''+req.id+'\',true)">Accepter</button>'
+          +'<button onclick="weekendForecastRespond(\''+req.id+'\',false)">Refuser</button>':'';
+      const decide=req.status==='approval_pending'&&weekendForecastCanDecide(date,team,wk)
+        ?'<button onclick="weekendForecastDecide(\''+req.id+'\',true)">Valider</button>'
+          +'<button onclick="weekendForecastDecide(\''+req.id+'\',false)">Refuser</button>':'';
+      return '<div class="annual-weekend-request">'+escHtml(role+' : '+weekendForecastUser(req.source_login)
+        +' → '+weekendForecastUser(req.candidate_login)+' · '+status)+' '+respond+decide+'</div>';
+    }).join('');
+    const teamId=String(team?.id||'');
+    return '<details class="annual-weekend-day" data-team-id="'+escHtml(teamId)+'"'
+      +(selectedTeam&&selectedTeam!==teamId?' style="display:none"':'')
+      +' data-persist-key="weekend-'+date+'"><summary>'
+      +escHtml(weekendForecastDateLabel(date)+' · '+(team?.nom||'équipe forte non programmée')+' · '+state.label)
+      +'</summary><div>Disponibilité visée : '+pad(hour)+' h–'+pad(hour)+' h le lendemain.</div>'
+      +(crew?'<div>CA : '+escHtml(crew.chief_login?weekendForecastUser(crew.chief_login):'à désigner')
+        +' · conducteur : '+escHtml(crew.driver_login?weekendForecastUser(crew.driver_login):'à désigner')+'</div>':'')
+      +saveForm+requestForm+requestList+'</details>';
+  });
+  const firstHalfCount=weekendForecastDates().filter(date=>date<'2027-07-01').length;
+  return '<section class="annual-weekend-panel" id="weekend-forecast-panel">'
+    +'<h3>Équipage prévisionnel du week-end · '+escHtml(CC()?.nom||'Caserne')+' · 2027</h3>'
+    +'<p>Désignez au moins une personne pour chaque samedi et dimanche d’'+escHtml('Astreinte forte').toLowerCase()+'. '
+    +'La couverture n’est confirmée que si un chef d’agrès et un conducteur distincts ont déclaré toutes les heures.</p>'
+    +'<p>Modification directe jusqu’à J−7. Ensuite, l’agent demande une relève, le remplaçant accepte, '
+    +'puis le responsable d’équipe ou un admin valide. Aucun piquet n’est créé automatiquement.</p>'
+    +(!EQUIPES.length?'<p><strong>Cette caserne n’a pas encore d’équipes ni de rotation : '
+      +'créez-les dans « Équipes » pour pouvoir désigner les agents.</strong></p>':'')
+    +'<label class="annual-weekend-filter">Filtrer les week-ends par équipe <select aria-label="Filtrer les week-ends par équipe" '
+    +'onchange="weekendForecastApplyFilter(this.value)"><option value="">Toutes les équipes</option>'
+    +EQUIPES.map(team=>'<option value="'+escHtml(String(team.id))+'"'
+      +(selectedTeam===String(team.id)?' selected':'')+'>'+escHtml(team.nom)+'</option>').join('')
+    +'</select></label>'
+    +'<div id="weekend-forecast-message" role="status" aria-live="polite"></div>'
+    +'<details class="annual-weekend-half" data-persist-key="weekend-first-half" open><summary>Janvier à juin</summary>'
+    +'<div class="annual-weekend-list">'+rows.slice(0,firstHalfCount).join('')+'</div></details>'
+    +'<details class="annual-weekend-half" data-persist-key="weekend-second-half"><summary>Juillet à décembre</summary>'
+    +'<div class="annual-weekend-list">'+rows.slice(firstHalfCount).join('')+'</div></details></section>';
+}
+async function weekendForecastWrite(name,payload){
+  if(WEEKEND_FORECAST_BUSY)return;
+  const message=document.getElementById('weekend-forecast-message');
+  WEEKEND_FORECAST_BUSY=true;
+  if(message)message.textContent='Enregistrement en cours…';
+  try{
+    await fmpaPlanRequest('rpc/'+name,payload);
+    delete WEEKEND_FORECAST[CURRENT_CASERNE_ID+':2027'];
+    weekendForecastLoad(2027,true);
+    if(message)message.textContent='Enregistré. Le planning va se mettre à jour.';
+  }catch(error){
+    const detail=String(error?.message||error);
+    if(message)message.textContent=detail.includes('STALE')?'La fiche a changé. Actualisez le planning.'
+      :detail.includes('LOCKED')?'Modification directe verrouillée à J−7.'
+      :detail.includes('23505')?'Une demande est déjà en cours pour ce poste.'
+      :'Action non enregistrée. Vérifiez les droits, la qualification et la date.';
+  }finally{WEEKEND_FORECAST_BUSY=false;}
+}
+function weekendForecastSave(date){
+  const chief=document.getElementById('weekend-chief-'+date)?.value;
+  const driver=document.getElementById('weekend-driver-'+date)?.value;
+  if((!chief&&!driver)||(chief&&driver&&chief===driver)){
+    showToast('Choisissez au moins un agent ; si deux, ils doivent être distincts.','warn');return;
+  }
+  weekendForecastWrite('agai_weekend_save_station',{p_station:CURRENT_CASERNE_ID,
+    p_date:date,p_chief:chief,p_driver:driver,
+    p_expected_revision:weekendForecastCrew(date)?.revision||0});
+}
+function weekendForecastRequest(date){
+  const crew=weekendForecastCrew(date);
+  const candidate=document.getElementById('weekend-candidate-'+date)?.value;
+  const reason=document.getElementById('weekend-reason-'+date)?.value.trim();
+  if(!crew||!candidate||!reason){showToast('Indiquez le remplaçant et le motif.','warn');return;}
+  weekendForecastWrite('agai_weekend_request_station',{p_station:CURRENT_CASERNE_ID,p_date:date,
+    p_role:crew.chief_login===CU.l?'chief':'driver',p_candidate:candidate,p_reason:reason});
+}
+function weekendForecastRespond(id,accept){
+  weekendForecastWrite('agai_weekend_respond',{p_id:id,p_accept:accept});
+}
+function weekendForecastDecide(id,approve){
+  weekendForecastWrite('agai_weekend_decide',{p_id:id,p_approve:approve});
 }
