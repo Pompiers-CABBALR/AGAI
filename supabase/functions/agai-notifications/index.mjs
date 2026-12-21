@@ -1,0 +1,399 @@
+// Notifications opérationnelles AGAI. Les alertes ne sont envoyées que si la
+// caserne, la catégorie, le destinataire et son appareil y consentent.
+const ORIGIN = 'https://pompiers-cabbalr.github.io';
+const PROJECT_URL = Deno.env.get('SUPABASE_URL') || '';
+const PUBLISHABLE = Deno.env.get('SUPABASE_ANON_KEY') || '';
+const LEGACY_SERVICE = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '';
+let secretKeys = {};
+try { secretKeys = JSON.parse(Deno.env.get('SUPABASE_SECRET_KEYS') || '{}'); } catch { /* legacy fallback */ }
+const SERVICE = secretKeys.default || LEGACY_SERVICE;
+const encoder = new TextEncoder();
+const EVENT_TYPES = new Set([
+  'intervention_pending','pilp_pending','intervention_started','pilp_started',
+  'intervention_review','astreinte_change_requested','renfort_requested',
+  'relief_requested','pending_threshold'
+]);
+
+function cors() { return {
+  'Access-Control-Allow-Origin': ORIGIN,
+  'Access-Control-Allow-Methods': 'POST, OPTIONS',
+  'Access-Control-Allow-Headers': 'authorization, apikey, content-type',
+  'Access-Control-Max-Age': '3600', 'Vary': 'Origin'
+}; }
+function reply(body, status = 200) { return new Response(JSON.stringify(body), {
+  status, headers: {...cors(), 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store'}
+}); }
+function b64url(bytes) {
+  let binary = '';
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/g,'');
+}
+function serviceHeaders(extra = {}) {
+  return {apikey: SERVICE, ...(SERVICE === LEGACY_SERVICE ? {Authorization:'Bearer '+SERVICE} : {}), ...extra};
+}
+async function database(path, init = {}) {
+  const response = await fetch(PROJECT_URL+'/rest/v1/'+path, {
+    ...init, headers: serviceHeaders({'Content-Type':'application/json',...init.headers}),
+    cache:'no-store'
+  });
+  if (!response.ok) throw new Error('database_'+response.status);
+  const content = await response.text();
+  return content ? JSON.parse(content) : null;
+}
+async function userRpc(name,token,body={}) {
+  const response=await fetch(PROJECT_URL+'/rest/v1/rpc/'+name,{
+    method:'POST',headers:{apikey:PUBLISHABLE,Authorization:'Bearer '+token,
+      'Content-Type':'application/json'},body:JSON.stringify(body),cache:'no-store'
+  });
+  if(!response.ok)throw new Error('user_rpc_'+response.status);
+  return response.json();
+}
+function query(table, filters = {}) {
+  const params = new URLSearchParams(filters);
+  return table+'?'+params.toString();
+}
+async function ownUser(req) {
+  const match = /^Bearer\s+(.+)$/i.exec(req.headers.get('Authorization') || '');
+  if (!match) return null;
+  const response = await fetch(PROJECT_URL+'/auth/v1/user', {
+    headers: {apikey:PUBLISHABLE, Authorization:'Bearer '+match[1]}, cache:'no-store'
+  });
+  if (!response.ok) return null;
+  const identity = await response.json();
+  if (!/^[0-9a-f-]{36}$/i.test(String(identity.id||''))) return null;
+  const actor = await userRpc('agai_notification_actor',match[1]);
+  if (!actor?.can_login || !actor.login || !actor.caserne_id) return null;
+  return {...actor,user_id:identity.id,token:match[1]};
+}
+function endpointAllowed(value) {
+  if (typeof value !== 'string' || value.length < 40 || value.length > 2048) return false;
+  try {
+    const url = new URL(value), host = url.hostname.toLowerCase();
+    return url.protocol === 'https:' && !url.username && !url.password && (
+      host === 'fcm.googleapis.com' || host.endsWith('.push.apple.com') ||
+      host.endsWith('.push.services.mozilla.com') || host.endsWith('.notify.windows.com')
+    );
+  } catch { return false; }
+}
+async function vapidKeys() {
+  let found = await database(query('agai_notification_vapid_keys',{select:'public_key,private_jwk',id:'eq.1'}));
+  if (found?.[0]) return found[0];
+  const pair = await crypto.subtle.generateKey({name:'ECDSA',namedCurve:'P-256'},true,['sign','verify']);
+  const public_key = b64url(new Uint8Array(await crypto.subtle.exportKey('raw',pair.publicKey)));
+  const private_jwk = await crypto.subtle.exportKey('jwk',pair.privateKey);
+  await database('agai_notification_vapid_keys?on_conflict=id', {
+    method:'POST', headers:{Prefer:'resolution=ignore-duplicates'},
+    body:JSON.stringify({id:1,public_key,private_jwk})
+  });
+  found = await database(query('agai_notification_vapid_keys',{select:'public_key,private_jwk',id:'eq.1'}));
+  if (!found?.[0]) throw new Error('vapid_unavailable');
+  return found[0];
+}
+async function sendEmptyPush(endpoint, keys) {
+  const header = b64url(encoder.encode(JSON.stringify({typ:'JWT',alg:'ES256'})));
+  const payload = b64url(encoder.encode(JSON.stringify({
+    aud:new URL(endpoint).origin, exp:Math.floor(Date.now()/1000)+3600, sub:ORIGIN
+  })));
+  const input = header+'.'+payload;
+  const key = await crypto.subtle.importKey('jwk',keys.private_jwk,
+    {name:'ECDSA',namedCurve:'P-256'},false,['sign']);
+  const signature = new Uint8Array(await crypto.subtle.sign(
+    {name:'ECDSA',hash:'SHA-256'},key,encoder.encode(input)));
+  const response = await fetch(endpoint,{method:'POST',headers:{
+    TTL:'300',Urgency:'normal',
+    Authorization:'vapid t='+input+'.'+b64url(signature)+', k='+keys.public_key
+  }});
+  return response.status;
+}
+function currentPersonnelStatus(user, date = new Date()) {
+  if (!user) return 'unknown';
+  const day = new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Paris',year:'numeric',month:'2-digit',day:'2-digit'}).format(date);
+  const periods = Array.isArray(user._personnelPeriods) ? user._personnelPeriods : [];
+  const active = periods.filter(p => p && !p.cancelledAt && p.start <= day &&
+    (!p.end || day <= p.end) && (!p.cancelledFrom || day < p.cancelledFrom));
+  if (active.some(p => p.kind === 'suspension')) return 'suspension';
+  if (active.some(p => p.kind === 'disponibilite')) return 'disponibilite';
+  if (active.some(p => p.kind === 'arret')) return 'arret';
+  return 'actif';
+}
+function currentAccessStatus(row,date = new Date()) {
+  if (!row || row.status === 'actif') return 'actif';
+  const day = new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Paris',year:'numeric',month:'2-digit',day:'2-digit'}).format(date);
+  return row.starts_on <= day && (!row.ends_on || day <= row.ends_on)
+    ? row.status : 'actif';
+}
+function crewLogins(intervention) {
+  const found = new Set([intervention?.agr,intervention?._agr2].filter(Boolean));
+  for (const list of [intervention?._equipage1,intervention?._equipage2])
+    for (const member of Array.isArray(list) ? list : [])
+      if (member?.login) found.add(member.login);
+  return found;
+}
+function rolesFor(link, profile, teamLeads, phoneLogin) {
+  const roles = new Set(['personnel']);
+  if (link.app_role) roles.add(link.app_role);
+  const functionName = String(profile?.fonction||'').toLocaleLowerCase('fr');
+  if (functionName.includes('adjoint au chef')) roles.add('adjoint_chef_centre');
+  else if (functionName.includes('chef de centre')) roles.add('chef_centre');
+  if (functionName.includes('chef d’agrès') || functionName.includes("chef d'agrès")) roles.add('chef_agres');
+  if (teamLeads.has(link.login) || functionName.includes("chef d'équipe")) roles.add('responsable_equipe');
+  if (phoneLogin === link.login) roles.add('astreinte_telephonique');
+  return roles;
+}
+function recipientAllowed(link,profile,access,credential,crew,rule,teamLeads,phoneLogin,now,station) {
+  if (!profile || credential?.active!==true ||
+    currentPersonnelStatus(profile,now)!=='actif' ||
+    currentAccessStatus(access,now)!=='actif' || crew.has(link.login)) return false;
+  const roles=rolesFor(link,profile,teamLeads,phoneLogin);
+  if(link.caserne_id!==station){
+    for(const role of Array.from(roles))if(role!==link.app_role)roles.delete(role);
+  }
+  return (rule.recipient_ids||[]).includes(link.auth_user_id) ||
+    (rule.role_codes||[]).some(code=>roles.has(code));
+}
+function preferenceAllows(preference,eventType,now) {
+  return preference?.enabled!==false &&
+    !(preference?.mute_until&&Date.parse(preference.mute_until)>now.getTime()) &&
+    !preference?.muted_types?.includes(eventType);
+}
+async function dispatch(event) {
+  const [options, rules, links, users, teams, duties, access, credentials] = await Promise.all([
+    database(query('agai_station_options',{select:'notifications_enabled',caserne_id:'eq.'+event.caserne_id,limit:'1'})),
+    database(query('agai_notification_rules',{select:'enabled,role_codes,recipient_ids',caserne_id:'eq.'+event.caserne_id,event_type:'eq.'+event.event_type,limit:'1'})),
+    database(query('agai_auth_links',{select:'auth_user_id,login,caserne_id,app_role',
+      or:'(caserne_id.eq.'+event.caserne_id+',app_role.eq.superadmin,app_role.eq.chef_corps)'})),
+    database(query('records',{select:'data',caserne:'eq.'+event.caserne_id,type:'eq.user',deleted:'eq.false'})),
+    database(query('records',{select:'data',caserne:'eq.'+event.caserne_id,type:'eq.equipe',deleted:'eq.false'})),
+    database(query('records',{select:'data',caserne:'eq.'+event.caserne_id,type:'eq.astrTelDuty',deleted:'eq.false'})),
+    database('agai_personnel_access?select=login,status,starts_on,ends_on'),
+    database('agai_identity_credentials?select=login,active')
+  ]);
+  if (!options?.[0]?.notifications_enabled || !rules?.[0]?.enabled) return {done:true,reason:'disabled'};
+  const rule = rules[0];
+  const profileByLogin = new Map((users||[]).map(row => [row.data?.l,row.data]));
+  const external=(links||[]).filter(link=>link.caserne_id!==event.caserne_id
+    &&(rule.role_codes||[]).includes(link.app_role));
+  for(const link of external){
+    const own=await database(query('records',{select:'data',caserne:'eq.'+link.caserne_id,
+      type:'eq.user',deleted:'eq.false','data->>l':'eq.'+link.login,limit:'1'}));
+    if(own?.[0]?.data)profileByLogin.set(link.login,own[0].data);
+  }
+  const teamLeads = new Set((teams||[]).map(row => row.data?.resp).filter(Boolean));
+  const now = new Date();
+  const phoneLogin = (duties||[]).map(row => row.data).find(duty =>
+    duty?.login && Date.parse(duty.start) <= now.getTime() && now.getTime() < Date.parse(duty.end))?.login;
+  let activeRecord = null;
+  if (event.source_id && ['intervention_started','pilp_started','intervention_pending','pilp_pending'].includes(event.event_type)) {
+    const source = await database(query('records',{select:'data,deleted',id:'eq.'+event.source_id,limit:'1'}));
+    activeRecord = source?.[0] && !source[0].deleted ? source[0].data : null;
+    if (!activeRecord || (event.source_status && activeRecord.s !== event.source_status))
+      return {done:true,reason:'stale'};
+  }
+  const crew = event.event_type.endsWith('_started') ? crewLogins(activeRecord) : new Set();
+  const accessByLogin = new Map((access||[]).map(row => [row.login,row]));
+  const credentialByLogin = new Map((credentials||[]).map(row => [row.login,row]));
+  const preselected = new Map();
+  for (const link of links||[]) {
+    const profile = profileByLogin.get(link.login);
+    if (recipientAllowed(link,profile,accessByLogin.get(link.login),credentialByLogin.get(link.login),
+      crew,rule,teamLeads,phoneLogin,now,event.caserne_id))
+      preselected.set(link.auth_user_id,link);
+  }
+  const ids=Array.from(preselected.keys());
+  const preferences=ids.length?await database(query('agai_notification_preferences',{
+    select:'user_id,enabled,muted_types,mute_until',user_id:'in.('+ids.join(',')+')'
+  })):[];
+  const preferenceByUser=new Map((preferences||[]).map(row=>[row.user_id,row]));
+  const chosen=new Set(ids.filter(id=>{
+    return preferenceAllows(preferenceByUser.get(id),event.event_type,now);
+  }));
+  const existingInbox = await database(query('agai_notification_inbox',{
+    select:'event_id,user_id',event_id:'eq.'+event.id
+  }));
+  const already = new Set((existingInbox||[]).map(row => row.user_id));
+  const newInbox = Array.from(chosen).filter(user_id => !already.has(user_id))
+    .map(user_id => ({event_id:event.id,user_id}));
+  if (newInbox.length) await database('agai_notification_inbox?on_conflict=event_id,user_id', {
+    method:'POST',headers:{Prefer:'resolution=ignore-duplicates'},body:JSON.stringify(newInbox)
+  });
+  const subscriptions=chosen.size?await database(query('agai_notification_subscriptions',{
+    select:'endpoint,user_id',user_id:'in.('+Array.from(chosen).join(',')+')'
+  })):[];
+  const targets = (subscriptions||[]).filter(row => chosen.has(row.user_id) && endpointAllowed(row.endpoint));
+  if (!targets.length) return {done:true,recipients:chosen.size,devices:0};
+  const delivered = await database(query('agai_notification_deliveries',{
+    select:'endpoint,status',event_id:'eq.'+event.id
+  }));
+  const accepted = new Set((delivered||[]).filter(row => row.status==='accepted').map(row => row.endpoint));
+  const pending = targets.filter(row => !accepted.has(row.endpoint));
+  if (!pending.length) return {done:true,recipients:chosen.size,devices:targets.length};
+  const keys = await vapidKeys();
+  const results = await Promise.all(pending.map(async row => {
+    let status;
+    try { status = await sendEmptyPush(row.endpoint,keys); }
+    catch { status = 0; }
+    const outcome = status===201 || status===202 ? 'accepted' : 'http-'+status;
+    await database('agai_notification_deliveries?on_conflict=event_id,endpoint', {
+      method:'POST',headers:{Prefer:'resolution=merge-duplicates'},
+      body:JSON.stringify({event_id:event.id,endpoint:row.endpoint,status:outcome,attempted_at:new Date().toISOString()})
+    });
+    await database(query('agai_notification_subscriptions',{endpoint:'eq.'+row.endpoint}), {
+      method:'PATCH',body:JSON.stringify({last_delivery_at:new Date().toISOString(),last_delivery_status:outcome})
+    });
+    if (status===404 || status===410) await database(query('agai_notification_subscriptions',{endpoint:'eq.'+row.endpoint}),{method:'DELETE'});
+    return outcome;
+  }));
+  return {done:results.every(item => item==='accepted' || item==='http-404' || item==='http-410'),
+    recipients:chosen.size,devices:targets.length};
+}
+async function verifyDispatch(id,signature) {
+  if (!Number.isSafeInteger(id) || id<1 || !/^[a-f0-9]{64}$/.test(String(signature||''))) return false;
+  const secret = await database('rpc/agai_notification_service_secret',{method:'POST',body:'{}'});
+  const key = await crypto.subtle.importKey('raw',encoder.encode(secret),{name:'HMAC',hash:'SHA-256'},false,['sign']);
+  const expected = new Uint8Array(await crypto.subtle.sign('HMAC',key,encoder.encode(String(id))));
+  const actual = Uint8Array.from(String(signature).match(/../g),hex => parseInt(hex,16));
+  return expected.length===actual.length && expected.every((byte,index) => byte===actual[index]);
+}
+async function handleDispatch(input) {
+  if (!await verifyDispatch(Number(input.id),input.signature)) return reply({error:'signature_refused'},403);
+  const event = await database('rpc/agai_notification_claim',{
+    method:'POST',body:JSON.stringify({p_event_id:input.id})
+  });
+  if (!event) return reply({claimed:false});
+  try {
+    const result = await dispatch(event);
+    await database(query('agai_notification_events',{id:'eq.'+event.id}),{
+      method:'PATCH',body:JSON.stringify({delivered_at:result.done?new Date().toISOString():null,
+        last_error:result.done?null:'delivery_pending'})
+    });
+    return reply({claimed:true,...result});
+  } catch (error) {
+    await database(query('agai_notification_events',{id:'eq.'+event.id}),{
+      method:'PATCH',body:JSON.stringify({last_error:String(error?.message||'dispatch_error').slice(0,200)})
+    }).catch(()=>{});
+    return reply({error:'dispatch_unavailable'},503);
+  }
+}
+
+async function handleUser(req,input) {
+  const actor = await ownUser(req);
+  if (!actor) return reply({error:'Connexion requise'},401);
+  if (input.action==='key') return reply({publicKey:(await vapidKeys()).public_key});
+  if (input.action==='status' || input.action==='unsubscribe' || input.action==='test') {
+    if (!endpointAllowed(input.endpoint)) return reply({error:'Abonnement invalide'},400);
+    const own = await database(query('agai_notification_subscriptions',{
+      select:'endpoint,test_requested_at,last_delivery_status,last_delivery_at',endpoint:'eq.'+input.endpoint,
+      user_id:'eq.'+actor.user_id,limit:'1'
+    }));
+    if (!own?.[0]) return reply({error:'Appareil non inscrit'},404);
+    if (input.action==='status') return reply({active:true,delivery:own[0].last_delivery_status});
+    if (input.action==='unsubscribe') {
+      await database(query('agai_notification_subscriptions',{endpoint:'eq.'+input.endpoint,user_id:'eq.'+actor.user_id}),{method:'DELETE'});
+      return reply({active:false});
+    }
+    if (own[0].test_requested_at && Date.now()-Date.parse(own[0].test_requested_at)<30000)
+      return reply({error:'Attendez 30 secondes entre deux essais'},429);
+    await database(query('agai_notification_subscriptions',{endpoint:'eq.'+input.endpoint,user_id:'eq.'+actor.user_id}),{
+      method:'PATCH',body:JSON.stringify({test_requested_at:new Date().toISOString()})
+    });
+    const status = await sendEmptyPush(input.endpoint,await vapidKeys());
+    return reply({sent:status===201||status===202,status},status===201||status===202?200:502);
+  }
+  if (input.action==='subscribe') {
+    const sub=input.subscription, endpoint=sub?.endpoint;
+    if (!endpointAllowed(endpoint) || !/^[\w-]{30,}$/.test(String(sub?.keys?.p256dh||'')) ||
+      !/^[\w-]{10,}$/.test(String(sub?.keys?.auth||''))) return reply({error:'Abonnement invalide'},400);
+    const own = await database(query('agai_notification_subscriptions',{select:'endpoint',user_id:'eq.'+actor.user_id}));
+    if (own?.some(row => row.endpoint===endpoint)) return reply({active:true});
+    if (own?.length>=8) return reply({error:'Limite de 8 appareils atteinte'},409);
+    await database('agai_notification_subscriptions?on_conflict=endpoint',{
+      method:'POST',headers:{Prefer:'resolution=merge-duplicates'},body:JSON.stringify({
+      endpoint,user_id:actor.user_id,caserne_id:actor.caserne_id,
+      p256dh:sub.keys.p256dh,auth_secret:sub.keys.auth
+    })});
+    return reply({active:true});
+  }
+  if (input.action==='profile' || input.action==='preference_save') {
+    if (input.action==='preference_save') {
+      const until=input.muteUntil ? new Date(input.muteUntil) : null;
+      if (typeof input.enabled!=='boolean' || until && (!Number.isFinite(until.getTime()) ||
+        until.getTime()<=Date.now() || until.getTime()>Date.now()+180*86400000))
+        return reply({error:'Date de reprise invalide'},400);
+      const muted=Array.isArray(input.mutedTypes)?input.mutedTypes:[];
+      if (muted.length>EVENT_TYPES.size || muted.some(type=>!EVENT_TYPES.has(type)))
+        return reply({error:'Catégorie invalide'},400);
+      await userRpc('agai_notification_preference_set',actor.token,{
+        p_enabled:input.enabled,p_muted_types:muted,p_mute_until:until?.toISOString()||null
+      });
+    }
+    const preference = await database(query('agai_notification_preferences',{
+      select:'enabled,muted_types,mute_until',user_id:'eq.'+actor.user_id,limit:'1'
+    }));
+    const option = await database(query('agai_station_options',{
+      select:'notifications_enabled',caserne_id:'eq.'+actor.caserne_id,limit:'1'
+    }));
+    const rules = await database(query('agai_notification_rules',{
+      select:'event_type,enabled,role_codes,recipient_ids',caserne_id:'eq.'+actor.caserne_id
+    }));
+    const [userRows,teamRows,dutyRows]=await Promise.all([
+      database(query('records',{select:'data',caserne:'eq.'+actor.caserne_id,type:'eq.user',deleted:'eq.false'})),
+      database(query('records',{select:'data',caserne:'eq.'+actor.caserne_id,type:'eq.equipe',deleted:'eq.false'})),
+      database(query('records',{select:'data',caserne:'eq.'+actor.caserne_id,type:'eq.astrTelDuty',deleted:'eq.false'}))
+    ]);
+    const profile=(userRows||[]).find(row=>row.data?.l===actor.login)?.data;
+    const teamLeads=new Set((teamRows||[]).map(row=>row.data?.resp).filter(Boolean));
+    const phoneLogin=(dutyRows||[]).map(row=>row.data).find(duty=>duty?.login&&
+      Date.parse(duty.start)<=Date.now()&&Date.now()<Date.parse(duty.end))?.login;
+    const roles=rolesFor(actor,profile,teamLeads,phoneLogin);
+    const available=option?.[0]?.notifications_enabled&&currentPersonnelStatus(profile)==='actif'
+      ?(rules||[]).filter(rule=>rule.enabled&&((rule.recipient_ids||[]).includes(actor.user_id)
+        ||(rule.role_codes||[]).some(code=>roles.has(code)))).map(rule=>rule.event_type):[];
+    return reply({preference:preference?.[0]||{enabled:true,muted_types:[],mute_until:null},
+      stationEnabled:option?.[0]?.notifications_enabled===true,available,
+      automaticPause:currentPersonnelStatus(profile)!=='actif',rules});
+  }
+  if (input.action==='inbox' || input.action==='mark_read') {
+    if (input.action==='mark_read') {
+      const id=input.eventId;
+      if (id!==null && id!==undefined && (!Number.isSafeInteger(id)||id<1))
+        return reply({error:'Identifiant invalide'},400);
+      await userRpc('agai_notification_mark_read',actor.token,{p_event_id:id||null});
+    }
+    const inbox=await database(query('agai_notification_inbox',{
+      select:'event_id,read_at,created_at',user_id:'eq.'+actor.user_id,
+      order:'created_at.desc',limit:'40'
+    }));
+    const ids=(inbox||[]).map(row=>row.event_id);
+    const events=ids.length?await database(query('agai_notification_events',{
+      select:'id,caserne_id,event_type,created_at,details',id:'in.('+ids.join(',')+')'
+    })):[];
+    return reply({inbox:(inbox||[]).map(row=>({...row,event:(events||[]).find(e=>e.id===row.event_id)||null}))});
+  }
+  if (input.action==='config') {
+    if (actor.app_role!=='superadmin' || !actor.can_operate)
+      return reply({error:'Réservé au superadmin'},403);
+    const [stations,rules,accounts] = await Promise.all([
+      database('agai_station_options?select=caserne_id,notifications_enabled,alert_threshold_enabled,alert_start,alert_step'),
+      database('agai_notification_rules?select=caserne_id,event_type,enabled,role_codes,recipient_ids'),
+      database('agai_auth_links?select=auth_user_id,login,caserne_id,app_role')
+    ]);
+    return reply({stations,rules,accounts});
+  }
+  return reply({error:'Action inconnue'},400);
+}
+
+if (typeof Deno!=='undefined') Deno.serve(async req => {
+  if (req.method==='OPTIONS') return new Response(null,{status:204,headers:cors()});
+  if (req.method!=='POST') return reply({error:'Méthode refusée'},405);
+  if (req.headers.get('Origin') && req.headers.get('Origin')!==ORIGIN)
+    return reply({error:'Origine refusée'},403);
+  if (!PROJECT_URL || !PUBLISHABLE || !SERVICE) return reply({error:'Configuration indisponible'},503);
+  let input;
+  try { input=await req.json(); } catch { return reply({error:'Requête invalide'},400); }
+  if (!input || typeof input.action!=='string') return reply({error:'Action invalide'},400);
+  try { return input.action==='dispatch' ? await handleDispatch(input) : await handleUser(req,input); }
+  catch { return reply({error:'Service momentanément indisponible'},503); }
+});
+
+export {endpointAllowed,currentPersonnelStatus,currentAccessStatus,crewLogins,rolesFor,
+  recipientAllowed,preferenceAllows};

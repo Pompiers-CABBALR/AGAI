@@ -351,6 +351,7 @@ const SUPERADMIN_SECTIONS=[
   {id:'numerotation',icon:'🔢',label:'Numérotation'},
   {id:'parametres',icon:'⚙️',label:'Paramètres'},
   {id:'options',icon:'🧩',label:'Options par caserne'},
+  {id:'notifications',icon:'🔔',label:'Notifications'},
   {id:'referentiels',icon:'📋',label:'Référentiels'},
   {id:'connexions',icon:'🔐',label:'Connexions'},
   {id:'maintenance',icon:'🛠️',label:'Maintenance'}
@@ -387,6 +388,7 @@ function setSuperAdminSection(section){
   rememberSuperAdminSection(section);
   applySuperAdminSection();
   if(section==='acces'||section==='casernes')loadSuperAdminAccessAudit();
+  if(section==='notifications'&&typeof agaiNotificationsConfigLoad==='function')agaiNotificationsConfigLoad();
   const body=document.getElementById('gv-body');
   if(body)body.scrollIntoView({block:'start',behavior:'smooth'});
 }
@@ -811,6 +813,7 @@ function renderSuperAdmin(){
   body.innerHTML=`
     ${renderSuperAdminSubnav()}
     <section class="sa-section" data-sa-section="options"><div id="agai-station-options-overview">${typeof agaiStationOptionsOverview==='function'?agaiStationOptionsOverview():'Chargement des options…'}</div></section>
+    <section class="sa-section" data-sa-section="notifications"><div id="agai-notifications-config">Ouvrez cette rubrique pour charger les réglages sécurisés.</div></section>
     <section class="sa-section" data-sa-section="acces">
       <div id="sa-admin-overview">${renderSuperAdminAdminOverview()}</div>
       <div style="background:#fff;border:1px solid #E2E8F0;border-radius:14px;padding:16px;margin-bottom:16px;"><h3 style="font-size:15px;margin:0 0 6px;">Comptes à vérifier</h3><div style="font-size:11px;color:#64748B;margin-bottom:8px;">Lecture seule du serveur. Aucun compte n’est corrigé ou effacé automatiquement.</div><div id="sa-access-audit" style="font-size:12px;">Ouvrir cette rubrique pour vérifier les rattachements.</div></div>
@@ -1041,6 +1044,7 @@ function renderSuperAdmin(){
     </section>`;
   applySuperAdminSection();
   if(superAdminActiveSection==='acces'||superAdminActiveSection==='casernes')loadSuperAdminAccessAudit();
+  if(superAdminActiveSection==='notifications'&&typeof agaiNotificationsConfigLoad==='function')agaiNotificationsConfigLoad();
   if(typeof renderReportEditionSettings==='function')renderReportEditionSettings();
   // Initialise la prévisualisation du logo
   const _lprev=document.getElementById('sa-logo-preview');

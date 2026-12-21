@@ -78,7 +78,7 @@ test('les 104 journées de week-end 2027 sont planifiables dans une caserne acti
   assert.match(c.weekendForecastDayInfo('2027-01-09','20270104',{nom:'Equipe 1'}).html,/planifier/);
 });
 test('l’interface ne crée aucun piquet ni indemnité',()=>{
-  assert.match(html,/modules\/31-weekend-forecast-js\.js\?v=V202612_0029/);
+  assert.match(html,/modules\/31-weekend-forecast-js\.js\?v=V202612_0030/);
   assert.match(source,/Aucun piquet n’est créé automatiquement/);
   assert.doesNotMatch(source,/PIQUETS\[|saveData\(|INDEMNIT/);
 });
