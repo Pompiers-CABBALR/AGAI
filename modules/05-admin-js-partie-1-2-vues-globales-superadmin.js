@@ -494,7 +494,77 @@ function renderSuperAdminAdminOverview(){
           +(manageable&&row.linkStatus==='linked'?'<select aria-label="Casernes administrées par '+login+'" data-sa-grant-login="'+login+'" onchange="saRequestAdminStationGrant(this)"><option value="">Choisir une caserne…</option>'+choices.map(function(station){return '<option value="'+escHtml(station.id)+'">'+(row.stations.includes(station.id)?'✓ Retirer · ':'+ Ajouter · ')+escHtml(station.nom)+'</option>';}).join('')+'</select> <button class="btn sm" data-sa-history-login="'+login+'" onclick="saShowAdminStationHistory(this.dataset.saHistoryLogin)">Historique</button>':'<span style="color:#64748B;">Lecture seule</span>')+'</td></tr>';
       }).join('')+'</tbody></table></div>'
       :'<div style="font-size:12px;color:#64748B;">Aucun administrateur de caserne défini.</div>')
-    +(manageable?'<p style="font-size:11px;color:#64748B;margin:12px 0 0;">Les changements sont confirmés puis enregistrés et historisés côté serveur. La caserne d’appartenance ne change pas.</p>':'<p style="font-size:11px;color:#92400E;margin:12px 0 0;">Gestion multi-casernes indisponible tant que le contrôle serveur n’est pas actif.</p>')+'</div>';
+    +(manageable?'<p style="font-size:11px;color:#64748B;margin:12px 0 0;">Les changements sont confirmés puis enregistrés et historisés côté serveur. La caserne d’appartenance ne change pas.</p>':'<p style="font-size:11px;color:#92400E;margin:12px 0 0;">Gestion multi-casernes indisponible tant que le contrôle serveur n’est pas actif.</p>')+'</div>'
+    +renderSuperAdminOperationalStations();
+}
+function renderSuperAdminOperationalStations(){
+  const audit=SUPERADMIN_ACCESS_AUDIT;
+  const rows=(audit&&audit.accounts||[]).filter(function(account){
+    return ['chef_corps','responsable_formation'].includes(account.appRole);
+  });
+  const manageable=!!(audit&&audit.operationalGrantsAvailable);
+  const stationName=function(id){const station=CASERNES.find(function(item){return item.id===id;});return station?station.nom:id;};
+  return '<div style="background:#fff;border:1px solid #E2E8F0;border-radius:14px;padding:16px;margin-bottom:16px;">'
+    +'<h3 style="font-size:15px;margin:0 0 5px;">État-Major · casernes d’exercice</h3>'
+    +'<p style="font-size:12px;color:#64748B;">Ces accès permettent la prise d’appel et les interventions. Ils ne donnent pas les pouvoirs de superadmin et ne déplacent ni les fiches ni les engagements passés.</p>'
+    +(rows.length?rows.map(function(account){
+      const login=escHtml(account.login), home=account.caserneId;
+      const stations=Array.isArray(account.operationalStations)?account.operationalStations:[];
+      const eligible=manageable&&home==='EMAJ'&&account.linkStatus==='linked';
+      return '<div style="border-top:1px solid #E2E8F0;padding:10px 0;font-size:12px;">'
+        +'<strong>'+escHtml([account.firstName,account.lastName].filter(Boolean).join(' ')||account.login)+'</strong> · '+escHtml(account.appRole==='chef_corps'?'Chef de corps':'Responsable formation')
+        +' · rattachement '+escHtml(stationName(home))
+        +(stations.length?' · exercice : '+stations.map(function(id){return escHtml(stationName(id));}).join(', '):' · aucune caserne d’exercice accordée')
+        +(eligible?' <select aria-label="Casernes d’exercice de '+login+'" data-sa-operational-login="'+login+'" onchange="saRequestOperationalStationGrant(this)"><option value="">Choisir une caserne…</option>'
+          +sortedCasernesForDisplay(CASERNES.filter(function(station){return /^CIS[0-9]{2,}$/.test(station.id);})).map(function(station){
+            return '<option value="'+escHtml(station.id)+'">'+(stations.includes(station.id)?'✓ Retirer · ':'+ Ajouter · ')+escHtml(station.nom)+'</option>';
+          }).join('')+'</select> <button class="btn sm" data-sa-operational-history="'+login+'" onclick="saShowOperationalStationHistory(this.dataset.saOperationalHistory)">Historique</button>'
+          :'<span style="color:#92400E;"> · attribution indisponible tant que le compte n’est pas rattaché à l’État-Major et lié au serveur</span>')
+        +'</div>';
+    }).join(''):'<p style="font-size:12px;color:#64748B;">Chargement des comptes État-Major…</p>')
+    +'</div>';
+}
+function saRequestOperationalStationGrant(select){
+  if(!isSuperAdmin()||!select)return;
+  const login=select.dataset.saOperationalLogin, stationId=select.value;
+  select.value='';
+  const account=(SUPERADMIN_ACCESS_AUDIT?.accounts||[]).find(function(item){return item.login===login;});
+  const station=CASERNES.find(function(item){return item.id===stationId;});
+  if(!account||!station||account.caserneId!=='EMAJ'||account.linkStatus!=='linked'||!SUPERADMIN_ACCESS_AUDIT?.operationalGrantsAvailable)return;
+  const enabled=!(account.operationalStations||[]).includes(stationId);
+  confirmModal((enabled?'Accorder':'Retirer')+' à <strong>'+escHtml(login)+'</strong> l’accès opérationnel à <strong>'+escHtml(station.nom)+'</strong> ?',function(){saSetOperationalStationGrant(login,stationId,enabled);});
+}
+async function saSetOperationalStationGrant(login,stationId,enabled){
+  if(!isSuperAdmin()||!SUPERADMIN_ACCESS_AUDIT?.operationalGrantsAvailable)return;
+  const token=typeof _agaiAuthAccessToken==='function'?_agaiAuthAccessToken():'';
+  if(!token){showToast('Session non vérifiée : droit inchangé.','warn');return;}
+  try{
+    const response=await _agaiAuthFetchWithTimeout(AUTH_LINK_ENDPOINT,{method:'POST',headers:{apikey:SB_KEY,Authorization:'Bearer '+token,'Content-Type':'application/json'},
+      body:JSON.stringify({mode:'etat_major_station_grant',login:login,caserneId:stationId,enabled:enabled})},10000);
+    if(!response.ok)throw new Error('grant_failed');
+    await loadSuperAdminAccessAudit();
+    showToast(enabled?'Caserne d’exercice ajoutée.':'Caserne d’exercice retirée.','success');
+  }catch(error){showToast('Changement non enregistré. Aucun droit n’a été modifié.','error');}
+}
+async function saShowOperationalStationHistory(login){
+  if(!isSuperAdmin()||!login)return;
+  const token=typeof _agaiAuthAccessToken==='function'?_agaiAuthAccessToken():'';
+  if(!token){showToast('Session non vérifiée.','warn');return;}
+  try{
+    const response=await _agaiAuthFetchWithTimeout(AUTH_LINK_ENDPOINT,{method:'POST',headers:{apikey:SB_KEY,Authorization:'Bearer '+token,'Content-Type':'application/json'},
+      body:JSON.stringify({mode:'etat_major_station_grant_history',login:login})},10000);
+    if(!response.ok)throw new Error('history_failed');
+    const result=await response.json();
+    const entries=Array.isArray(result.history)?result.history:[];
+    document.getElementById('mt').textContent='Historique des casernes d’exercice · '+login;
+    document.getElementById('mi').textContent='';
+    document.getElementById('mb').innerHTML='<div style="max-height:60vh;overflow:auto;">'+(entries.length?entries.map(function(entry){
+      const date=new Date(entry.changed_at);
+      const when=Number.isNaN(date.getTime())?entry.changed_at:date.toLocaleString('fr-FR');
+      return '<div style="padding:7px 0;border-bottom:1px solid #E2E8F0;">'+escHtml(when)+' · '+escHtml(entry.changed_by)+' · '+escHtml(entry.new_active?'ajout':'retrait')+' · '+escHtml(entry.caserne_id)+'</div>';
+    }).join(''):'Aucun changement enregistré.')+'</div><button class="btn sm" onclick="cM()">Fermer</button>';
+    document.getElementById('mo').style.display='flex';
+  }catch(error){showToast('Historique indisponible.','warn');}
 }
 function saRequestAdminStationGrant(select){
   if(!isSuperAdmin()||!select)return;

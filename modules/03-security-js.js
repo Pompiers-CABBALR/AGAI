@@ -621,16 +621,20 @@ let _agaiAdminStationOptionsLogin='';
 let _agaiAdminStationOptionsAt=0;
 let _agaiAdminStationOptionsLoading=false;
 let _agaiAdminStationSwitching=false;
+function _agaiCanSwitchStation(){
+  return !!(CU&&(CU.appRole==='administrateur_caserne'&&isAdminModeActive()
+    ||CU.caserneId==='EMAJ'&&['chef_corps','responsable_formation'].includes(CU.appRole)));
+}
 function _agaiAdminStationEdgeHeaders(headers){
   const scoped=Object.assign({},headers);
-  if(CU&&CU.appRole==='administrateur_caserne'&&CURRENT_CASERNE_ID&&CURRENT_CASERNE_ID!==CU.caserneId)
+  if(_agaiCanSwitchStation()&&CURRENT_CASERNE_ID&&CURRENT_CASERNE_ID!==CU.caserneId)
     scoped['x-agai-admin-caserne']=CURRENT_CASERNE_ID;
   return scoped;
 }
 function _agaiDrawAdminStationPicker(){
   const select=document.getElementById('admin-station-switch');
   if(!select)return;
-  const allowed=!!(CU&&CU.appRole==='administrateur_caserne'&&isAdminModeActive()
+  const allowed=!!(_agaiCanSwitchStation()
     &&_agaiAdminStationOptionsLogin===CU.l&&Array.isArray(_agaiAdminStationOptions)
     &&_agaiAdminStationOptions.length>1);
   select.hidden=!allowed;
@@ -650,7 +654,7 @@ function _agaiDrawAdminStationPicker(){
 async function agaiRefreshAdminStationPicker(force){
   const select=document.getElementById('admin-station-switch');
   if(!select)return;
-  if(!CU||CU.appRole!=='administrateur_caserne'||!isAdminModeActive()){
+  if(!_agaiCanSwitchStation()){
     select.hidden=true;select.parentElement?.classList.remove('admin-multistation');return;
   }
   const token=_agaiAuthAccessToken();
@@ -687,7 +691,7 @@ async function agaiSwitchAdminStation(target){
   const select=document.getElementById('admin-station-switch');
   const previous=CURRENT_CASERNE_ID;
   if(select)select.value=previous;
-  if(!CU||CU.appRole!=='administrateur_caserne'||!isAdminModeActive()
+  if(!_agaiCanSwitchStation()
     ||!Array.isArray(_agaiAdminStationOptions)||!_agaiAdminStationOptions.includes(target)
     ||_agaiAdminStationOptionsLogin!==CU.l||_agaiAdminStationSwitching)return;
   if(target===previous)return;

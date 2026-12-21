@@ -1735,7 +1735,8 @@ const _sbHeaders = {
   'Content-Type': 'application/json'
 };
 function agaiApplyAdminStationHeader(){
-  if(CU&&CU.appRole==='administrateur_caserne'&&CURRENT_CASERNE_ID&&CURRENT_CASERNE_ID!==CU.caserneId)
+  if(typeof _agaiCanSwitchStation==='function'&&_agaiCanSwitchStation()
+    &&CURRENT_CASERNE_ID&&CURRENT_CASERNE_ID!==CU.caserneId)
     _sbHeaders['x-agai-admin-caserne']=CURRENT_CASERNE_ID;
   else delete _sbHeaders['x-agai-admin-caserne'];
 }
@@ -4251,7 +4252,8 @@ async function _rcPull(silent,deferViewsUntilLogin,skipPendingPush){
     }
     // Le changement de caserne ne doit jamais effacer la copie et la file
     // locale d'une autre caserne qui n'était pas incluse dans ce pull ciblé.
-    if(CU&&CU.appRole==='administrateur_caserne')Object.keys(CASERNE_DATA||{}).forEach(function(cid){
+    if(CU&&(CU.appRole==='administrateur_caserne'
+      ||CU.caserneId==='EMAJ'&&['chef_corps','responsable_formation'].includes(CU.appRole)))Object.keys(CASERNE_DATA||{}).forEach(function(cid){
       if(!Object.prototype.hasOwnProperty.call(data.CASERNE_DATA,cid))data.CASERNE_DATA[cid]=CASERNE_DATA[cid];
     });
     _applyDataObject(data);
