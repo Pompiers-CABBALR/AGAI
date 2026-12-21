@@ -31,7 +31,7 @@ let AGAI_NOTIFICATION_SW=null;
 function agaiNotificationWorker(){
   if(AGAI_NOTIFICATION_SW)return AGAI_NOTIFICATION_SW;
   if(typeof navigator==='undefined'||!('serviceWorker' in navigator))return Promise.resolve(null);
-  AGAI_NOTIFICATION_SW=navigator.serviceWorker.register('agai-push-sw.js?v=V202612_0034',{scope:'/AGAI/'})
+  AGAI_NOTIFICATION_SW=navigator.serviceWorker.register('agai-push-sw.js?v=V202612_0035',{scope:'/AGAI/'})
     .catch(function(){return null;});
   return AGAI_NOTIFICATION_SW;
 }
@@ -334,9 +334,7 @@ async function agaiNotificationsMarkRead(){
 }
 function agaiNotificationsOpen(){
   const nav=document.getElementById('nav-params');
-  showT('params',nav);
-  showParamsTab('profil',document.getElementById('params-btn-profil'));
-  document.getElementById('agai-notifications-inbox-panel')?.scrollIntoView({block:'start',behavior:'smooth'});
+  showT('params',nav,'notifications');
 }
 if(typeof window!=='undefined'){
   if('serviceWorker' in navigator)navigator.serviceWorker.addEventListener('message',function(event){
