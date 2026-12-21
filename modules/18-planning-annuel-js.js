@@ -28,8 +28,25 @@ function gardeCalendarLoad(year){
   }).finally(()=>{
     delete GARDE_CALENDAR_LOADING[year];
     const body=document.getElementById('astr-garde-body');
-    if(gardeAnnee===year&&body&&!body.contains(document.activeElement))rAstrGarde();
+    const annual=document.getElementById('cal-annuel');
+    if(gardeAnnee===year&&annual?.style.display!=='none'
+      &&document.getElementById('tab-calendrier')?.classList.contains('active')
+      &&body&&!body.contains(document.activeElement))rAstrGarde();
   });
+}
+function showCalendarTab(sub,btn){
+  if(!CU||!['annuel','fmpa'].includes(sub))return;
+  document.querySelectorAll('#cal-subtabs .subtab-btn').forEach(button=>button.classList.remove('active'));
+  if(btn)btn.classList.add('active');
+  document.getElementById('cal-annuel').style.display=sub==='annuel'?'':'none';
+  document.getElementById('cal-fmpa').style.display=sub==='fmpa'?'':'none';
+  if(sub==='annuel')rAstrGarde();
+  else rFmpaPlan();
+}
+function rCalendrier(){
+  const fmpa=document.getElementById('cal-btn-fmpa');
+  const sub=fmpa?.classList.contains('active')?'fmpa':'annuel';
+  showCalendarTab(sub,document.getElementById('cal-btn-'+sub));
 }
 function gardeCalendarDayInfo(date){
   const cached=GARDE_CALENDAR_CACHE[Number(date.slice(0,4))];
@@ -117,6 +134,7 @@ function gardeMonthHTML(year,month,cache){
 }
 function openGardeWeek(wk){
   astrPlanningWeek=getWeekOffset(wk);
+  showT('astreintes',document.getElementById('nav-astreintes'));
   showAstrTab('planning',document.getElementById('astr-btn-planning'));
 }
 
@@ -221,8 +239,7 @@ function rAstrGarde(){
     +thSlots
     +'</tr></thead>'
     +'<tbody>'+rows+'</tbody>'
-    +'</table></div></details>':'')
-    +(typeof weekendForecastPanel==='function'?weekendForecastPanel(gardeAnnee):'');
+    +'</table></div></details>':'');
 }
 
 function setGardeSlot(wk,si,eqId){

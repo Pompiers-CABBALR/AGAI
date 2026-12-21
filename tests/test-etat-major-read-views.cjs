@@ -21,9 +21,11 @@ test('la liste des formateurs est séparée des rapports et masquée sans rôle 
 test('le calendrier FMPA est visible pour tout agent, sans ouvrir les rapports de formation',()=>{
   const rights=fs.readFileSync('modules/02-auth-js-partie-1-2-structure-casernes-numerotation.js','utf8');
   const form=fs.readFileSync('modules/20-formations-js.js','utf8');
-  assert.match(rights,/function hasFormationRight\(\)\{[\s\S]*?return !!CU;/);
+  const ui=fs.readFileSync('modules/06-ui-js-accueil-js.js','utf8');
+  assert.match(rights,/navCalendrier\.classList\.toggle\('hidden',!CU\)/);
+  assert.match(ui,/if\(id==='calendrier'\)rCalendrier\(\)/);
   assert.match(form,/\['fmpa','stagiaires','formateurs'\]\.forEach/);
-  assert.match(form,/!\['calendrier','repertoire'\]\.includes\(tab\)&&!hasFormationManageRight\(\)/);
+  assert.doesNotMatch(form,/showFormTab\('calendrier'/);
   const calendarSql=fs.readFileSync('supabase/migrations/20261220202951_fmpa_shared_calendar.sql','utf8');
   assert.match(calendarSql,/agai_fmpa_themes_read[\s\S]*actor\.can_login/);
   assert.match(calendarSql,/agai_fmpa_dates_read[\s\S]*status = 'confirmed'/);

@@ -84,8 +84,9 @@ for(const file of ['modules/18-planning-annuel-js.js','app.js']){
 
 const rights=fs.readFileSync(path.join(__dirname,'..','modules/02-auth-js-partie-1-2-structure-casernes-numerotation.js'),'utf8');
 test('la consultation annuelle est ouverte à tous mais les écritures restent administrateur',()=>{
-  assert.match(rights,/if\(gardeBtn\)gardeBtn\.style\.display='';/);
+  assert.match(rights,/navCalendrier\.classList\.toggle\('hidden',!CU\)/);
   const source=fs.readFileSync(path.join(__dirname,'..','modules/18-planning-annuel-js.js'),'utf8');
+  assert.match(source,/function rCalendrier\(\)/);
   for(const name of ['setGardeSlot','setEquipeSemaine','remplirGardeAuto','effacerPlanningAnnee']){
     assert.match(source,new RegExp('function '+name+'\\([^]*?\\)\\{\\s*if\\(!isAdminModeActive\\(\\)\\)return;'));
   }

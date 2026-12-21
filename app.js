@@ -1321,8 +1321,9 @@ function findActiveDuplicateIntervention(nature,address,commune,excludeId){
 }
 function mkTL(s,h,who){return {s,h,who};}
 function hasFormationRight(){
-  // La consultation du calendrier FMPA est ouverte à tout personnel connecté.
-  return !!CU;
+  // Le calendrier commun est dans son propre menu, ouvert à tout personnel.
+  return !!CU&&(hasFormationManageRight()
+    ||['responsable_formation','superadmin'].includes(CU.appRole));
 }
 function hasFormationManageRight(){
   if(!CU)return false;
@@ -1415,10 +1416,17 @@ function applyNavRights(){
     if(!isAdminModeActive()&&equipesBtn.classList.contains('active'))
       showAstrTab('planning',document.getElementById('astr-btn-planning'));
   }
-  const gardeBtn=document.getElementById('astr-btn-garde');
-  if(gardeBtn)gardeBtn.style.display=''; // consultation annuelle pour tout le personnel
+  const weekendBtn=document.getElementById('astr-btn-weekend');
+  if(weekendBtn){
+    const enabled=typeof weekendForecastScope==='function'&&weekendForecastScope(2027);
+    weekendBtn.style.display=enabled?'':'none';
+    if(!enabled&&weekendBtn.classList.contains('active'))
+      showAstrTab('planning',document.getElementById('astr-btn-planning'));
+  }
   const navGlobal=document.getElementById('nav-global');
   if(navGlobal)navGlobal.classList.toggle('hidden',!isSuperAdmin());
+  const navCalendrier=document.getElementById('nav-calendrier');
+  if(navCalendrier)navCalendrier.classList.toggle('hidden',!CU);
   const navFormation=document.getElementById('nav-formation');
   if(navFormation)navFormation.classList.toggle('hidden',!hasFormationRight());
   const roleToggle=document.getElementById('nav-role-toggle');
@@ -6753,6 +6761,7 @@ function showT(id,btn,paramsSubtab){
     if(sub==='pilp')rPilp();else if(sub==='hist')rHist();else rI();
   }
   if(id==='astreintes')rAstreintes();
+  if(id==='calendrier')rCalendrier();
   if(id==='params')showParamsTab(paramsSubtab==='notifications'?'notifications':'profil',
     document.getElementById(paramsSubtab==='notifications'?'params-btn-notifications':'params-btn-profil'));
   if(id==='users'){rAdm();loadPersonnelAudit();}
@@ -13705,6 +13714,7 @@ function isAstreinteTelephoneDesktopAllowed(){
 }
 function rAstreintes(){
   if(typeof agaiStationOptionsLoad==='function')agaiStationOptionsLoad();
+  if(typeof weekendForecastSettingsLoad==='function')weekendForecastSettingsLoad();
   applyNavRights();
   const btnTel=document.getElementById('astr-btn-tel');
   if(btnTel)btnTel.style.display=isChefOuAdjoint()&&isAstreinteTelephoneDesktopAllowed()?'':'none';
@@ -13724,6 +13734,10 @@ function showAstrTab(sub,btn){
     sub='planning';
     btn=document.getElementById('astr-btn-planning');
   }
+  if(sub==='weekend'&&!(typeof weekendForecastScope==='function'&&weekendForecastScope(2027))){
+    sub='planning';
+    btn=document.getElementById('astr-btn-planning');
+  }
   if(sub==='tel'&&!isAstreinteTelephoneDesktopAllowed()){
     showToast('L\u2019astreinte t\u00e9l\u00e9phonique est disponible uniquement sur un ordinateur.','warn');
     sub='planning';
@@ -13734,7 +13748,7 @@ function showAstrTab(sub,btn){
   }
   document.querySelectorAll('#astr-subtabs .subtab-btn').forEach(b=>b.classList.remove('active'));
   if(btn)btn.classList.add('active');
-  ['planning','dispo','piquets','equipes','garde','tel'].forEach(s=>{
+  ['planning','dispo','piquets','equipes','weekend','tel'].forEach(s=>{
     const el=document.getElementById('astr-'+s);
     if(el)el.style.display=s===sub?'':'none';
   });
@@ -13742,7 +13756,7 @@ function showAstrTab(sub,btn){
   if(sub==='dispo')rAstrDispo();
   if(sub==='piquets'){astrPiquetWeek=0;rAstrPiquets();}
   if(sub==='equipes'){rAstrEquipes();loadTeamAudit();}
-  if(sub==='garde')rAstrGarde();
+  if(sub==='weekend')rAstrWeekend();
   if(sub==='tel')rAstrTel();
 }
 
@@ -22105,7 +22119,7 @@ function exportAdminMonthlyExcel(){
 //   2. Si oui → un bandeau invite l'utilisateur à recharger (il garde la main).
 //   3. Le rechargement reste toujours manuel afin de ne jamais interrompre
 //      un départ, une intervention ou une consultation opérationnelle.
-const APP_VERSION='V202612_0035';
+const APP_VERSION='V202612_0036';
 const _VER_CHECK_MS=2*60*1000;      // contrôle toutes les 2 minutes
 let _verNouvelle=null;              // version détectée en ligne
 let _verReloading=false;
@@ -28670,8 +28684,25 @@ function gardeCalendarLoad(year){
   }).finally(()=>{
     delete GARDE_CALENDAR_LOADING[year];
     const body=document.getElementById('astr-garde-body');
-    if(gardeAnnee===year&&body&&!body.contains(document.activeElement))rAstrGarde();
+    const annual=document.getElementById('cal-annuel');
+    if(gardeAnnee===year&&annual?.style.display!=='none'
+      &&document.getElementById('tab-calendrier')?.classList.contains('active')
+      &&body&&!body.contains(document.activeElement))rAstrGarde();
   });
+}
+function showCalendarTab(sub,btn){
+  if(!CU||!['annuel','fmpa'].includes(sub))return;
+  document.querySelectorAll('#cal-subtabs .subtab-btn').forEach(button=>button.classList.remove('active'));
+  if(btn)btn.classList.add('active');
+  document.getElementById('cal-annuel').style.display=sub==='annuel'?'':'none';
+  document.getElementById('cal-fmpa').style.display=sub==='fmpa'?'':'none';
+  if(sub==='annuel')rAstrGarde();
+  else rFmpaPlan();
+}
+function rCalendrier(){
+  const fmpa=document.getElementById('cal-btn-fmpa');
+  const sub=fmpa?.classList.contains('active')?'fmpa':'annuel';
+  showCalendarTab(sub,document.getElementById('cal-btn-'+sub));
 }
 function gardeCalendarDayInfo(date){
   const cached=GARDE_CALENDAR_CACHE[Number(date.slice(0,4))];
@@ -28759,6 +28790,7 @@ function gardeMonthHTML(year,month,cache){
 }
 function openGardeWeek(wk){
   astrPlanningWeek=getWeekOffset(wk);
+  showT('astreintes',document.getElementById('nav-astreintes'));
   showAstrTab('planning',document.getElementById('astr-btn-planning'));
 }
 
@@ -28863,8 +28895,7 @@ function rAstrGarde(){
     +thSlots
     +'</tr></thead>'
     +'<tbody>'+rows+'</tbody>'
-    +'</table></div></details>':'')
-    +(typeof weekendForecastPanel==='function'?weekendForecastPanel(gardeAnnee):'');
+    +'</table></div></details>':'');
 }
 
 function setGardeSlot(wk,si,eqId){
@@ -30554,30 +30585,31 @@ function rFormation() {
     const button=document.getElementById('form-btn-'+tab);
     if(button)button.style.display=canManage?'':'none';
   });
-  // Conserver le sous-onglet actif si possible, sinon calendrier par défaut.
+  // Le calendrier partagé a son propre menu ; ne laisser ici que les suivis.
+  const fallback=canManage?'fmpa':'repertoire';
+  const fallbackBtn=document.getElementById('form-btn-'+fallback);
   const activeBtn=document.querySelector('#form-subtabs .btn.pr');
   if(activeBtn){
     const m=activeBtn.getAttribute('onclick').match(/'([^']+)'/);
     if(m){
-      const selected=m[1],allowed=selected==='calendrier'||selected==='repertoire'&&canRead||canManage;
-      return showFormTab(allowed?selected:'calendrier',allowed?activeBtn:document.getElementById('form-btn-calendrier'));
+      const selected=m[1],allowed=selected==='repertoire'?canRead:canManage;
+      return showFormTab(allowed?selected:fallback,allowed?activeBtn:fallbackBtn);
     }
   }
-  showFormTab('calendrier', document.getElementById('form-btn-calendrier'));
+  showFormTab(fallback,fallbackBtn);
 }
 
 function showFormTab(tab, btn) {
+  if(!['fmpa','stagiaires','formateurs','repertoire'].includes(tab))return;
   if(tab==='repertoire'&&!(CU&&['responsable_formation','superadmin'].includes(CU.appRole)))return;
-  if(!['calendrier','repertoire'].includes(tab)&&!hasFormationManageRight())return;
+  if(tab!=='repertoire'&&!hasFormationManageRight())return;
   document.querySelectorAll('#form-subtabs .btn').forEach(b => b.classList.remove('pr'));
   if (btn) btn.classList.add('pr');
-  document.getElementById('form-tab-calendrier').style.display = tab === 'calendrier' ? '' : 'none';
   document.getElementById('form-tab-fmpa').style.display = tab === 'fmpa' ? '' : 'none';
   document.getElementById('form-tab-stagiaires').style.display = tab === 'stagiaires' ? '' : 'none';
   document.getElementById('form-tab-formateurs').style.display = tab === 'formateurs' ? '' : 'none';
   document.getElementById('form-tab-repertoire').style.display = tab === 'repertoire' ? '' : 'none';
-  if (tab === 'calendrier') rFmpaPlan();
-  else if (tab === 'fmpa') rFmpaInit();
+  if (tab === 'fmpa') rFmpaInit();
   else if (tab === 'stagiaires') rFormStagiaires();
   else if (tab === 'formateurs') rFormFormateurs();
   else if (tab === 'repertoire') refreshEtatMajorTrainers();
@@ -35211,6 +35243,25 @@ let WEEKEND_FORECAST_BUSY=false;
 function weekendForecastScope(year){
   return year===2027&&!!CU&&WEEKEND_FORECAST_SETTINGS[CURRENT_CASERNE_ID]===true;
 }
+function rAstrWeekend(){
+  const body=document.getElementById('astr-weekend-body');
+  if(!body)return;
+  if(!WEEKEND_FORECAST_SETTINGS._at)weekendForecastSettingsLoad();
+  weekendForecastLoad(2027);
+  body.innerHTML=weekendForecastPanel(2027)
+    ||'<p>La planification prévisionnelle des week-ends n’est pas activée pour cette caserne.</p>';
+}
+function weekendForecastRefreshViews(year){
+  const root=document.getElementById('weekend-forecast-panel');
+  if(root&&root.contains(document.activeElement))return;
+  if(year===2027&&document.getElementById('tab-astreintes')?.classList.contains('active')
+    &&document.getElementById('astr-weekend')?.style.display!=='none')rAstrWeekend();
+  const annual=document.getElementById('cal-annuel');
+  const body=document.getElementById('astr-garde-body');
+  if(gardeAnnee===year&&annual?.style.display!=='none'
+    &&document.getElementById('tab-calendrier')?.classList.contains('active')
+    &&body&&!body.contains(document.activeElement))rAstrGarde();
+}
 function weekendForecastSettingsLoad(force){
   if(WEEKEND_FORECAST_SETTINGS_LOADING||!force&&WEEKEND_FORECAST_SETTINGS._at
     &&Date.now()-WEEKEND_FORECAST_SETTINGS._at<60000)return;
@@ -35227,9 +35278,8 @@ function weekendForecastSettingsLoad(force){
         const station=OP_CASERNES().find(item=>item.id===node.dataset.weekendStationControl);
         if(station)node.innerHTML=weekendForecastStationControl(station);
       });
-      const root=document.getElementById('weekend-forecast-panel');
-      if(gardeAnnee===2027&&document.getElementById('astr-garde-body')
-        &&!(root&&root.contains(document.activeElement)))rAstrGarde();
+      applyNavRights();
+      weekendForecastRefreshViews(2027);
     });
 }
 function weekendForecastStationControl(station){
@@ -35251,7 +35301,10 @@ async function weekendForecastSetStation(station,enabled,input){
     const node=input.closest('[data-weekend-station-control]');
     const info=OP_CASERNES().find(item=>item.id===station);
     if(node&&info)node.innerHTML=weekendForecastStationControl(info);
-    if(station===CURRENT_CASERNE_ID&&document.getElementById('astr-garde-body'))rAstrGarde();
+    if(station===CURRENT_CASERNE_ID){
+      applyNavRights();
+      weekendForecastRefreshViews(2027);
+    }
     showToast('Réglage du week-end enregistré.','success');
   }catch(error){
     input.checked=!enabled;input.disabled=false;
@@ -35334,9 +35387,7 @@ function weekendForecastLoad(year,force){
   }).finally(function(){
     delete WEEKEND_FORECAST_LOADING[key];
     // Ne jamais effacer une sélection ou un motif que l'utilisateur est en train de saisir.
-    const root=document.getElementById('weekend-forecast-panel');
-    if(CURRENT_CASERNE_ID===station&&gardeAnnee===year&&document.getElementById('astr-garde-body')
-      &&!(root&&root.contains(document.activeElement)))rAstrGarde();
+    if(CURRENT_CASERNE_ID===station)weekendForecastRefreshViews(year);
   });
 }
 function weekendForecastDirectLocked(date,wk){
@@ -35935,7 +35986,7 @@ let AGAI_NOTIFICATION_SW=null;
 function agaiNotificationWorker(){
   if(AGAI_NOTIFICATION_SW)return AGAI_NOTIFICATION_SW;
   if(typeof navigator==='undefined'||!('serviceWorker' in navigator))return Promise.resolve(null);
-  AGAI_NOTIFICATION_SW=navigator.serviceWorker.register('agai-push-sw.js?v=V202612_0035',{scope:'/AGAI/'})
+  AGAI_NOTIFICATION_SW=navigator.serviceWorker.register('agai-push-sw.js?v=V202612_0036',{scope:'/AGAI/'})
     .catch(function(){return null;});
   return AGAI_NOTIFICATION_SW;
 }
