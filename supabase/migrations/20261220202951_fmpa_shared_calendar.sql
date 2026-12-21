@@ -53,7 +53,12 @@ alter table agai_private.fmpa_calendar_audit enable row level security;
 revoke all on public.agai_fmpa_themes from public, anon, authenticated;
 revoke all on public.agai_fmpa_dates from public, anon, authenticated;
 revoke all on agai_private.fmpa_calendar_audit from public, anon, authenticated;
-grant select on public.agai_fmpa_themes, public.agai_fmpa_dates to authenticated;
+-- Le calendrier public ne livre ni le demandeur ni les auteurs des décisions.
+grant select (program_year,program_month,theme)
+  on public.agai_fmpa_themes to authenticated;
+grant select (id,caserne_id,session_date,program_year,program_month,
+  status,start_time,end_time,lieu,updated_at)
+  on public.agai_fmpa_dates to authenticated;
 
 create policy agai_fmpa_themes_read on public.agai_fmpa_themes
   for select to authenticated using (

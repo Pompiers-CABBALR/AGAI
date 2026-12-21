@@ -26,6 +26,12 @@ test('FMPA : mois pedagogique, droits par caserne, horaires et historique',async
         current_setting('agai.station',true)::text,
         current_setting('agai.role',true)::text,true,true $$;`);
     await db.exec(sql);
+    const privilege=(await db.query("select "
+      +"has_column_privilege('authenticated','public.agai_fmpa_dates','requested_by','SELECT') as private_read, "
+      +"has_column_privilege('authenticated','public.agai_fmpa_dates','session_date','SELECT') as calendar_read"))
+      .rows[0];
+    assert.equal(privilege.private_read,false);
+    assert.equal(privilege.calendar_read,true);
     const as=async(role,station)=>{
       await db.query('select set_config($1,$2,false)', ['agai.role',role]);
       await db.query('select set_config($1,$2,false)', ['agai.station',station]);
@@ -90,7 +96,9 @@ test('FMPA : mois pedagogique, droits par caserne, horaires et historique',async
 
 test('FMPA : lecture par RLS, aucune ecriture directe du navigateur',()=>{
   assert.match(sql,/alter table public\.agai_fmpa_dates enable row level security/);
-  assert.match(sql,/grant select on public\.agai_fmpa_themes, public\.agai_fmpa_dates to authenticated/);
+  assert.match(sql,/grant select \(program_year,program_month,theme\)[\s\S]*?on public\.agai_fmpa_themes to authenticated/);
+  assert.match(sql,/grant select \(id,caserne_id,session_date,[\s\S]*?updated_at\)[\s\S]*?on public\.agai_fmpa_dates to authenticated/);
+  assert.doesNotMatch(sql,/grant select on public\.agai_fmpa_themes, public\.agai_fmpa_dates/);
   assert.doesNotMatch(sql,/grant (insert|update|delete) on public\.agai_fmpa_/i);
   assert.match(sql,/revoke all on function public\.agai_fmpa_update_date\([\s\S]*?from public, anon, authenticated/);
 });
