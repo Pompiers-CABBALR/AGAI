@@ -35,7 +35,9 @@ test('le code n’entre pas dans la synchronisation locale et la lecture est exp
   assert.match(source,/rpc\/agai_station_keybox_set/);
   assert.match(source,/cache:'no-store'|fmpaPlanRequest/);
   assert.doesNotMatch(source,/\blocalStorage\s*\.|saveData\(/);
-  assert.match(source,/setTimeout\(agaiKeyboxHide,20000\)/);
+  assert.match(source,/AGAI_KEYBOX_PRESS_ACTIVE/);
+  assert.match(source,/requestId!==AGAI_KEYBOX_PRESS_ID/);
+  assert.match(source,/window\.addEventListener\('blur',agaiKeyboxPressEnd\)/);
   assert.match(keyboxSql,/vault\.create_secret/);
   assert.match(keyboxSql,/vault\.decrypted_secrets/);
   assert.match(keyboxSql,/actor\.caserne_id is distinct from p_station/);
@@ -44,8 +46,50 @@ test('le code n’entre pas dans la synchronisation locale et la lecture est exp
   assert.match(keyboxSql,/actor\.can_operate/);
   assert.doesNotMatch(keyboxSql,/insert into public\.records/);
   assert.match(html,/id="agai-keybox-home" hidden/);
-  assert.match(html,/onclick="agaiKeyboxRead\('home'\)"/);
+  assert.match(html,/onpointerdown="agaiKeyboxPressStart\('home',event\)"/);
+  assert.match(html,/onpointerup="agaiKeyboxPressEnd\(\)"/);
+  assert.doesNotMatch(html,/Le code reste masqué tant que vous ne demandez pas à l’afficher/);
+  assert.doesNotMatch(html,/onclick="agaiKeyboxRead\('home'\)"/);
   assert.match(source,/\['agai-keybox-value','agai-keybox-home-value'\]/);
+});
+test('le code ne s’affiche que pendant l’appui, même si le serveur répond tard',async()=>{
+  const c=context();
+  c.CU.l='agent';
+  vm.runInContext('AGAI_STATION_OPTIONS.CIS05={keybox_enabled:true}',c);
+  const values={
+    'agai-keybox-home-value':{hidden:true,textContent:''},
+    'agai-keybox-value':{hidden:true,textContent:''},
+    'agai-keybox-home-read':{textContent:'Maintenir',setAttribute(name,value){this[name]=value;}},
+    'agai-keybox-read':{textContent:'Maintenir',setAttribute(name,value){this[name]=value;}}
+  };
+  c.document.getElementById=id=>values[id]||null;
+  const event={type:'pointerdown',button:0,isPrimary:true,preventDefault(){}};
+  let resolve;
+  c.fmpaPlanRequest=()=>new Promise(done=>{resolve=done;});
+  c.agaiKeyboxPressStart('home',event);
+  assert.equal(values['agai-keybox-home-value'].hidden,true);
+  c.agaiKeyboxPressEnd();
+  resolve({configured:true,code:'code-test'});
+  await new Promise(setImmediate);
+  assert.equal(values['agai-keybox-home-value'].hidden,true);
+  assert.equal(values['agai-keybox-home-value'].textContent,'');
+
+  c.agaiKeyboxPressStart('home',event);
+  resolve({configured:true,code:'code-test'});
+  await new Promise(setImmediate);
+  assert.equal(values['agai-keybox-home-value'].hidden,false);
+  assert.equal(values['agai-keybox-home-value'].textContent,'code-test');
+  c.agaiKeyboxPressEnd();
+  assert.equal(values['agai-keybox-home-value'].hidden,true);
+  assert.equal(values['agai-keybox-home-value'].textContent,'');
+  assert.equal(values['agai-keybox-home-read']['aria-pressed'],'false');
+
+  c.agaiKeyboxKeyDown('profile',{key:' ',repeat:false,preventDefault(){}});
+  resolve({configured:true,code:'autre-code'});
+  await new Promise(setImmediate);
+  assert.equal(values['agai-keybox-value'].hidden,false);
+  c.agaiKeyboxKeyUp({key:' '});
+  assert.equal(values['agai-keybox-value'].hidden,true);
 });
 test('seul un admin avec pouvoir actif voit la saisie du code',()=>{
   const c=context();
