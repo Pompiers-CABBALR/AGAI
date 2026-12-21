@@ -699,6 +699,7 @@ function rFmpaInit(){
   const btn=document.getElementById('fmpa-new-btn');
   if(btn){btn.style.display='';btn.textContent='+ Nouvelle FMPA';}
   rFmpaList();
+  if(typeof rFmpaPlan==='function')rFmpaPlan();
 }
 
 // ── Liste ──
