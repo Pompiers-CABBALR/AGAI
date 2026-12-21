@@ -1,0 +1,348 @@
+// Notifications réelles : règles serveur par caserne, préférence personnelle,
+// appareils Web Push et boîte de réception. Aucune alerte n'est simulée ici.
+function agaiNotificationEndpoint(){
+  return (typeof SB_URL==='string'?SB_URL:'').replace(/\/$/,'')+'/functions/v1/agai-notifications';
+}
+const AGAI_NOTIFICATION_TYPES=[
+  ['intervention_pending','Intervention en attente'],
+  ['pilp_pending','PILP en attente'],
+  ['intervention_started','Intervention en cours'],
+  ['pilp_started','PILP en cours'],
+  ['intervention_review','Intervention à contrôler'],
+  ['astreinte_change_requested','Demande de changement de disponibilité'],
+  ['renfort_requested','Demande de renfort'],
+  ['relief_requested','Demande de relève'],
+  ['pending_threshold','Seuil d’interventions en attente']
+];
+const AGAI_NOTIFICATION_ROLES=[
+  ['personnel','Tout le personnel'],['administrateur_caserne','Administrateurs'],
+  ['chef_centre','Chefs de centre'],['adjoint_chef_centre','Adjoints'],
+  ['responsable_equipe','Responsables d’équipe'],['chef_agres','Chefs d’agrès'],
+  ['astreinte_telephonique','Permanence téléphonique'],
+  ['responsable_formation','Responsable formation'],['chef_corps','Chef de corps'],
+  ['superadmin','Superadministrateurs']
+];
+let AGAI_NOTIFICATION_CONFIG=null;
+let AGAI_NOTIFICATION_STATION='';
+let AGAI_NOTIFICATION_SAVING=false;
+let AGAI_NOTIFICATION_PROFILE_LOGIN='';
+let AGAI_NOTIFICATION_INBOX_LOADING=false;
+let AGAI_NOTIFICATION_SW=null;
+function agaiNotificationWorker(){
+  if(AGAI_NOTIFICATION_SW)return AGAI_NOTIFICATION_SW;
+  if(typeof navigator==='undefined'||!('serviceWorker' in navigator))return Promise.resolve(null);
+  AGAI_NOTIFICATION_SW=navigator.serviceWorker.register('agai-push-sw.js?v=V202612_0030',{scope:'/AGAI/'})
+    .catch(function(){return null;});
+  return AGAI_NOTIFICATION_SW;
+}
+
+async function agaiNotificationCall(action,data){
+  const token=typeof _agaiAuthAccessToken==='function'?_agaiAuthAccessToken():'';
+  if(!CU||!token)throw new Error('Connexion requise.');
+  const response=await _agaiAuthFetchWithTimeout(agaiNotificationEndpoint(),{
+    method:'POST',headers:{apikey:SB_KEY,Authorization:'Bearer '+token,'Content-Type':'application/json'},
+    body:JSON.stringify(Object.assign({action:action},data||{})),cache:'no-store'
+  },15000);
+  const result=await response.json().catch(function(){return {};});
+  if(!response.ok)throw new Error(result.error||'Service de notification indisponible (HTTP '+response.status+').');
+  return result;
+}
+function agaiNotificationLabel(type){
+  return (AGAI_NOTIFICATION_TYPES.find(function(item){return item[0]===type;})||[type,type])[1];
+}
+function agaiNotificationStationRows(){
+  return (typeof sortedCasernesForDisplay==='function'?sortedCasernesForDisplay(CASERNES):CASERNES)
+    .filter(function(station){return station&&/^CIS[0-9]{2,}$/.test(station.id);});
+}
+function agaiNotificationRule(station,type){
+  return AGAI_NOTIFICATION_CONFIG?.rules?.find(function(row){
+    return row.caserne_id===station&&row.event_type===type;
+  })||{enabled:false,role_codes:[],recipient_ids:[]};
+}
+function agaiNotificationsConfigRender(){
+  const target=document.getElementById('agai-notifications-config');
+  if(!target||!isSuperAdmin()||!AGAI_NOTIFICATION_CONFIG)return;
+  const stations=agaiNotificationStationRows();
+  if(!stations.some(function(station){return station.id===AGAI_NOTIFICATION_STATION;}))
+    AGAI_NOTIFICATION_STATION=stations[0]?.id||'';
+  const station=AGAI_NOTIFICATION_STATION;
+  const setting=AGAI_NOTIFICATION_CONFIG.stations?.find(function(row){return row.caserne_id===station;})||{};
+  const accounts=(AGAI_NOTIFICATION_CONFIG.accounts||[]).filter(function(row){return row.caserne_id===station;});
+  target.innerHTML='<div class="panel"><div class="panel-title">🔔 Notifications réelles · toutes les casernes</div>'
+    +'<p style="font-size:12px;color:#64748b">Les alertes ne partent que si la caserne, le type d’alerte, un rôle et l’appareil du destinataire sont activés. Les agents peuvent les suspendre depuis leur profil. Les interventions restent utilisables même si le service d’alerte échoue.</p>'
+    +'<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:7px">'
+    +stations.map(function(item){
+      const option=AGAI_NOTIFICATION_CONFIG.stations?.find(function(row){return row.caserne_id===item.id;})||{};
+      const active=AGAI_NOTIFICATION_TYPES.filter(function(type){return agaiNotificationRule(item.id,type[0]).enabled;}).length;
+      return '<button type="button" class="btn sm" style="text-align:left;border-color:'+(item.id===station?'#C0392B':'#CBD5E1')+'" onclick="agaiNotificationSelectStation(\''+item.id+'\')"><strong>'
+        +escHtml(item.nom)+'</strong><br><span style="font-size:11px;color:'+(option.notifications_enabled?'#166534':'#92400E')+'">'
+        +(option.notifications_enabled?'Activées':'Désactivées')+' · '+active+' catégorie(s) configurée(s)</span></button>';
+    }).join('')+'</div>'
+    +'<section style="border-top:1px solid #E2E8F0;margin-top:15px;padding-top:12px">'
+    +'<h3 style="font-size:15px;margin:0 0 8px">'+escHtml(stations.find(function(item){return item.id===station;})?.nom||station)+'</h3>'
+    +'<label style="display:block;font-size:13px;font-weight:700"><input type="checkbox" id="agai-notif-station-enabled" '
+    +(setting.notifications_enabled?'checked':'')+'> Autoriser les notifications pour cette caserne</label>'
+    +'<div style="font-size:12px;margin:10px 0;padding:9px;border:1px solid #E2E8F0;border-radius:8px">'
+    +'<label><input type="checkbox" id="agai-notif-threshold-enabled" '+(setting.alert_threshold_enabled?'checked':'')+'> Alerter lorsque les interventions en attente atteignent un seuil</label>'
+    +'<div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:7px">'
+    +'<label>Premier seuil <input class="fi" type="number" id="agai-notif-threshold-start" min="1" max="100" value="'+Number(setting.alert_start||10)+'" style="width:75px"></label>'
+    +'<label>Puis tous les <input class="fi" type="number" id="agai-notif-threshold-step" min="1" max="50" value="'+Number(setting.alert_step||5)+'" style="width:75px"></label></div></div>'
+    +'<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:10px;margin-top:12px">'
+    +AGAI_NOTIFICATION_TYPES.map(function(type){
+      const rule=agaiNotificationRule(station,type[0]);
+      const roles=new Set(rule.role_codes||[]),recipients=new Set(rule.recipient_ids||[]);
+      return '<div style="border:1px solid #E2E8F0;border-radius:9px;padding:10px">'
+        +'<label style="font-size:12px;font-weight:700"><input type="checkbox" data-notif-type="'+type[0]+'" '+(rule.enabled?'checked':'')+'> '+escHtml(type[1])+'</label>'
+        +'<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:4px;margin:8px 0">'
+        +AGAI_NOTIFICATION_ROLES.map(function(role){return '<label style="font-size:11px"><input type="checkbox" data-notif-role="'+type[0]+'" value="'+role[0]+'" '
+          +(roles.has(role[0])?'checked':'')+'> '+escHtml(role[1])+'</label>';}).join('')+'</div>'
+        +'<details><summary style="font-size:11px;cursor:pointer">Ajouter des personnes précises</summary>'
+        +'<div style="max-height:150px;overflow:auto">'+accounts.map(function(account){return '<label style="display:block;font-size:11px;padding:3px"><input type="checkbox" data-notif-user="'+type[0]+'" value="'
+          +escHtml(account.auth_user_id)+'" '+(recipients.has(account.auth_user_id)?'checked':'')+'> '+escHtml(account.login)+'</label>';}).join('')+'</div></details></div>';
+    }).join('')+'</div>'
+    +'<div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:14px"><button type="button" class="btn pr" id="agai-notif-save" '
+    +(AGAI_NOTIFICATION_SAVING?'disabled':'')+' onclick="agaiNotificationsConfigSave()">Enregistrer pour cette caserne</button>'
+    +'<button type="button" class="btn" onclick="agaiNotificationsCopyRoles()">Copier les catégories et rôles aux autres casernes</button></div>'
+    +'<div id="agai-notif-config-message" role="status" style="font-size:12px;margin-top:7px"></div></section></div>';
+}
+function agaiNotificationSelectStation(station){
+  if(!/^CIS[0-9]{2,}$/.test(station))return;
+  AGAI_NOTIFICATION_STATION=station;agaiNotificationsConfigRender();
+}
+async function agaiNotificationsConfigLoad(){
+  const target=document.getElementById('agai-notifications-config');
+  if(!target||!isSuperAdmin())return;
+  if(!AGAI_NOTIFICATION_CONFIG)target.textContent='Chargement des réglages sécurisés…';
+  try{
+    AGAI_NOTIFICATION_CONFIG=await agaiNotificationCall('config');
+    agaiNotificationsConfigRender();
+  }catch(error){target.textContent=error.message||'Réglages indisponibles.';}
+}
+function agaiNotificationChecked(attribute,type){
+  return Array.from(document.querySelectorAll('[data-'+attribute+'="'+type+'"]:checked'))
+    .map(function(input){return input.value;});
+}
+async function agaiNotificationsConfigSave(){
+  if(!isSuperAdmin()||AGAI_NOTIFICATION_SAVING)return;
+  const station=AGAI_NOTIFICATION_STATION;
+  const enabled=!!document.getElementById('agai-notif-station-enabled')?.checked;
+  const threshold=!!document.getElementById('agai-notif-threshold-enabled')?.checked;
+  const start=Number(document.getElementById('agai-notif-threshold-start')?.value);
+  const step=Number(document.getElementById('agai-notif-threshold-step')?.value);
+  if(threshold&&(!Number.isInteger(start)||start<1||start>100||!Number.isInteger(step)||step<1||step>50)){
+    showToast('Seuils invalides.','warn');return;
+  }
+  const rows=AGAI_NOTIFICATION_TYPES.map(function(type){return {
+    type:type[0],enabled:!!document.querySelector('[data-notif-type="'+type[0]+'"]:checked'),
+    roles:agaiNotificationChecked('notif-role',type[0]),
+    recipients:agaiNotificationChecked('notif-user',type[0])
+  };});
+  AGAI_NOTIFICATION_SAVING=true;
+  const button=document.getElementById('agai-notif-save');if(button)button.disabled=true;
+  const message=document.getElementById('agai-notif-config-message');if(message)message.textContent='Enregistrement…';
+  let saved=0;
+  try{
+    // Couper d'abord la caserne si demandé ; l'activation n'arrive qu'après
+    // la réussite de toutes les règles.
+    if(!enabled||!threshold)await fmpaPlanRequest('rpc/agai_station_option_set',{
+      p_station:station,p_option:'alert_threshold',p_enabled:false});
+    if(!enabled)await fmpaPlanRequest('rpc/agai_station_option_set',{
+      p_station:station,p_option:'notifications',p_enabled:false});
+    for(const row of rows){
+      await fmpaPlanRequest('rpc/agai_notification_rule_set',{
+        p_station:station,p_type:row.type,p_enabled:row.enabled,
+        p_roles:row.roles,p_recipients:row.recipients});
+      saved++;
+    }
+    if(enabled)await fmpaPlanRequest('rpc/agai_station_option_set',{
+      p_station:station,p_option:'notifications',p_enabled:true});
+    if(enabled&&threshold){
+      await fmpaPlanRequest('rpc/agai_station_option_set',{
+        p_station:station,p_option:'alert_threshold',p_enabled:true});
+      await fmpaPlanRequest('rpc/agai_station_alert_threshold_set',{
+        p_station:station,p_start:start,p_step:step});
+    }
+    await agaiNotificationsConfigLoad();
+    showToast('Notifications de la caserne enregistrées.','success');
+  }catch(error){
+    if(message)message.textContent='Enregistrement incomplet ('+saved+'/'+rows.length+' catégories). Vérifiez la configuration avant de réessayer.';
+  }finally{AGAI_NOTIFICATION_SAVING=false;if(button)button.disabled=false;}
+}
+function agaiNotificationsCopyRoles(){
+  if(!isSuperAdmin()||!AGAI_NOTIFICATION_CONFIG)return;
+  const source=AGAI_NOTIFICATION_STATION;
+  confirmModal('Copier les catégories et les rôles de '+escHtml(CASERNES.find(function(item){return item.id===source;})?.nom||source)
+    +' aux autres casernes ? Les personnes choisies individuellement ne sont pas copiées. Les autres casernes resteront désactivées tant que vous ne les activerez pas.',
+    async function(){
+      const stations=agaiNotificationStationRows().filter(function(row){return row.id!==source;});
+      let completed=0;
+      try{
+        for(const station of stations){
+          for(const type of AGAI_NOTIFICATION_TYPES){
+            const rule=agaiNotificationRule(source,type[0]);
+            await fmpaPlanRequest('rpc/agai_notification_rule_set',{
+              p_station:station.id,p_type:type[0],p_enabled:rule.enabled,
+              p_roles:rule.role_codes||[],p_recipients:[]});
+          }
+          completed++;
+        }
+        await agaiNotificationsConfigLoad();
+        showToast('Règles copiées vers '+completed+' caserne(s), non activées.','success');
+      }catch(error){showToast('Copie partielle : '+completed+' caserne(s) terminée(s).','warn');}
+    });
+}
+function agaiNotificationSupported(){return 'serviceWorker' in navigator&&'PushManager' in window&&'Notification' in window;}
+function agaiNotificationIOSBrowser(){return /iPhone|iPad|iPod/.test(navigator.userAgent)
+  &&!(navigator.standalone||window.matchMedia('(display-mode: standalone)').matches);}
+function agaiNotificationKeyBytes(value){
+  const padded=value.replace(/-/g,'+').replace(/_/g,'/');
+  const binary=atob(padded+'='.repeat((4-padded.length%4)%4));
+  return Uint8Array.from(binary,function(char){return char.charCodeAt(0);});
+}
+async function agaiNotificationProfileLoad(){
+  const panel=document.getElementById('agai-notifications-profile-content');
+  if(!panel||!CU)return;
+  const login=CU.l;
+  if(AGAI_NOTIFICATION_PROFILE_LOGIN!==login)panel.textContent='Chargement des préférences…';
+  try{
+    const data=await agaiNotificationCall('profile');
+    if(!CU||CU.l!==login)return;
+    AGAI_NOTIFICATION_PROFILE_LOGIN=login;
+    const pref=data.preference||{};
+    const eligible=new Set(data.available||[]);
+    const until=pref.mute_until&&Date.parse(pref.mute_until)>Date.now()
+      ?new Date(pref.mute_until).toLocaleDateString('fr-FR'):'';
+    panel.innerHTML='<p style="font-size:12px;color:#475569">'+(data.stationEnabled?'Notifications autorisées dans votre caserne.':'Notifications non activées pour votre caserne.')
+      +' Chaque appareil doit aussi être inscrit. Vous pouvez les mettre en pause pendant vos vacances ; elles reprendront automatiquement à la date choisie.</p>'
+      +'<div style="font-size:12px;margin:8px 0"><strong>Types que vous pouvez recevoir :</strong> '
+      +(eligible.size?AGAI_NOTIFICATION_TYPES.filter(function(type){return eligible.has(type[0]);}).map(function(type){return escHtml(type[1]);}).join(' · '):'Aucun actuellement')+'</div>'
+      +'<label style="display:block;font-size:12px"><input type="checkbox" id="agai-notif-me-enabled" '+(pref.enabled!==false?'checked':'')+'> Autoriser mes notifications</label>'
+      +'<label class="fgl" for="agai-notif-me-until" style="margin-top:9px">Suspendre pendant mes vacances jusqu’au soir du</label>'
+      +'<input class="fi" type="date" id="agai-notif-me-until" style="max-width:230px" value="'+(until?new Date(pref.mute_until).toISOString().slice(0,10):'')+'">'
+      +(until?'<div style="font-size:11px;color:#92400E">Suspendues jusqu’au '+escHtml(until)+' inclus.</div>':'')
+      +'<div style="margin:10px 0;font-size:12px"><strong>Couper seulement certains types :</strong><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:4px;margin-top:6px">'
+      +AGAI_NOTIFICATION_TYPES.filter(function(type){return eligible.has(type[0]);}).map(function(type){return '<label><input type="checkbox" data-notif-mute="'+type[0]+'" '
+        +(pref.muted_types?.includes(type[0])?'checked':'')+'> '+escHtml(type[1])+'</label>';}).join('')+'</div></div>'
+      +'<button type="button" class="btn pr sm" onclick="agaiNotificationProfileSave()">Enregistrer mon choix</button>'
+      +'<div style="border-top:1px solid #E2E8F0;margin-top:13px;padding-top:10px"><strong style="font-size:12px">Cet appareil</strong>'
+      +'<div id="agai-notif-device-status" role="status" style="font-size:12px;margin:7px 0">Vérification…</div>'
+      +'<div class="brow"><button type="button" class="btn sm" id="agai-notif-enable-device" onclick="agaiNotificationDeviceEnable()">Activer sur cet appareil</button>'
+      +'<button type="button" class="btn sm" id="agai-notif-test-device" onclick="agaiNotificationDeviceTest()">Tester</button>'
+      +'<button type="button" class="btn sm" id="agai-notif-disable-device" onclick="agaiNotificationDeviceDisable()">Désactiver cet appareil</button></div></div>';
+    agaiNotificationDeviceRefresh();
+  }catch(error){panel.textContent=error.message||'Préférences indisponibles.';}
+}
+async function agaiNotificationProfileSave(){
+  if(!CU)return;
+  const enabled=!!document.getElementById('agai-notif-me-enabled')?.checked;
+  const date=document.getElementById('agai-notif-me-until')?.value||'';
+  const parsed=date?new Date(date+'T23:59:59'):null;
+  if(parsed&&!Number.isFinite(parsed.getTime())){
+    showToast('Date de reprise invalide.','warn');return;
+  }
+  const until=parsed?parsed.toISOString():null;
+  const mutedTypes=Array.from(document.querySelectorAll('[data-notif-mute]:checked')).map(function(input){return input.dataset.notifMute;});
+  try{
+    await agaiNotificationCall('preference_save',{enabled:enabled,muteUntil:until,mutedTypes:mutedTypes});
+    await agaiNotificationProfileLoad();
+    showToast('Préférences de notification enregistrées pour tous vos appareils.','success');
+  }catch(error){showToast(error.message||'Choix non enregistré.','warn');}
+}
+async function agaiNotificationDeviceRefresh(){
+  const status=document.getElementById('agai-notif-device-status');
+  const enable=document.getElementById('agai-notif-enable-device');
+  const test=document.getElementById('agai-notif-test-device');
+  const disable=document.getElementById('agai-notif-disable-device');
+  if(!status||!enable||!test||!disable)return;
+  if(!agaiNotificationSupported()){
+    status.textContent='Ce navigateur ne prend pas en charge les notifications Web Push.';
+    enable.disabled=true;test.disabled=true;disable.disabled=true;return;
+  }
+  if(agaiNotificationIOSBrowser()){
+    status.textContent='Sur iPhone : ajoutez AGAI à l’écran d’accueil, puis ouvrez son icône.';
+    enable.disabled=true;test.disabled=true;disable.disabled=true;return;
+  }
+  if(Notification.permission==='denied'){
+    status.textContent='Notifications bloquées dans les réglages du système ou du navigateur.';
+    enable.disabled=true;test.disabled=true;disable.disabled=true;return;
+  }
+  const registration=await agaiNotificationWorker();
+  const subscription=registration&&await registration.pushManager.getSubscription();
+  let active=false;
+  if(subscription){try{await agaiNotificationCall('status',{endpoint:subscription.endpoint});active=true;}catch(error){active=false;}}
+  status.textContent=active?'Appareil inscrit. Les alertes arriveront selon vos choix et ceux de la caserne.':'Appareil non inscrit.';
+  enable.disabled=active||!registration;
+  test.disabled=!active;disable.disabled=!active;
+}
+async function agaiNotificationDeviceEnable(){
+  if(!agaiNotificationSupported()||agaiNotificationIOSBrowser())return;
+  const permission=await Notification.requestPermission();
+  if(permission!=='granted'){showToast('Autorisation des notifications refusée.','warn');return;}
+  try{
+    const registration=await agaiNotificationWorker();
+    if(!registration)throw new Error('Service de notification non installé.');
+    const key=await agaiNotificationCall('key');
+    let subscription=await registration.pushManager.getSubscription();
+    if(!subscription)subscription=await registration.pushManager.subscribe({
+      userVisibleOnly:true,applicationServerKey:agaiNotificationKeyBytes(key.publicKey)
+    });
+    await agaiNotificationCall('subscribe',{subscription:subscription.toJSON()});
+    await agaiNotificationDeviceRefresh();
+    showToast('Cet appareil est inscrit aux notifications.','success');
+  }catch(error){showToast(error.message||'Activation impossible.','warn');}
+}
+async function agaiNotificationDeviceDisable(){
+  try{
+    const registration=await agaiNotificationWorker();
+    const subscription=registration&&await registration.pushManager.getSubscription();
+    if(subscription){await agaiNotificationCall('unsubscribe',{endpoint:subscription.endpoint});await subscription.unsubscribe();}
+    await agaiNotificationDeviceRefresh();
+  }catch(error){showToast(error.message||'Désactivation impossible.','warn');}
+}
+async function agaiNotificationDeviceTest(){
+  try{
+    const registration=await agaiNotificationWorker();
+    const subscription=registration&&await registration.pushManager.getSubscription();
+    if(!subscription)throw new Error('Inscrivez d’abord cet appareil.');
+    await agaiNotificationCall('test',{endpoint:subscription.endpoint});
+    showToast('Notification de test envoyée à cet appareil.','success');
+  }catch(error){showToast(error.message||'Test impossible.','warn');}
+}
+async function agaiNotificationsInboxLoad(){
+  if(!CU||AGAI_NOTIFICATION_INBOX_LOADING)return;
+  AGAI_NOTIFICATION_INBOX_LOADING=true;
+  try{
+    const data=await agaiNotificationCall('inbox');
+    const unread=(data.inbox||[]).filter(function(row){return !row.read_at;}).length;
+    const badge=document.getElementById('agai-notifications-count');
+    if(badge){badge.textContent=String(unread);badge.hidden=!unread;}
+    const registration=await agaiNotificationWorker();
+    if(registration?.active)registration.active.postMessage({type:'AGAI_NOTIFICATION_COUNT',count:unread});
+    const target=document.getElementById('agai-notifications-inbox');
+    if(target)target.innerHTML=(data.inbox||[]).length
+      ?'<button type="button" class="btn sm" onclick="agaiNotificationsMarkRead()">Tout marquer comme lu</button>'
+        +(data.inbox||[]).map(function(row){return '<div style="border-bottom:1px solid #E2E8F0;padding:9px 0;font-size:12px;'+(!row.read_at?'font-weight:700;':'')+'">'
+          +escHtml(agaiNotificationLabel(row.event?.event_type))+' · '+escHtml(CASERNES.find(function(item){return item.id===row.event?.caserne_id;})?.nom||'Caserne')
+          +' · '+escHtml(new Date(row.created_at).toLocaleString('fr-FR'))+(row.read_at?'':' · Non lue')+'</div>';}).join('')
+      :'<p style="font-size:12px;color:#64748b">Aucune notification reçue.</p>';
+  }catch(error){const target=document.getElementById('agai-notifications-inbox');if(target)target.textContent=error.message||'Boîte indisponible.';}
+  finally{AGAI_NOTIFICATION_INBOX_LOADING=false;}
+}
+async function agaiNotificationsMarkRead(){
+  try{await agaiNotificationCall('mark_read');await agaiNotificationsInboxLoad();}
+  catch(error){showToast(error.message||'Lecture non enregistrée.','warn');}
+}
+function agaiNotificationsOpen(){
+  const nav=document.getElementById('nav-params');
+  showT('params',nav);
+  showParamsTab('profil',document.getElementById('params-btn-profil'));
+  document.getElementById('agai-notifications-inbox-panel')?.scrollIntoView({block:'start',behavior:'smooth'});
+}
+if(typeof window!=='undefined'){
+  if('serviceWorker' in navigator)navigator.serviceWorker.addEventListener('message',function(event){
+    if(event.data?.type==='AGAI_NOTIFICATION_NEW'&&CU)agaiNotificationsInboxLoad();
+  });
+  window.addEventListener('focus',function(){if(CU)agaiNotificationsInboxLoad();});
+  document.addEventListener('visibilitychange',function(){if(!document.hidden&&CU)agaiNotificationsInboxLoad();});
+  window.setInterval(function(){if(CU&&!document.hidden)agaiNotificationsInboxLoad();},120000);
+}
