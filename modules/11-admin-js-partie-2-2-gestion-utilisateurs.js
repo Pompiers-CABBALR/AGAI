@@ -129,15 +129,17 @@ async function loadEtatMajorRoleRoster(){
   }catch(_error){}
 }
 function etatMajorTrainingLead(){
-  for(const station of OP_CASERNES()){
-    const user=(CASERNE_DATA[station.id]?.users||[]).find(function(item){return item&&item.responsableFormation===true;});
-    if(user)return {user:user,station:station};
-  }
+  // La lecture serveur fait foi : une fiche de caserne chargée plus tôt peut
+  // encore contenir les anciennes fonctions après une édition État-Major.
   const official=EMAJ_ROLE_ROSTER?.find(function(item){return item.role==='responsable_formation';});
   if(official)return {user:{l:official.login,prenom:official.firstName,nom:official.lastName,
     fonction:'Responsable formation',fonction2:official.fonction2,grade:official.grade,
     fonctionsFormateur:official.fonctions},
     station:CASERNES.find(function(item){return item.id===official.stationId;})};
+  for(const station of OP_CASERNES()){
+    const user=(CASERNE_DATA[station.id]?.users||[]).find(function(item){return item&&item.responsableFormation===true;});
+    if(user)return {user:user,station:station};
+  }
   const account=SUPERADMIN_ACCESS_AUDIT?.accounts?.find(function(item){return item.appRole==='responsable_formation';});
   if(!account)return null;
   return {user:{l:account.login,prenom:account.firstName,nom:account.lastName,
@@ -147,7 +149,8 @@ function renderEtatMajorTrainingLeadRow(entry,rights){
   const user=entry.user,station=entry.station;
   const readonly=rights.map(function(){return '<td style="text-align:center;">—</td>';}).join('');
   const manage=isSuperAdmin()&&station
-    ?'<button type="button" class="btn sm" onclick="saAccederCaserne(\''+escHtml(station.id)+'\');showT(\'users\',document.getElementById(\'nav-users\'))">Gérer via '+escHtml(station.nom)+'</button>':'';
+    ?'<button type="button" class="btn sm" onclick="saEditEtatMajorTrainingLead()">Modifier les fonctions</button> '
+      +'<button type="button" class="btn sm" onclick="saAccederCaserne(\''+escHtml(station.id)+'\');showT(\'users\',document.getElementById(\'nav-users\'))">Ouvrir '+escHtml(station.nom)+'</button>':'';
   return '<tr style="background:#F5F3FF;">'
     +'<td>—</td><td><strong>'+escHtml(user.nom||'')+'</strong> <span class="admin-person-badge">Responsable formation · État-Major</span></td>'
     +'<td>'+escHtml(user.prenom||'')+'</td><td>'+escHtml(user.grade||'—')+'</td>'
