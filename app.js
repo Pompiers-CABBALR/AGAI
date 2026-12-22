@@ -2733,7 +2733,10 @@ async function doLogin(){
 
   const l=document.getElementById('lu').value.trim().toLowerCase();
   const p=document.getElementById('lp').value;
-  if(!l||!p){lerr.style.display='block';lerr.textContent='Identifiant et mot de passe requis.';return;}
+  if(!l||!p){
+    if(typeof _agaiLoginRepairResetFailures==='function')_agaiLoginRepairResetFailures();
+    lerr.style.display='block';lerr.textContent='Identifiant et mot de passe requis.';return;
+  }
   if(typeof _agaiStopSessionRestoreRetry==='function')_agaiStopSessionRestoreRetry();
 
   // Désactiver le bouton pendant la vérification async
@@ -2749,15 +2752,16 @@ async function doLogin(){
     if(PERSONNEL_ONLINE_GATE&&!onlineBootstrap){
       lerr.style.display='block';
       const reason=typeof _agaiLoginFailureReason==='string'?_agaiLoginFailureReason:'';
+      const diagnosisAvailable=typeof _agaiLoginRepairRecordFailure==='function'&&_agaiLoginRepairRecordFailure(reason);
       lerr.textContent=reason==='data'
-          ?'Votre identité est vérifiée, mais les données ne chargent pas. Touchez « Diagnostiquer ma connexion ».'
+          ?'Votre identité est vérifiée, mais les données ne chargent pas. '+(diagnosisAvailable?'Touchez « Diagnostiquer ma connexion ».':'Réessayez dans un instant.')
           :reason==='busy'
             ?'Une synchronisation est déjà en cours. Patientez puis réessayez.'
             :reason==='storage'
-              ?'Le stockage local ne peut pas être vérifié. Touchez « Diagnostiquer ma connexion ».'
+              ?'Le stockage local ne peut pas être vérifié. '+(diagnosisAvailable?'Touchez « Diagnostiquer ma connexion ».':'Réessayez dans un instant.')
               :reason==='refused'
                 ?'Connexion refusée. Vérifiez vos identifiants ou contactez un administrateur.'
-                :'Connexion en ligne indisponible. Vérifiez Internet puis touchez « Diagnostiquer ma connexion ».';
+                :'Connexion en ligne indisponible. Vérifiez Internet'+(diagnosisAvailable?' puis touchez « Diagnostiquer ma connexion ».':', puis réessayez.');
       return;
     }
     // ── 1. Vérifier comptes globaux (P1 : verifyPassword async) ──
@@ -2777,6 +2781,7 @@ async function doLogin(){
       const onlineSession=onlineBootstrap&&onlineBootstrap.session;
       GLOBAL_ROLE=ga.role;
       _loginAttempts=0;_loginLocked=false;
+      if(typeof _agaiLoginRepairResetFailures==='function')_agaiLoginRepairResetFailures();
       if(_loginLockTimer){clearTimeout(_loginLockTimer);_loginLockTimer=null;}
       if(ga.role==='superadmin'&&ga.caserneId){
         CURRENT_CASERNE_ID=ga.caserneId;
@@ -2828,6 +2833,7 @@ async function doLogin(){
 
     if(!foundUser){
       if(PERSONNEL_ONLINE_GATE)_agaiOnlineDiscardPreparedLogin();
+      if(typeof _agaiLoginRepairResetFailures==='function')_agaiLoginRepairResetFailures();
       _loginAttempts++;
       const delay=_lockoutDuration(_loginAttempts);
       lerr.style.display='block';
@@ -2864,6 +2870,7 @@ async function doLogin(){
 
     // ── Connexion réussie ──
     _loginAttempts=0;_loginLocked=false;
+    if(typeof _agaiLoginRepairResetFailures==='function')_agaiLoginRepairResetFailures();
     if(_loginLockTimer){clearTimeout(_loginLockTimer);_loginLockTimer=null;}
     lerr.style.display='none';
     GLOBAL_ROLE=null;CURRENT_CASERNE_ID=foundCasId;syncCaserneContext();
@@ -2889,8 +2896,9 @@ async function doLogin(){
 
   } catch(error) {
     if(PERSONNEL_ONLINE_GATE)_agaiOnlineDiscardPreparedLogin();
+    const diagnosisAvailable=PERSONNEL_ONLINE_GATE&&typeof _agaiLoginRepairRecordFailure==='function'&&_agaiLoginRepairRecordFailure('service');
     console.warn('[AGAI] Connexion impossible :',error);
-    lerr.style.display='block';lerr.textContent='Connexion impossible. Réessayez lorsque le service est disponible.';
+    lerr.style.display='block';lerr.textContent='Connexion impossible. '+(diagnosisAvailable?'Touchez « Diagnostiquer ma connexion ».':'Réessayez lorsque le service est disponible.');
   } finally {
     if(PERSONNEL_ONLINE_GATE)_agaiLoginTimingFinish();
     // Restaurer le bouton dans tous les cas (sauf si bloqué)
@@ -33083,9 +33091,29 @@ async function agaiExportLegacyPending(){
   }catch(error){showToast('Sauvegarde indisponible. Les anciennes saisies restent conservées.','warn');}
 }
 const _agaiLoginRepairStart=document.getElementById('login-repair-start');
+let _agaiLoginTechnicalFailures=0;
+function _agaiLoginRepairResetFailures(){
+  _agaiLoginTechnicalFailures=0;
+  if(_agaiLoginRepairStart)_agaiLoginRepairStart.hidden=true;
+  const panel=document.getElementById('login-repair-panel');
+  if(panel)panel.hidden=true;
+}
+function _agaiLoginRepairRecordFailure(reason){
+  const technical=['offline','service','network','configuration','storage','data'].includes(reason);
+  if(!technical){
+    _agaiLoginRepairResetFailures();
+    return false;
+  }
+  _agaiLoginTechnicalFailures++;
+  if(_agaiLoginRepairStart&&_agaiLoginTechnicalFailures>=2&&typeof PERSONNEL_ONLINE_GATE!=='undefined'&&PERSONNEL_ONLINE_GATE){
+    _agaiLoginRepairStart.hidden=false;
+    _agaiLoginRepairStart.disabled=false;
+    return true;
+  }
+  return false;
+}
 if(_agaiLoginRepairStart){
-  if(typeof PERSONNEL_ONLINE_GATE!=='undefined'&&!PERSONNEL_ONLINE_GATE)_agaiLoginRepairStart.hidden=true;
-  else _agaiLoginRepairStart.disabled=false;
+  _agaiLoginRepairStart.hidden=true;
 }
 
 // Le circuit historique reste fermé sous Auth. Ce module ne prend le relais
