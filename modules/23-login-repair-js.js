@@ -356,8 +356,28 @@ async function agaiExportLegacyPending(){
   }catch(error){showToast('Sauvegarde indisponible. Les anciennes saisies restent conservées.','warn');}
 }
 const _agaiLoginRepairStart=document.getElementById('login-repair-start');
+let _agaiLoginTechnicalFailures=0;
+function _agaiLoginRepairResetFailures(){
+  _agaiLoginTechnicalFailures=0;
+  if(_agaiLoginRepairStart)_agaiLoginRepairStart.hidden=true;
+  const panel=document.getElementById('login-repair-panel');
+  if(panel)panel.hidden=true;
+}
+function _agaiLoginRepairRecordFailure(reason){
+  const technical=['offline','service','network','configuration','storage','data'].includes(reason);
+  if(!technical){
+    _agaiLoginRepairResetFailures();
+    return false;
+  }
+  _agaiLoginTechnicalFailures++;
+  if(_agaiLoginRepairStart&&_agaiLoginTechnicalFailures>=2&&typeof PERSONNEL_ONLINE_GATE!=='undefined'&&PERSONNEL_ONLINE_GATE){
+    _agaiLoginRepairStart.hidden=false;
+    _agaiLoginRepairStart.disabled=false;
+    return true;
+  }
+  return false;
+}
 if(_agaiLoginRepairStart){
-  if(typeof PERSONNEL_ONLINE_GATE!=='undefined'&&!PERSONNEL_ONLINE_GATE)_agaiLoginRepairStart.hidden=true;
-  else _agaiLoginRepairStart.disabled=false;
+  _agaiLoginRepairStart.hidden=true;
 }
 
