@@ -22,7 +22,7 @@ test('la saisie prévisionnelle des week-ends reste dans son sous-menu Astreinte
   assert.match(html,/id="astr-weekend"[^>]*><div id="astr-weekend-body"/);
   assert.match(read('modules/12-astreintes-js.js'),/if\(sub==='weekend'\)rAstrWeekend\(\)/);
   const weekend=read('modules/31-weekend-forecast-js.js');
-  assert.match(weekend,/function rAstrWeekend\(\)[\s\S]*?body\.innerHTML=weekendForecastPanel\(2027\)/);
+  assert.match(weekend,/function rAstrWeekend\(\)[\s\S]*?body\.innerHTML=weekendForecastYearNavigation\(\)\+\(weekendForecastPanel\(WEEKEND_FORECAST_YEAR\)/);
   const annual=read('modules/18-planning-annuel-js.js');
   const renderer=annual.slice(annual.indexOf('function rAstrGarde(){'),annual.indexOf('function setGardeSlot(',annual.indexOf('function rAstrGarde(){')));
   assert.doesNotMatch(renderer,/weekendForecastPanel\(/);

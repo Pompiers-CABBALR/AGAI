@@ -1259,7 +1259,7 @@ function applyNavRights(){
   }
   const weekendBtn=document.getElementById('astr-btn-weekend');
   if(weekendBtn){
-    const enabled=typeof weekendForecastScope==='function'&&weekendForecastScope(2027);
+    const enabled=typeof weekendForecastScope==='function'&&weekendForecastScope();
     weekendBtn.style.display=enabled?'':'none';
     if(!enabled&&weekendBtn.classList.contains('active'))
       showAstrTab('planning',document.getElementById('astr-btn-planning'));

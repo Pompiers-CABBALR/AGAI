@@ -305,7 +305,7 @@ function showAstrTab(sub,btn){
     sub='planning';
     btn=document.getElementById('astr-btn-planning');
   }
-  if(sub==='weekend'&&!(typeof weekendForecastScope==='function'&&weekendForecastScope(2027))){
+  if(sub==='weekend'&&!(typeof weekendForecastScope==='function'&&weekendForecastScope())){
     sub='planning';
     btn=document.getElementById('astr-btn-planning');
   }

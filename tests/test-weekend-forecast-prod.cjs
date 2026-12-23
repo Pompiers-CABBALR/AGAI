@@ -14,7 +14,9 @@ const perStation=fs.readFileSync(path.join(root,'supabase/migrations/20261221093
 const rlsScope=fs.readFileSync(path.join(root,'supabase/migrations/20261221093036_weekend_rls_scope.sql'),'utf8');
 const partialCrew=fs.readFileSync(path.join(root,'supabase/migrations/20261221093040_weekend_partial_crew.sql'),'utf8');
 function context(){
+  const body={innerHTML:'',contains:()=>false};
   const c={
+    body,gardeAnnee:2027,
     CURRENT_CASERNE_ID:'CIS05',CU:{l:'chef.test'},EQUIPES:[{id:'E1'}],
     DISPOS:{'20270104':{}},USERS:[
       {l:'chef.test',grade:'Sergent',n:'Test',p:'Chef'},
@@ -32,8 +34,13 @@ function context(){
     CC:()=>({nom:'UT Lapugnoy'}),
     escHtml:value=>String(value).replaceAll('&','&amp;').replaceAll('<','&lt;'),
     pad:value=>String(value).padStart(2,'0'),Date,Intl,
-    document:{activeElement:null,querySelectorAll:()=>[]},
-    fmpaPlanRequest:async()=>({}),showToast:()=>{},ASTR_CONFIG:{weekStartDay:1}
+    document:{activeElement:null,querySelectorAll:()=>[],getElementById:id=>{
+      if(id==='astr-weekend-body')return body;
+      if(id==='tab-astreintes')return {classList:{contains:()=>true}};
+      if(id==='astr-weekend')return {style:{display:''}};
+      return null;
+    }},
+    fmpaPlanRequest:async()=>[],showToast:()=>{},ASTR_CONFIG:{weekStartDay:1}
   };
   vm.createContext(c);vm.runInContext(source,c);
   vm.runInContext("WEEKEND_FORECAST_SETTINGS.CIS05=true;WEEKEND_FORECAST_SETTINGS._at=Date.now()",c);
@@ -55,7 +62,7 @@ test('une désignation seule est prévue, pas confirmée',()=>{
 test('les 104 journées de week-end 2027 sont planifiables dans une caserne activée',()=>{
   const c=context();
   vm.runInContext("WEEKEND_FORECAST['CIS05:2027']={crews:[{service_date:'2027-01-09',chief_login:'chef.test',driver_login:'cond.test'}],requests:[],at:Date.now()}",c);
-  const dates=Array.from(c.weekendForecastDates());
+  const dates=Array.from(c.weekendForecastDates(2027));
   assert.equal(dates.length,104);
   assert.equal(dates[0],'2027-01-02');
   assert.equal(dates.at(-1),'2027-12-26');
@@ -63,7 +70,7 @@ test('les 104 journées de week-end 2027 sont planifiables dans une caserne acti
   assert.equal(c.weekendForecastDayInfo('2027-01-08','20270104',{nom:'Equipe 1'}).html,'');
   assert.match(c.weekendForecastDayInfo('2027-07-03','20270628',{nom:'Equipe 1'}).html,/planifier/);
   assert.match(c.weekendForecastDayInfo('2027-12-26','20271220',{nom:'Equipe 1'}).html,/planifier/);
-  assert.equal(c.weekendForecastDayInfo('2028-01-01','20271227',{nom:'Equipe 1'}).html,'');
+  assert.match(c.weekendForecastDayInfo('2028-01-01','20271227',{nom:'Equipe 1'}).html,/planifier/);
   const panel=c.weekendForecastPanel(2027);
   assert.match(panel,/Filtrer les week-ends par équipe/);
   assert.match(panel,/data-team-id="E1"/);
@@ -77,8 +84,90 @@ test('les 104 journées de week-end 2027 sont planifiables dans une caserne acti
   vm.runInContext("WEEKEND_FORECAST_SETTINGS.CIS01=true",c);
   assert.match(c.weekendForecastDayInfo('2027-01-09','20270104',{nom:'Equipe 1'}).html,/planifier/);
 });
+
+test('le responsable change d’année et charge uniquement les équipages et demandes de cette année',async()=>{
+  const c=context(),calls=[];
+  c.fmpaPlanRequest=async endpoint=>{calls.push(endpoint);return [];};
+  c.weekendForecastSetYear('2028');
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(vm.runInContext('WEEKEND_FORECAST_YEAR',c),2028);
+  assert.equal(calls.length,2);
+  assert.ok(calls.every(endpoint=>endpoint.includes('caserne_id=eq.CIS05')
+    &&endpoint.includes('service_date=gte.2028-01-01&service_date=lte.2028-12-31')));
+  assert.match(c.body.innerHTML,/<option value="2028" selected>2028/);
+  assert.match(c.body.innerHTML,/UT Lapugnoy · 2028/);
+  assert.equal((c.body.innerHTML.match(/class="annual-weekend-day"/g)||[]).length,106);
+  assert.match(c.body.innerHTML,/weekend-2028-01-01/);
+  assert.match(c.body.innerHTML,/weekend-2028-12-31/);
+  assert.doesNotMatch(c.body.innerHTML,/data-persist-key="weekend-2027-/);
+  const before=calls.length;c.weekendForecastSetYear('2028&caserne_id=eq.CIS06');
+  assert.equal(calls.length,before);
+  assert.equal(vm.runInContext('WEEKEND_FORECAST_YEAR',c),2028);
+});
+
+test('les calendriers annuels partagent le cache de leur propre année et les réponses tardives ne changent pas la sélection',async()=>{
+  const c=context(),pending=[];
+  c.fmpaPlanRequest=endpoint=>new Promise(resolve=>pending.push({endpoint,resolve}));
+  c.weekendForecastSetYear(2028);c.weekendForecastSetYear(2029);
+  for(const item of pending.filter(item=>item.endpoint.includes('2029-01-01')))item.resolve([]);
+  await new Promise(resolve=>setImmediate(resolve));
+  for(const item of pending.filter(item=>item.endpoint.includes('2028-01-01')))item.resolve(
+    item.endpoint.startsWith('agai_weekend_crews')?[{service_date:'2028-01-01',chief_login:'chef.test',driver_login:'cond.test'}]:[]);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(vm.runInContext('WEEKEND_FORECAST_YEAR',c),2029);
+  assert.match(c.body.innerHTML,/UT Lapugnoy · 2029/);
+  assert.equal(c.weekendForecastCrew('2028-01-01').chief_login,'chef.test');
+  assert.equal(c.weekendForecastCrew('2029-01-06'),null);
+  assert.match(c.weekendForecastDayInfo('2028-01-01','20271227',{nom:'Equipe 1'}).html,/Chef Test/);
+});
+
+test('une sauvegarde en cours rafraîchit son année sans effacer le cache d’une autre caserne',async()=>{
+  const c=context(),requests=[];let finish;
+  freezeClock(c,'2027-12-01T10:00:00Z');
+  vm.runInContext("WEEKEND_FORECAST_YEAR=2028;WEEKEND_FORECAST['CIS05:2028']={crews:[],requests:[]};WEEKEND_FORECAST['CIS06:2029']={crews:[],requests:[],marker:'conservé'}",c);
+  c.fmpaPlanRequest=endpoint=>{requests.push(endpoint);return new Promise(resolve=>{finish=resolve;});};
+  const saving=c.weekendForecastWrite('agai_weekend_save_station',{p_station:'CIS05',p_date:'2028-01-08'});
+  c.CURRENT_CASERNE_ID='CIS06';vm.runInContext('WEEKEND_FORECAST_YEAR=2029',c);
+  finish({});await saving;
+  assert.equal(requests.length,1);
+  assert.equal(vm.runInContext("WEEKEND_FORECAST['CIS06:2029'].marker",c),'conservé');
+  assert.equal(vm.runInContext("WEEKEND_FORECAST['CIS05:2028']",c),undefined);
+});
+
+function freezeClock(c,iso){
+  c.Date=class extends Date{
+    constructor(...args){super(...(args.length?args:[iso]));}
+    static now(){return new Date(iso).getTime();}
+  };
+}
+test('le jour courant est celui de Paris, y compris au passage de minuit en hiver et en été',()=>{
+  const c=context();
+  freezeClock(c,'2027-12-31T23:30:00Z');
+  assert.equal(c.weekendForecastToday(),'2028-01-01');
+  assert.equal(c.weekendForecastPast('2027-12-31'),true);
+  assert.equal(c.weekendForecastPast('2028-01-01'),false);
+  freezeClock(c,'2028-06-01T22:30:00Z');
+  assert.equal(c.weekendForecastToday(),'2028-06-02');
+});
+
+test('les dates passées restent consultables sans action de modification, même pour un administrateur',async()=>{
+  const c=context(),calls=[];
+  freezeClock(c,'2028-01-02T00:30:00Z');c.isAdminModeActive=()=>true;
+  vm.runInContext("WEEKEND_FORECAST_YEAR=2027;WEEKEND_FORECAST['CIS05:2027']={crews:[{service_date:'2027-01-09',chief_login:'chef.test',driver_login:'cond.test'}],requests:[{id:'past-request',service_date:'2027-01-09',candidate_login:'chef.test',source_login:'cond.test',status:'candidate_pending',role_key:'driver'},{id:'past-approval',service_date:'2027-01-09',status:'approval_pending',role_key:'driver'}],at:Date.now()}",c);
+  const team={resp:'chef.test'};
+  assert.equal(c.weekendForecastCanEdit('2027-01-09',team,'20270104'),false);
+  assert.equal(c.weekendForecastCanDecide('2027-01-09',team,'20270104'),false);
+  assert.equal(c.weekendForecastCanDecide('2028-01-02',team,'20271227'),true);
+  const panel=c.weekendForecastPanel(2027);
+  assert.match(panel,/Chef Test/);assert.match(panel,/Date passée · consultation uniquement/);
+  assert.doesNotMatch(panel,/onclick="weekendForecast(?:Save|Request|Respond|Decide)\(/);
+  c.fmpaPlanRequest=async(...args)=>{calls.push(args);return {};};
+  await c.weekendForecastWrite('agai_weekend_save_station',{p_station:'CIS05',p_date:'2027-01-09'});
+  await c.weekendForecastWrite('agai_weekend_respond',{p_id:'past-request',p_accept:true});
+  assert.equal(calls.length,0);
+});
 test('l’interface ne crée aucun piquet ni indemnité',()=>{
-  assert.match(html,/modules\/31-weekend-forecast-js\.js\?v=V202612_0041/);
+  assert.match(html,/modules\/31-weekend-forecast-js\.js\?v=V202612_0042/);
   assert.match(source,/Aucun piquet n’est créé automatiquement/);
   assert.doesNotMatch(source,/PIQUETS\[|saveData\(|INDEMNIT/);
 });
