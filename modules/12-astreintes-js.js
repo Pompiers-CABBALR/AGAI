@@ -466,9 +466,9 @@ function rAstrPlanning(){
     return 'Eq';
   }
   function getRoleKey(u){
-    // Pour Chef de centre et Adjoint, utiliser fonction2 si définie
+    // Les fonctions de commandement gardent leur qualification opérationnelle.
     const f=u.fonction||'';
-    if((f==='Chef de centre'||f==='Adjoint au chef de centre')&&u.fonction2){
+    if(['Chef de centre','Adjoint au chef de centre','Chef de corps','Responsable formation'].includes(f)&&u.fonction2){
       return fonctionToRole(u.fonction2);
     }
     return fonctionToRole(f);
@@ -570,7 +570,7 @@ function rAstrPlanning(){
 
       html+=`<tr${slotStates.every(function(state){return state&&state.kind==='absence';})?' class="astr-personnel-unavailable-row"':''}>`;
       html+=`<td style="padding:3px 8px;border-bottom:0.5px solid #f0f0f0;border-right:1px solid var(--brd);position:sticky;left:0;background:#fff;white-space:nowrap;border-left:3px solid ${eqColor};font-size:11px;font-weight:500;">${gradeAbbr(u.grade)} ${u.nom} ${u.prenom}</td>`;
-      const displayFonction=(u.fonction==='Chef de centre'||u.fonction==='Adjoint au chef de centre')&&u.fonction2?ROLE_LABELS[fonctionToRole(u.fonction2)]||u.fonction2:ROLE_LABELS[roleKey]||roleKey;
+      const displayFonction=['Chef de centre','Adjoint au chef de centre','Chef de corps','Responsable formation'].includes(u.fonction)&&u.fonction2?ROLE_LABELS[fonctionToRole(u.fonction2)]||u.fonction2:ROLE_LABELS[roleKey]||roleKey;
       html+=`<td class="astr-fct-col" title="${escHtml(displayFonction)}" style="padding:3px 3px;border-bottom:0.5px solid #f0f0f0;border-right:1px solid var(--brd);font-size:9px;color:var(--t2);white-space:nowrap;text-align:center;">${displayFonction}</td>`;
 
       for(let s=0;s<nbSlots;s++){
@@ -1021,7 +1021,7 @@ function astrRequestAffectedPiquets(wk,login,slots,granularity){
 // piquet. Tous les agents peuvent conduire le VTU ; un CA doit rester un CA.
 function astrReplacementLevel(user){
   if(!user)return 0;
-  const functionName=(user.fonction2&&(user.fonction==='Chef de centre'||user.fonction==='Adjoint au chef de centre')
+  const functionName=(user.fonction2&&['Chef de centre','Adjoint au chef de centre','Chef de corps','Responsable formation'].includes(user.fonction)
     ?user.fonction2:user.fonction||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
   let level=functionName.includes('tout engin')?4:functionName.includes('agres')?3
     :functionName.includes('chef d')&&functionName.includes('equipe')?2

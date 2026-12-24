@@ -561,6 +561,22 @@ function scheduleEquipeIsolationCleanup(cid,result){
 function syncCaserneContext(){
   const d=CD();
   if(!d){USERS=[];IVS=[];PILP_IVS=[];EQUIPES=[];DISPOS={};PIQUETS={};return;}
+  // Le chef de corps reste un compte global. Une copie virtuelle le rend
+  // sélectionnable dans son espace sans créer une deuxième fiche serveur.
+  d.users=Array.isArray(d.users)?d.users:[];
+  for(let i=d.users.length-1;i>=0;i--){
+    if(d.users[i]&&d.users[i]._isGlobalChefCorps)d.users.splice(i,1);
+  }
+  const chief=CURRENT_CASERNE_ID==='EMAJ'&&typeof getChefCorpsAccount==='function'
+    ?getChefCorpsAccount():null;
+  if(chief&&chief.l){
+    const virtual=Object.assign({},chief,{caserneId:'EMAJ',appRole:'chef_corps',
+      fonction:'Chef de corps',_isGlobalChefCorps:true,
+      rights:Array.isArray(chief.rightsCC)?chief.rightsCC.slice():[]});
+    delete virtual.p;delete virtual.password_hash;delete virtual.passwordHash;
+    const index=d.users.findIndex(function(user){return user&&user.l===chief.l;});
+    if(index>=0)d.users[index]=virtual;else d.users.push(virtual);
+  }
   // Chaque proxy est toujours relié uniquement aux données de la caserne active.
   // Ne jamais recopier le contexte précédent dans une caserne vide.
   const equipeScope=normalizeEquipesForCaserne(CURRENT_CASERNE_ID,d);
