@@ -917,7 +917,7 @@ function _buildDataObject(){
       return;
     }
     data.CASERNE_DATA[cid]={
-      users:(d.users||[]).map(u=>({...u})),
+      users:(d.users||[]).filter(u=>!u._isGlobalChefCorps).map(u=>({...u})),
       ivs:(d.ivs||[]).map(iv=>({...iv})),
       pilpIvs:(d.pilpIvs||[]).map(iv=>({...iv})),
       equipes:(d.equipes||[]).map(e=>({...e})),
@@ -3185,6 +3185,7 @@ function _rcSplitCaserne(cid, d){
   // Users : une ligne par login
   (d.users||[]).forEach(function(u){
     if(!u || !u.l) return;
+    if(u._isGlobalChefCorps)return;
     rows.push({ id:_rcId(cid,'user',u.l), caserne:cid, type:'user',
       data:PERSONNEL_ONLINE_GATE?_rcAccountWithoutCredential(u):u, deleted:!!u._deleted });
   });

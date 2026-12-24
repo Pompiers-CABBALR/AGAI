@@ -31,6 +31,14 @@ function agaiReminderPreset(type){
       ?[{days_before:1,time:'18:00'},{days_before:0,time:'12:00'}]
       :[{days_before:7,time:'18:00'},{days_before:1,time:'18:00'}];
 }
+function agaiReminderDeliveryState(setting,stationState,rule){
+  if(!setting.enabled)return 'Horaires désactivés';
+  if(stationState===null)return 'Horaires actifs · activation par caserne à vérifier';
+  if(!stationState)return 'Envoi bloqué · notifications de la caserne désactivées';
+  if(!rule?.enabled)return 'Envoi bloqué · catégorie désactivée par le superadmin';
+  if(!(rule.role_codes?.length||rule.recipient_ids?.length))return 'Envoi bloqué · aucun destinataire choisi';
+  return 'Rappels programmés · appareils à inscrire';
+}
 function agaiReminderInputRow(type,item){
   return '<div class="agai-reminder-row" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:5px 0">'
     +'<label>J− <input class="fi" type="number" min="0" max="28" step="1" data-reminder-days="'+type+'" value="'+Number(item.days_before)+'" style="width:65px"></label>'
@@ -46,19 +54,29 @@ async function agaiReminderSettingsLoad(targetId,station,types,force){
   if(!force&&target.dataset.reminderKey===key)return;
   target.textContent='Chargement des rappels…';
   try{
-    const rows=await fmpaPlanRequest('agai_notification_reminder_settings?caserne_id=eq.'
-      +encodeURIComponent(station)+'&select=caserne_id,reminder_type,enabled,schedules');
+    const [rows,delivery]=await Promise.all([
+      fmpaPlanRequest('agai_notification_reminder_settings?caserne_id=eq.'
+        +encodeURIComponent(station)+'&select=caserne_id,reminder_type,enabled,schedules'),
+      station==='EMAJ'?null:Promise.all([
+        fmpaPlanRequest('agai_station_options?caserne_id=eq.'+encodeURIComponent(station)
+          +'&select=notifications_enabled'),
+        fmpaPlanRequest('agai_notification_rules?caserne_id=eq.'+encodeURIComponent(station)
+          +'&select=event_type,enabled,role_codes,recipient_ids')
+      ]).catch(function(){return null;})
+    ]);
     if(!CU||!allowed.every(type=>agaiReminderCanManage(station,type)))return;
     target.dataset.reminderKey=key;
     target.innerHTML='<div class="panel" style="margin-top:10px"><div class="panel-title">🔔 Horaires des rappels</div>'
-      +'<p style="font-size:12px;color:var(--t2)">Plusieurs rappels peuvent être prévus avant l’échéance ou la date. J−0 désigne le jour même. Un rappel cesse dès que la saisie ou la validation est faite. Le superadmin doit aussi activer la catégorie pour cette caserne.</p>'
+      +'<p style="font-size:12px;color:var(--t2)">Plusieurs rappels peuvent être prévus avant l’échéance ou la date. J−0 désigne le jour même. Un rappel cesse dès que la saisie ou la validation est faite. Le superadmin doit aussi activer la catégorie pour cette caserne. Chaque agent doit inscrire son appareil dans son profil → Notifications.</p>'
       +allowed.map(type=>{
         const row=(rows||[]).find(item=>item.reminder_type===type)||{};
         const schedules=Array.isArray(row.schedules)&&row.schedules.length
           ?row.schedules:agaiReminderPreset(type);
+        const stationState=delivery?delivery[0]?.[0]?.notifications_enabled===true:null;
+        const rule=delivery?.[1]?.find(function(item){return item.event_type===type;});
         return '<details style="border:1px solid #E2E8F0;border-radius:8px;padding:8px;margin:6px 0">'
           +'<summary><strong>'+escHtml(AGAI_REMINDER_LABELS[type])+'</strong>'
-          +' · '+(row.enabled?'Horaires actifs':'Horaires désactivés')+'</summary>'
+          +' · '+escHtml(agaiReminderDeliveryState(row,stationState,rule))+'</summary>'
           +'<label style="display:block;margin:8px 0"><input type="checkbox" data-reminder-enabled="'+type+'" '+(row.enabled?'checked':'')+'> Utiliser ces horaires</label>'
           +'<div data-reminder-list="'+type+'">'+schedules.map(item=>agaiReminderInputRow(type,item)).join('')+'</div>'
           +'<button type="button" class="btn sm" onclick="agaiReminderAdd(\''+type+'\')">+ Ajouter un rappel</button> '

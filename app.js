@@ -720,6 +720,22 @@ function scheduleEquipeIsolationCleanup(cid,result){
 function syncCaserneContext(){
   const d=CD();
   if(!d){USERS=[];IVS=[];PILP_IVS=[];EQUIPES=[];DISPOS={};PIQUETS={};return;}
+  // Le chef de corps reste un compte global. Une copie virtuelle le rend
+  // sélectionnable dans son espace sans créer une deuxième fiche serveur.
+  d.users=Array.isArray(d.users)?d.users:[];
+  for(let i=d.users.length-1;i>=0;i--){
+    if(d.users[i]&&d.users[i]._isGlobalChefCorps)d.users.splice(i,1);
+  }
+  const chief=CURRENT_CASERNE_ID==='EMAJ'&&typeof getChefCorpsAccount==='function'
+    ?getChefCorpsAccount():null;
+  if(chief&&chief.l){
+    const virtual=Object.assign({},chief,{caserneId:'EMAJ',appRole:'chef_corps',
+      fonction:'Chef de corps',_isGlobalChefCorps:true,
+      rights:Array.isArray(chief.rightsCC)?chief.rightsCC.slice():[]});
+    delete virtual.p;delete virtual.password_hash;delete virtual.passwordHash;
+    const index=d.users.findIndex(function(user){return user&&user.l===chief.l;});
+    if(index>=0)d.users[index]=virtual;else d.users.push(virtual);
+  }
   // Chaque proxy est toujours relié uniquement aux données de la caserne active.
   // Ne jamais recopier le contexte précédent dans une caserne vide.
   const equipeScope=normalizeEquipesForCaserne(CURRENT_CASERNE_ID,d);
@@ -4964,6 +4980,7 @@ async function ccSaveMesInfos(){
     }
     EMAJ_SPECIAL_PROFILE_EDIT=null;
     cM();
+    if(CURRENT_CASERNE_ID==='EMAJ')syncCaserneContext();
     if(CURRENT_CASERNE_ID==='EMAJ')rAdm();
     else if(document.getElementById('global-view')?.style.display!=='none')renderSuperAdmin();
     if(typeof _rcRequestRealtimePull==='function')_rcRequestRealtimePull(100);
@@ -14008,9 +14025,9 @@ function rAstrPlanning(){
     return 'Eq';
   }
   function getRoleKey(u){
-    // Pour Chef de centre et Adjoint, utiliser fonction2 si définie
+    // Les fonctions de commandement gardent leur qualification opérationnelle.
     const f=u.fonction||'';
-    if((f==='Chef de centre'||f==='Adjoint au chef de centre')&&u.fonction2){
+    if(['Chef de centre','Adjoint au chef de centre','Chef de corps','Responsable formation'].includes(f)&&u.fonction2){
       return fonctionToRole(u.fonction2);
     }
     return fonctionToRole(f);
@@ -14112,7 +14129,7 @@ function rAstrPlanning(){
 
       html+=`<tr${slotStates.every(function(state){return state&&state.kind==='absence';})?' class="astr-personnel-unavailable-row"':''}>`;
       html+=`<td style="padding:3px 8px;border-bottom:0.5px solid #f0f0f0;border-right:1px solid var(--brd);position:sticky;left:0;background:#fff;white-space:nowrap;border-left:3px solid ${eqColor};font-size:11px;font-weight:500;">${gradeAbbr(u.grade)} ${u.nom} ${u.prenom}</td>`;
-      const displayFonction=(u.fonction==='Chef de centre'||u.fonction==='Adjoint au chef de centre')&&u.fonction2?ROLE_LABELS[fonctionToRole(u.fonction2)]||u.fonction2:ROLE_LABELS[roleKey]||roleKey;
+      const displayFonction=['Chef de centre','Adjoint au chef de centre','Chef de corps','Responsable formation'].includes(u.fonction)&&u.fonction2?ROLE_LABELS[fonctionToRole(u.fonction2)]||u.fonction2:ROLE_LABELS[roleKey]||roleKey;
       html+=`<td class="astr-fct-col" title="${escHtml(displayFonction)}" style="padding:3px 3px;border-bottom:0.5px solid #f0f0f0;border-right:1px solid var(--brd);font-size:9px;color:var(--t2);white-space:nowrap;text-align:center;">${displayFonction}</td>`;
 
       for(let s=0;s<nbSlots;s++){
@@ -14563,7 +14580,7 @@ function astrRequestAffectedPiquets(wk,login,slots,granularity){
 // piquet. Tous les agents peuvent conduire le VTU ; un CA doit rester un CA.
 function astrReplacementLevel(user){
   if(!user)return 0;
-  const functionName=(user.fonction2&&(user.fonction==='Chef de centre'||user.fonction==='Adjoint au chef de centre')
+  const functionName=(user.fonction2&&['Chef de centre','Adjoint au chef de centre','Chef de corps','Responsable formation'].includes(user.fonction)
     ?user.fonction2:user.fonction||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
   let level=functionName.includes('tout engin')?4:functionName.includes('agres')?3
     :functionName.includes('chef d')&&functionName.includes('equipe')?2
@@ -22237,7 +22254,7 @@ function exportAdminMonthlyExcel(){
 //   2. Si oui → un bandeau invite l'utilisateur à recharger (il garde la main).
 //   3. Le rechargement reste toujours manuel afin de ne jamais interrompre
 //      un départ, une intervention ou une consultation opérationnelle.
-const APP_VERSION='V202612_0042';
+const APP_VERSION='V202612_0043';
 const _VER_CHECK_MS=2*60*1000;      // contrôle toutes les 2 minutes
 let _verNouvelle=null;              // version détectée en ligne
 let _verReloading=false;
@@ -25255,7 +25272,7 @@ function _buildDataObject(){
       return;
     }
     data.CASERNE_DATA[cid]={
-      users:(d.users||[]).map(u=>({...u})),
+      users:(d.users||[]).filter(u=>!u._isGlobalChefCorps).map(u=>({...u})),
       ivs:(d.ivs||[]).map(iv=>({...iv})),
       pilpIvs:(d.pilpIvs||[]).map(iv=>({...iv})),
       equipes:(d.equipes||[]).map(e=>({...e})),
@@ -27523,6 +27540,7 @@ function _rcSplitCaserne(cid, d){
   // Users : une ligne par login
   (d.users||[]).forEach(function(u){
     if(!u || !u.l) return;
+    if(u._isGlobalChefCorps)return;
     rows.push({ id:_rcId(cid,'user',u.l), caserne:cid, type:'user',
       data:PERSONNEL_ONLINE_GATE?_rcAccountWithoutCredential(u):u, deleted:!!u._deleted });
   });
@@ -29514,7 +29532,8 @@ function agentsAvecDispos(wk){
 }
 // Grades chef d’agrès
 const GRADES_CHEF_AGRES=['Caporal-chef','Sergent','Sergent-chef','Adjudant','Adjudant-chef','Lieutenant','Capitaine','Commandant','Lieutenant-colonel','Colonel'];
-function isChefAgresByGrade(u){return GRADES_CHEF_AGRES.includes(u.grade)||u.rights?.includes("Chef d'agrès");}
+function isChefAgresByGrade(u){return !!u&&(GRADES_CHEF_AGRES.includes(u.grade)||u.rights?.includes("Chef d'agrès")
+  ||[u.fonction,u.fonction2].some(function(value){return /^Chef d['’]agrès/.test(value||'');}));}
 // Rendu des indicateurs d'un agent : Dispo (barre), puis Répartition + Occupation des piquets
 function _renderAgentBars(login,pct,pctColor){
   const rep=getPiquetRepartition(login);
@@ -36248,7 +36267,7 @@ let AGAI_NOTIFICATION_SW=null;
 function agaiNotificationWorker(){
   if(AGAI_NOTIFICATION_SW)return AGAI_NOTIFICATION_SW;
   if(typeof navigator==='undefined'||!('serviceWorker' in navigator))return Promise.resolve(null);
-  AGAI_NOTIFICATION_SW=navigator.serviceWorker.register('agai-push-sw.js?v=V202612_0042',{scope:'/AGAI/'})
+  AGAI_NOTIFICATION_SW=navigator.serviceWorker.register('agai-push-sw.js?v=V202612_0043',{scope:'/AGAI/'})
     .catch(function(){return null;});
   return AGAI_NOTIFICATION_SW;
 }
@@ -36528,9 +36547,11 @@ async function agaiNotificationDeviceRefresh(){
   }
   const registration=await agaiNotificationWorker();
   const subscription=registration&&await registration.pushManager.getSubscription();
-  let active=false;
-  if(subscription){try{await agaiNotificationCall('status',{endpoint:subscription.endpoint});active=true;}catch(error){active=false;}}
-  status.textContent=active?'Appareil inscrit. Les alertes arriveront selon vos choix et ceux de la caserne.':'Appareil non inscrit.';
+  let active=false,delivery=null;
+  if(subscription){try{delivery=await agaiNotificationCall('status',{endpoint:subscription.endpoint});active=delivery.active===true;}catch(error){active=false;}}
+  status.textContent=active?'Appareil inscrit. Les envois dépendent des catégories activées et des horaires de la caserne.':'Appareil non inscrit.';
+  if(active&&delivery?.delivery==='accepted')status.textContent+=' Dernier envoi accepté par le service ; vérifiez son affichage sur cet appareil.';
+  else if(active&&/^http-/.test(delivery?.delivery||''))status.textContent+=' Le dernier envoi a échoué. Utilisez « Tester » pour vérifier cet appareil.';
   enable.disabled=active||!registration;
   test.disabled=!active;disable.disabled=!active;
 }
@@ -36565,8 +36586,9 @@ async function agaiNotificationDeviceTest(){
     const subscription=registration&&await registration.pushManager.getSubscription();
     if(!subscription)throw new Error('Inscrivez d’abord cet appareil.');
     await agaiNotificationCall('test',{endpoint:subscription.endpoint});
-    showToast('Notification de test envoyée à cet appareil.','success');
+    showToast('Test accepté par le service. Vérifiez la notification sur cet appareil.','success');
   }catch(error){showToast(error.message||'Test impossible.','warn');}
+  finally{await agaiNotificationDeviceRefresh();}
 }
 async function agaiNotificationsInboxLoad(){
   if(!CU||AGAI_NOTIFICATION_INBOX_LOADING)return;
@@ -36795,6 +36817,14 @@ function agaiReminderPreset(type){
       ?[{days_before:1,time:'18:00'},{days_before:0,time:'12:00'}]
       :[{days_before:7,time:'18:00'},{days_before:1,time:'18:00'}];
 }
+function agaiReminderDeliveryState(setting,stationState,rule){
+  if(!setting.enabled)return 'Horaires désactivés';
+  if(stationState===null)return 'Horaires actifs · activation par caserne à vérifier';
+  if(!stationState)return 'Envoi bloqué · notifications de la caserne désactivées';
+  if(!rule?.enabled)return 'Envoi bloqué · catégorie désactivée par le superadmin';
+  if(!(rule.role_codes?.length||rule.recipient_ids?.length))return 'Envoi bloqué · aucun destinataire choisi';
+  return 'Rappels programmés · appareils à inscrire';
+}
 function agaiReminderInputRow(type,item){
   return '<div class="agai-reminder-row" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:5px 0">'
     +'<label>J− <input class="fi" type="number" min="0" max="28" step="1" data-reminder-days="'+type+'" value="'+Number(item.days_before)+'" style="width:65px"></label>'
@@ -36810,19 +36840,29 @@ async function agaiReminderSettingsLoad(targetId,station,types,force){
   if(!force&&target.dataset.reminderKey===key)return;
   target.textContent='Chargement des rappels…';
   try{
-    const rows=await fmpaPlanRequest('agai_notification_reminder_settings?caserne_id=eq.'
-      +encodeURIComponent(station)+'&select=caserne_id,reminder_type,enabled,schedules');
+    const [rows,delivery]=await Promise.all([
+      fmpaPlanRequest('agai_notification_reminder_settings?caserne_id=eq.'
+        +encodeURIComponent(station)+'&select=caserne_id,reminder_type,enabled,schedules'),
+      station==='EMAJ'?null:Promise.all([
+        fmpaPlanRequest('agai_station_options?caserne_id=eq.'+encodeURIComponent(station)
+          +'&select=notifications_enabled'),
+        fmpaPlanRequest('agai_notification_rules?caserne_id=eq.'+encodeURIComponent(station)
+          +'&select=event_type,enabled,role_codes,recipient_ids')
+      ]).catch(function(){return null;})
+    ]);
     if(!CU||!allowed.every(type=>agaiReminderCanManage(station,type)))return;
     target.dataset.reminderKey=key;
     target.innerHTML='<div class="panel" style="margin-top:10px"><div class="panel-title">🔔 Horaires des rappels</div>'
-      +'<p style="font-size:12px;color:var(--t2)">Plusieurs rappels peuvent être prévus avant l’échéance ou la date. J−0 désigne le jour même. Un rappel cesse dès que la saisie ou la validation est faite. Le superadmin doit aussi activer la catégorie pour cette caserne.</p>'
+      +'<p style="font-size:12px;color:var(--t2)">Plusieurs rappels peuvent être prévus avant l’échéance ou la date. J−0 désigne le jour même. Un rappel cesse dès que la saisie ou la validation est faite. Le superadmin doit aussi activer la catégorie pour cette caserne. Chaque agent doit inscrire son appareil dans son profil → Notifications.</p>'
       +allowed.map(type=>{
         const row=(rows||[]).find(item=>item.reminder_type===type)||{};
         const schedules=Array.isArray(row.schedules)&&row.schedules.length
           ?row.schedules:agaiReminderPreset(type);
+        const stationState=delivery?delivery[0]?.[0]?.notifications_enabled===true:null;
+        const rule=delivery?.[1]?.find(function(item){return item.event_type===type;});
         return '<details style="border:1px solid #E2E8F0;border-radius:8px;padding:8px;margin:6px 0">'
           +'<summary><strong>'+escHtml(AGAI_REMINDER_LABELS[type])+'</strong>'
-          +' · '+(row.enabled?'Horaires actifs':'Horaires désactivés')+'</summary>'
+          +' · '+escHtml(agaiReminderDeliveryState(row,stationState,rule))+'</summary>'
           +'<label style="display:block;margin:8px 0"><input type="checkbox" data-reminder-enabled="'+type+'" '+(row.enabled?'checked':'')+'> Utiliser ces horaires</label>'
           +'<div data-reminder-list="'+type+'">'+schedules.map(item=>agaiReminderInputRow(type,item)).join('')+'</div>'
           +'<button type="button" class="btn sm" onclick="agaiReminderAdd(\''+type+'\')">+ Ajouter un rappel</button> '

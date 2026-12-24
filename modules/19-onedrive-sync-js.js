@@ -354,7 +354,8 @@ function agentsAvecDispos(wk){
 }
 // Grades chef d’agrès
 const GRADES_CHEF_AGRES=['Caporal-chef','Sergent','Sergent-chef','Adjudant','Adjudant-chef','Lieutenant','Capitaine','Commandant','Lieutenant-colonel','Colonel'];
-function isChefAgresByGrade(u){return GRADES_CHEF_AGRES.includes(u.grade)||u.rights?.includes("Chef d'agrès");}
+function isChefAgresByGrade(u){return !!u&&(GRADES_CHEF_AGRES.includes(u.grade)||u.rights?.includes("Chef d'agrès")
+  ||[u.fonction,u.fonction2].some(function(value){return /^Chef d['’]agrès/.test(value||'');}));}
 // Rendu des indicateurs d'un agent : Dispo (barre), puis Répartition + Occupation des piquets
 function _renderAgentBars(login,pct,pctColor){
   const rep=getPiquetRepartition(login);

@@ -44,7 +44,7 @@ let AGAI_NOTIFICATION_SW=null;
 function agaiNotificationWorker(){
   if(AGAI_NOTIFICATION_SW)return AGAI_NOTIFICATION_SW;
   if(typeof navigator==='undefined'||!('serviceWorker' in navigator))return Promise.resolve(null);
-  AGAI_NOTIFICATION_SW=navigator.serviceWorker.register('agai-push-sw.js?v=V202612_0042',{scope:'/AGAI/'})
+  AGAI_NOTIFICATION_SW=navigator.serviceWorker.register('agai-push-sw.js?v=V202612_0043',{scope:'/AGAI/'})
     .catch(function(){return null;});
   return AGAI_NOTIFICATION_SW;
 }
@@ -324,9 +324,11 @@ async function agaiNotificationDeviceRefresh(){
   }
   const registration=await agaiNotificationWorker();
   const subscription=registration&&await registration.pushManager.getSubscription();
-  let active=false;
-  if(subscription){try{await agaiNotificationCall('status',{endpoint:subscription.endpoint});active=true;}catch(error){active=false;}}
-  status.textContent=active?'Appareil inscrit. Les alertes arriveront selon vos choix et ceux de la caserne.':'Appareil non inscrit.';
+  let active=false,delivery=null;
+  if(subscription){try{delivery=await agaiNotificationCall('status',{endpoint:subscription.endpoint});active=delivery.active===true;}catch(error){active=false;}}
+  status.textContent=active?'Appareil inscrit. Les envois dépendent des catégories activées et des horaires de la caserne.':'Appareil non inscrit.';
+  if(active&&delivery?.delivery==='accepted')status.textContent+=' Dernier envoi accepté par le service ; vérifiez son affichage sur cet appareil.';
+  else if(active&&/^http-/.test(delivery?.delivery||''))status.textContent+=' Le dernier envoi a échoué. Utilisez « Tester » pour vérifier cet appareil.';
   enable.disabled=active||!registration;
   test.disabled=!active;disable.disabled=!active;
 }
@@ -361,8 +363,9 @@ async function agaiNotificationDeviceTest(){
     const subscription=registration&&await registration.pushManager.getSubscription();
     if(!subscription)throw new Error('Inscrivez d’abord cet appareil.');
     await agaiNotificationCall('test',{endpoint:subscription.endpoint});
-    showToast('Notification de test envoyée à cet appareil.','success');
+    showToast('Test accepté par le service. Vérifiez la notification sur cet appareil.','success');
   }catch(error){showToast(error.message||'Test impossible.','warn');}
+  finally{await agaiNotificationDeviceRefresh();}
 }
 async function agaiNotificationsInboxLoad(){
   if(!CU||AGAI_NOTIFICATION_INBOX_LOADING)return;

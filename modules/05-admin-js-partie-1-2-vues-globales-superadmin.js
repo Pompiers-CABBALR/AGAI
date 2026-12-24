@@ -2056,6 +2056,7 @@ async function ccSaveMesInfos(){
     }
     EMAJ_SPECIAL_PROFILE_EDIT=null;
     cM();
+    if(CURRENT_CASERNE_ID==='EMAJ')syncCaserneContext();
     if(CURRENT_CASERNE_ID==='EMAJ')rAdm();
     else if(document.getElementById('global-view')?.style.display!=='none')renderSuperAdmin();
     if(typeof _rcRequestRealtimePull==='function')_rcRequestRealtimePull(100);

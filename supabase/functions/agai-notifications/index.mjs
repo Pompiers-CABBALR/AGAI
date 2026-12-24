@@ -475,7 +475,8 @@ async function handleUser(req,input) {
       user_id:'eq.'+actor.user_id,limit:'1'
     }));
     if (!own?.[0]) return reply({error:'Appareil non inscrit'},404);
-    if (input.action==='status') return reply({active:true,delivery:own[0].last_delivery_status});
+    if (input.action==='status') return reply({active:true,delivery:own[0].last_delivery_status,
+      deliveryAt:own[0].last_delivery_at});
     if (input.action==='unsubscribe') {
       await database(query('agai_notification_subscriptions',{endpoint:'eq.'+input.endpoint,user_id:'eq.'+actor.user_id}),{method:'DELETE'});
       return reply({active:false});
@@ -485,8 +486,22 @@ async function handleUser(req,input) {
     await database(query('agai_notification_subscriptions',{endpoint:'eq.'+input.endpoint,user_id:'eq.'+actor.user_id}),{
       method:'PATCH',body:JSON.stringify({test_requested_at:new Date().toISOString()})
     });
-    const status = await sendEmptyPush(input.endpoint,await vapidKeys());
-    return reply({sent:status===201||status===202,status},status===201||status===202?200:502);
+    let status;
+    try { status=await sendEmptyPush(input.endpoint,await vapidKeys()); }
+    catch { status=0; }
+    const accepted=status===201||status===202;
+    await database(query('agai_notification_subscriptions',{
+      endpoint:'eq.'+input.endpoint,user_id:'eq.'+actor.user_id
+    }),{method:'PATCH',body:JSON.stringify({
+      last_delivery_at:new Date().toISOString(),
+      last_delivery_status:accepted?'accepted':'http-'+status
+    })});
+    if(status===404||status===410)await database(query('agai_notification_subscriptions',{
+      endpoint:'eq.'+input.endpoint,user_id:'eq.'+actor.user_id
+    }),{method:'DELETE'});
+    return reply({sent:accepted,status,...(accepted?{}:{error:status
+      ?'Test refusé par le service de notification (HTTP '+status+').'
+      :'Service de notification injoignable.'})},accepted?200:502);
   }
   if (input.action==='subscribe') {
     const sub=input.subscription, endpoint=sub?.endpoint;
