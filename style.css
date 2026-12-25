@@ -1471,6 +1471,8 @@ button.annual-duty-row:hover,button.annual-duty-row:focus-visible{background:#ef
 .acc-notifications-chevron{margin-left:auto;font-size:20px;transition:transform .15s}
 .acc-notifications-toggle[aria-expanded="true"] .acc-notifications-chevron{transform:rotate(180deg)}
 .acc-notifications-toggle:disabled .acc-notifications-chevron{visibility:hidden}
+.acc-notifications-activation{margin-top:8px;padding-top:8px;border-top:1px solid #e2e8f0}
+.acc-notifications-activated{color:#166534}
 .agai-notification-item{margin-top:9px;padding:10px;border:1px solid #e2e8f0;border-radius:8px;background:#f8fafc;overflow-wrap:anywhere}
 .agai-notification-unread{border-left:4px solid #2563eb;background:#eff6ff}
 .agai-notification-title{font-size:13px;font-weight:700}
