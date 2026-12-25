@@ -1,5 +1,8 @@
 // Notifications opérationnelles AGAI. Les alertes ne sont envoyées que si la
 // caserne, la catégorie, le destinataire et son appareil y consentent.
+import { createECDH, randomBytes } from 'node:crypto';
+import { Buffer } from 'node:buffer';
+import ece from './vendor/http-ece.mjs';
 const ORIGIN = 'https://pompiers-cabbalr.github.io';
 const PROJECT_URL = Deno.env.get('SUPABASE_URL') || '';
 const PUBLISHABLE = Deno.env.get('SUPABASE_ANON_KEY') || '';
@@ -95,7 +98,22 @@ async function vapidKeys() {
   if (!found?.[0]) throw new Error('vapid_unavailable');
   return found[0];
 }
-async function sendEmptyPush(endpoint, keys) {
+function notificationPushPayload(type,eventId) {
+  const safeType=EVENT_TYPES.has(type)||type==='device_test'?type:'generic';
+  return JSON.stringify({v:1,type:safeType,...(Number.isSafeInteger(eventId)&&eventId>0?{eventId}:{})});
+}
+async function sendPush(subscription, keys, type, eventId) {
+  const endpoint=subscription.endpoint;
+  if(!endpointAllowed(endpoint))throw new Error('push_endpoint_invalid');
+  if(Buffer.from(subscription.p256dh||'','base64url').length!==65
+    ||Buffer.from(subscription.auth_secret||'','base64url').length!==16)
+    throw new Error('push_subscription_invalid');
+  const ephemeral=createECDH('prime256v1');
+  ephemeral.generateKeys();
+  const ciphertext=ece.encrypt(Buffer.from(notificationPushPayload(type,eventId),'utf8'),{
+    version:'aes128gcm',dh:subscription.p256dh,authSecret:subscription.auth_secret,
+    privateKey:ephemeral,salt:randomBytes(16).toString('base64url')
+  });
   const header = b64url(encoder.encode(JSON.stringify({typ:'JWT',alg:'ES256'})));
   const payload = b64url(encoder.encode(JSON.stringify({
     aud:new URL(endpoint).origin, exp:Math.floor(Date.now()/1000)+3600, sub:ORIGIN
@@ -107,8 +125,9 @@ async function sendEmptyPush(endpoint, keys) {
     {name:'ECDSA',hash:'SHA-256'},key,encoder.encode(input)));
   const response = await fetch(endpoint,{method:'POST',headers:{
     TTL:'300',Urgency:'normal',
+    'Content-Encoding':'aes128gcm','Content-Type':'application/octet-stream',
     Authorization:'vapid t='+input+'.'+b64url(signature)+', k='+keys.public_key
-  }});
+  },body:new Uint8Array(ciphertext)});
   return response.status;
 }
 function currentPersonnelStatus(user, date = new Date()) {
@@ -388,7 +407,7 @@ async function dispatch(event) {
     method:'POST',headers:{Prefer:'resolution=ignore-duplicates'},body:JSON.stringify(newInbox)
   });
   const subscriptions=chosen.size?await database(query('agai_notification_subscriptions',{
-    select:'endpoint,user_id',user_id:'in.('+Array.from(chosen).join(',')+')'
+    select:'endpoint,user_id,p256dh,auth_secret',user_id:'in.('+Array.from(chosen).join(',')+')'
   })):[];
   const targets = (subscriptions||[]).filter(row => chosen.has(row.user_id) && endpointAllowed(row.endpoint));
   if (!targets.length) return {done:true,recipients:chosen.size,devices:0};
@@ -401,7 +420,7 @@ async function dispatch(event) {
   const keys = await vapidKeys();
   const results = await Promise.all(pending.map(async row => {
     let status;
-    try { status = await sendEmptyPush(row.endpoint,keys); }
+    try { status = await sendPush(row,keys,event.event_type,event.id); }
     catch { status = 0; }
     const outcome = status===201 || status===202 ? 'accepted' : 'http-'+status;
     await database('agai_notification_deliveries?on_conflict=event_id,endpoint', {
@@ -471,7 +490,7 @@ async function handleUser(req,input) {
   if (input.action==='status' || input.action==='unsubscribe' || input.action==='test') {
     if (!endpointAllowed(input.endpoint)) return reply({error:'Abonnement invalide'},400);
     const own = await database(query('agai_notification_subscriptions',{
-      select:'endpoint,test_requested_at,last_delivery_status,last_delivery_at',endpoint:'eq.'+input.endpoint,
+      select:'endpoint,p256dh,auth_secret,test_requested_at,last_delivery_status,last_delivery_at',endpoint:'eq.'+input.endpoint,
       user_id:'eq.'+actor.user_id,limit:'1'
     }));
     if (!own?.[0]) return reply({error:'Appareil non inscrit'},404);
@@ -487,7 +506,7 @@ async function handleUser(req,input) {
       method:'PATCH',body:JSON.stringify({test_requested_at:new Date().toISOString()})
     });
     let status;
-    try { status=await sendEmptyPush(input.endpoint,await vapidKeys()); }
+    try { status=await sendPush(own[0],await vapidKeys(),'device_test'); }
     catch { status=0; }
     const accepted=status===201||status===202;
     await database(query('agai_notification_subscriptions',{
@@ -620,4 +639,5 @@ if (typeof Deno!=='undefined') Deno.serve(async req => {
 
 export {endpointAllowed,currentPersonnelStatus,currentAccessStatus,crewLogins,rolesFor,
   recipientAllowed,preferenceAllows,reminderParisClock,reminderDateShift,
-  reminderDue,reminderWeekStarts,reminderDeadline,scanReminders,reminderCurrent};
+  reminderDue,reminderWeekStarts,reminderDeadline,scanReminders,reminderCurrent,
+  notificationPushPayload,sendPush};

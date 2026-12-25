@@ -2,7 +2,7 @@ const test=require('node:test');
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const path=require('node:path');
-const {webcrypto}=require('node:crypto');
+const {webcrypto,createECDH,randomBytes}=require('node:crypto');
 test('les tests Apple et Google enregistrent le résultat sans annoncer une réception prouvée',async()=>{
   const previousFetch=globalThis.fetch,previousDeno=globalThis.Deno;
   let handler,current,attempts=0;
@@ -10,12 +10,18 @@ test('les tests Apple et Google enregistrent le résultat sans annoncer une réc
   const keys=await webcrypto.subtle.generateKey({name:'ECDSA',namedCurve:'P-256'},true,['sign','verify']);
   const vapid={public_key:Buffer.from(await webcrypto.subtle.exportKey('raw',keys.publicKey)).toString('base64url'),
     private_jwk:await webcrypto.subtle.exportKey('jwk',keys.privateKey)};
+  const device=createECDH('prime256v1');device.generateKeys();
+  const auth=randomBytes(16).toString('base64url');
+  const ece=(await import('../supabase/functions/agai-notifications/vendor/http-ece.mjs')).default;
   globalThis.Deno={env:{get:k=>({SUPABASE_URL:'https://fixture.invalid',SUPABASE_ANON_KEY:'fixture-public',SUPABASE_SERVICE_ROLE_KEY:'fixture-service'})[k]||''},serve:fn=>{handler=fn;}};
   globalThis.fetch=async(url,init={})=>{
     const u=new URL(url),method=init.method||'GET';
     if(u.hostname!=='fixture.invalid'){
       assert.equal(url,current.endpoint);attempts++;
       assert.match(init.headers.Authorization,/^vapid t=/);
+      assert.equal(init.headers['Content-Encoding'],'aes128gcm');
+      assert.deepEqual(JSON.parse(ece.decrypt(Buffer.from(init.body),{
+        version:'aes128gcm',privateKey:device,authSecret:auth}).toString()),{v:1,type:'device_test'});
       if(current.http===0)throw Error('Network fixture');
       return new Response(null,{status:current.http});
     }
@@ -36,6 +42,7 @@ test('les tests Apple et Google enregistrent le résultat sans annoncer une réc
     for(const provider of ['https://web.push.apple.com','https://fcm.googleapis.com']){
       for(const status of [201,202,403,410,0]){
         current={endpoint:provider+'/push/fixture-123456789012345678901234567890',http:status,
+          p256dh:device.getPublicKey().toString('base64url'),auth_secret:auth,
           test_requested_at:null,last_delivery_status:null};
         const response=await handler(new Request('https://fixture.invalid/functions/v1/agai-notifications',{
           method:'POST',headers:{Authorization:'Bearer fixture-session','Content-Type':'application/json'},

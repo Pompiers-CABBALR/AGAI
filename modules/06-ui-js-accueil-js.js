@@ -76,6 +76,8 @@ function rAccueil(){
   try{rAccueilAstreinte();}catch(e){}
   try{rAccueilAstreinteActions();}catch(e){console.warn('[AGAI] Demandes d’astreinte indisponibles',e);}
   try{rAccueilDispoNotices();}catch(e){console.warn('[AGAI] Avis de disponibilité indisponibles',e);}
+  try{if(typeof agaiNotificationsHomeLoad==='function')agaiNotificationsHomeLoad();}
+  catch(e){console.warn('[AGAI] Notifications indisponibles',e);}
   try{rAccueilRapports();}catch(e){console.warn('[AGAI] Rappels de rapports indisponibles',e);}
   try{if(typeof renderHomeAdminReportBanner==='function')renderHomeAdminReportBanner();}
   catch(e){console.warn('[AGAI] Suivi des rapports indisponible',e);}

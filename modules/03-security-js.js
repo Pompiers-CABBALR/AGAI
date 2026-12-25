@@ -51,6 +51,8 @@ function _agaiAuthAccessToken(){
   return String(session.access_token);
 }
 function _agaiStoreAuthSession(session){
+  if((!session||session._agai_link_login!==_agaiAuthSession?._agai_link_login)
+    &&typeof agaiNotificationsSessionReset==='function')agaiNotificationsSessionReset();
   _agaiAuthSession=session&&session.access_token?session:null;
   if(!_agaiAuthSession)_agaiAuthRefreshFailureCount=0;
   try{
