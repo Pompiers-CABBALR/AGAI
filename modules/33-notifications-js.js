@@ -46,7 +46,7 @@ let AGAI_NOTIFICATION_SW=null;
 function agaiNotificationWorker(){
   if(AGAI_NOTIFICATION_SW)return AGAI_NOTIFICATION_SW;
   if(typeof navigator==='undefined'||!('serviceWorker' in navigator))return Promise.resolve(null);
-  AGAI_NOTIFICATION_SW=navigator.serviceWorker.register('agai-push-sw.js?v=V202612_0046',{scope:'/AGAI/'})
+  AGAI_NOTIFICATION_SW=navigator.serviceWorker.register('agai-push-sw.js?v=V202612_0048',{scope:'/AGAI/'})
     .catch(function(){return null;});
   return AGAI_NOTIFICATION_SW;
 }
@@ -59,7 +59,10 @@ async function agaiNotificationCall(action,data){
     body:JSON.stringify(Object.assign({action:action},data||{})),cache:'no-store'
   },15000);
   const result=await response.json().catch(function(){return {};});
-  if(!response.ok)throw new Error(result.error||'Service de notification indisponible (HTTP '+response.status+').');
+  if(!response.ok){
+    const error=new Error(result.error||'Service de notification indisponible (HTTP '+response.status+').');
+    error.status=response.status;throw error;
+  }
   return result;
 }
 function agaiNotificationLabel(type){
@@ -247,7 +250,8 @@ function agaiNotificationsCopyRoles(){
     });
 }
 function agaiNotificationSupported(){return 'serviceWorker' in navigator&&'PushManager' in window&&'Notification' in window;}
-function agaiNotificationIOSBrowser(){return /iPhone|iPad|iPod/.test(navigator.userAgent)
+function agaiNotificationIOSBrowser(){return (/iPhone|iPad|iPod/.test(navigator.userAgent)
+  ||navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1)
   &&!(navigator.standalone||window.matchMedia('(display-mode: standalone)').matches);}
 function agaiNotificationKeyBytes(value){
   const padded=value.replace(/-/g,'+').replace(/_/g,'/');
@@ -306,50 +310,120 @@ async function agaiNotificationProfileSave(){
     showToast('Préférences de notification enregistrées pour tous vos appareils.','success');
   }catch(error){showToast(error.message||'Choix non enregistré.','warn');}
 }
-async function agaiNotificationDeviceRefresh(){
+async function agaiNotificationsDeviceCheck(force=false){
+  const state=agaiNotificationsState();if(!state)return;
+  const device=state.device;
+  if(device.checking)return device.checking;
+  if(device.checked&&!force)return;
+  device.status='checking';
+  device.checking=(async function(){
+    if(agaiNotificationIOSBrowser()){device.status='install';return;}
+    if(!agaiNotificationSupported()){device.status='unsupported';return;}
+    if(Notification.permission==='denied'){device.status='blocked';return;}
+    if(Notification.permission!=='granted'){device.status='inactive';return;}
+    const registration=await agaiNotificationWorker();
+    if(!agaiNotificationsCurrent(state))return;
+    if(!registration){device.status='unavailable';return;}
+    const subscription=await registration.pushManager.getSubscription();
+    if(!agaiNotificationsCurrent(state))return;
+    if(!subscription){device.status='inactive';return;}
+    try{
+      const delivery=await agaiNotificationCall('status',{endpoint:subscription.endpoint});
+      if(!agaiNotificationsCurrent(state))return;
+      device.status=delivery.active===true?'active':'inactive';device.delivery=delivery;
+    }catch(error){
+      if(!agaiNotificationsCurrent(state))return;
+      device.status=error.status===404?'inactive':'unavailable';
+    }
+  })().catch(function(){if(agaiNotificationsCurrent(state))device.status='unavailable';})
+    .finally(function(){device.checked=true;device.checking=null;if(agaiNotificationsCurrent(state))agaiNotificationsRender();});
+  agaiNotificationsRender();return device.checking;
+}
+function agaiNotificationsActivationHtml(state){
+  const device=state.device;if(device.dismissed)return '';
+  if(device.status==='active')return device.justActivated?'<p class="agai-notification-status acc-notifications-activated" role="status">✓ Notifications activées sur cet appareil.</p>':'';
+  if(!device.checked||device.status==='checking')return '<p class="agai-notification-status" role="status">Vérification de l’activation des notifications…</p>';
+  const messages={
+    inactive:'Recevez les alertes et rappels autorisés sur cet appareil.',
+    install:'Sur iPhone ou iPad : Partager → Ajouter à l’écran d’accueil, puis ouvrez AGAI depuis son icône pour activer les notifications.',
+    blocked:'Notifications bloquées sur cet appareil. Autorisez AGAI dans les réglages des notifications du système ou du navigateur, puis vérifiez l’activation.',
+    unsupported:'Les notifications ne sont pas disponibles dans ce navigateur. Utilisez un navigateur compatible à jour.',
+    unavailable:'Impossible de vérifier l’activation des notifications pour le moment.'
+  };
+  const retry=device.status==='blocked'||device.status==='unavailable';
+  return '<div class="acc-notifications-activation"><p class="agai-notification-status">'+escHtml(messages[device.status]||messages.unavailable)+'</p>'
+    +'<div class="agai-notification-actions">'
+    +(device.status==='inactive'?'<button type="button" class="btn pr sm" id="agai-notif-home-enable" '+(device.busy?'disabled ':'')
+      +'onclick="agaiNotificationDeviceEnable()">'+(device.busy?'Activation…':'Activer les notifications')+'</button>':'')
+    +(retry?'<button type="button" class="btn sm" onclick="agaiNotificationsDeviceCheck(true)">Vérifier l’activation</button>':'')
+    +'<button type="button" class="btn sm" '+(device.busy?'disabled ':'')+'onclick="agaiNotificationsActivationLater()">Plus tard</button></div>'
+    +(device.message?'<p class="agai-notification-status" role="status">'+escHtml(device.message)+'</p>':'')+'</div>';
+}
+function agaiNotificationsActivationLater(){
+  const state=agaiNotificationsState();if(!state||state.device.busy)return;
+  state.device.dismissed=true;agaiNotificationsRender();
+}
+async function agaiNotificationDeviceRefresh(force=true){
+  const state=agaiNotificationsState();if(!state)return;
+  await agaiNotificationsDeviceCheck(force);
+  if(!agaiNotificationsCurrent(state))return;
   const status=document.getElementById('agai-notif-device-status');
   const enable=document.getElementById('agai-notif-enable-device');
   const test=document.getElementById('agai-notif-test-device');
   const disable=document.getElementById('agai-notif-disable-device');
   if(!status||!enable||!test||!disable)return;
-  if(!agaiNotificationSupported()){
-    status.textContent='Ce navigateur ne prend pas en charge les notifications Web Push.';
-    enable.disabled=true;test.disabled=true;disable.disabled=true;return;
-  }
-  if(agaiNotificationIOSBrowser()){
-    status.textContent='Sur iPhone : ajoutez AGAI à l’écran d’accueil, puis ouvrez son icône.';
-    enable.disabled=true;test.disabled=true;disable.disabled=true;return;
-  }
-  if(Notification.permission==='denied'){
-    status.textContent='Notifications bloquées dans les réglages du système ou du navigateur.';
-    enable.disabled=true;test.disabled=true;disable.disabled=true;return;
-  }
-  const registration=await agaiNotificationWorker();
-  const subscription=registration&&await registration.pushManager.getSubscription();
-  let active=false,delivery=null;
-  if(subscription){try{delivery=await agaiNotificationCall('status',{endpoint:subscription.endpoint});active=delivery.active===true;}catch(error){active=false;}}
-  status.textContent=active?'Appareil inscrit. Les envois dépendent des catégories activées et des horaires de la caserne.':'Appareil non inscrit.';
+  const device=state.device,active=device.status==='active',delivery=device.delivery;
+  const messages={install:'Sur iPhone ou iPad : ajoutez AGAI à l’écran d’accueil, puis ouvrez son icône.',
+    unsupported:'Ce navigateur ne prend pas en charge les notifications Web Push.',
+    blocked:'Notifications bloquées dans les réglages du système ou du navigateur.',
+    unavailable:'Vérification indisponible. Réessayez dans quelques instants.',inactive:'Appareil non inscrit.'};
+  status.textContent=active?'Appareil inscrit. Les envois dépendent des catégories activées et des horaires de la caserne.':messages[device.status]||'Vérification…';
   if(active&&delivery?.delivery==='accepted')status.textContent+=' Dernier envoi accepté par le service ; vérifiez son affichage sur cet appareil.';
   else if(active&&/^http-/.test(delivery?.delivery||''))status.textContent+=' Le dernier envoi a échoué. Utilisez « Tester » pour vérifier cet appareil.';
-  enable.disabled=active||!registration;
-  test.disabled=!active;disable.disabled=!active;
+  enable.disabled=device.busy||device.status!=='inactive';
+  test.disabled=device.busy||!active;disable.disabled=device.busy||!active;
 }
 async function agaiNotificationDeviceEnable(){
-  if(!agaiNotificationSupported()||agaiNotificationIOSBrowser())return;
-  const permission=await Notification.requestPermission();
-  if(permission!=='granted'){showToast('Autorisation des notifications refusée.','warn');return;}
+  const state=agaiNotificationsState();if(!state)return;
+  const device=state.device;
+  if(device.busy||device.checking||!agaiNotificationSupported()||agaiNotificationIOSBrowser())return;
+  if(Notification.permission==='denied'){await agaiNotificationsDeviceCheck(true);return;}
+  device.busy=true;device.dismissed=false;device.message='';agaiNotificationsRender();
   try{
+    // L'autorisation est demandée dans le geste du bouton, avant tout appel réseau.
+    const permission=Notification.permission==='granted'?'granted':await Notification.requestPermission();
+    if(!agaiNotificationsCurrent(state))return;
+    if(permission!=='granted'){
+      device.status=permission==='denied'?'blocked':'inactive';
+      device.message='L’activation n’a pas été autorisée. Vous pourrez réessayer ultérieurement.';return;
+    }
     const registration=await agaiNotificationWorker();
+    if(!agaiNotificationsCurrent(state))return;
     if(!registration)throw new Error('Service de notification non installé.');
     const key=await agaiNotificationCall('key');
+    if(!agaiNotificationsCurrent(state))return;
     let subscription=await registration.pushManager.getSubscription();
+    if(!agaiNotificationsCurrent(state))return;
     if(!subscription)subscription=await registration.pushManager.subscribe({
       userVisibleOnly:true,applicationServerKey:agaiNotificationKeyBytes(key.publicKey)
     });
+    if(!agaiNotificationsCurrent(state))return;
     await agaiNotificationCall('subscribe',{subscription:subscription.toJSON()});
-    await agaiNotificationDeviceRefresh();
-    showToast('Cet appareil est inscrit aux notifications.','success');
-  }catch(error){showToast(error.message||'Activation impossible.','warn');}
+    if(!agaiNotificationsCurrent(state))return;
+    const delivery=await agaiNotificationCall('status',{endpoint:subscription.endpoint});
+    if(!agaiNotificationsCurrent(state))return;
+    if(delivery.active!==true)throw new Error('Activation non confirmée.');
+    device.status='active';device.delivery=delivery;device.checked=true;device.justActivated=true;
+    showToast('Notifications activées sur cet appareil.','success');
+  }catch(error){
+    if(agaiNotificationsCurrent(state)){
+      device.status='inactive';device.message='Activation non confirmée. Réessayez dans quelques instants.';
+      showToast(error.message||'Activation impossible.','warn');
+    }
+  }finally{
+    device.busy=false;device.checked=true;
+    if(agaiNotificationsCurrent(state)){agaiNotificationsRender();await agaiNotificationDeviceRefresh(false);}
+  }
 }
 async function agaiNotificationDeviceDisable(){
   try{
@@ -386,7 +460,8 @@ function agaiNotificationsState(){
   if(!CU){if(AGAI_NOTIFICATION_INBOX)agaiNotificationsSessionReset();return null;}
   if(!AGAI_NOTIFICATION_INBOX||AGAI_NOTIFICATION_INBOX.owner!==CU||AGAI_NOTIFICATION_INBOX.login!==CU.l){
     agaiNotificationsSessionReset();
-    AGAI_NOTIFICATION_INBOX={owner:CU,login:CU.l,rows:[],loaded:false,attemptAt:0,loading:null,error:'',marking:new Set()};
+    AGAI_NOTIFICATION_INBOX={owner:CU,login:CU.l,rows:[],loaded:false,attemptAt:0,loading:null,error:'',marking:new Set(),homeExpanded:false,
+      device:{checked:false,checking:null,status:'unknown',busy:false,dismissed:false,justActivated:false,message:'',delivery:null}};
   }
   return AGAI_NOTIFICATION_INBOX;
 }
@@ -412,19 +487,27 @@ function agaiNotificationRowHtml(row,state){
 }
 function agaiNotificationsRender(){
   const state=agaiNotificationsState();if(!state)return;
-  const rows=agaiNotificationRows(state),unread=rows.filter(function(row){return !row.read_at;}).length;
+  const rows=agaiNotificationRows(state),unreadRows=rows.filter(function(row){return !row.read_at;}),unread=unreadRows.length;
   const badge=document.getElementById('agai-notifications-count');
   if(badge){badge.textContent=String(unread);badge.hidden=!unread;}
   const status=state.error?'Actualisation indisponible. Réessayez dans quelques instants.'
     :!state.loaded?'Chargement des notifications…':!rows.length?'Aucune notification reçue.':'';
   const home=document.getElementById('acc-notifications');
   if(home){
+    if(state.loaded&&!unread&&!state.error)state.homeExpanded=false;
     home.hidden=false;
-    home.innerHTML='<div class="acc-notifications-heading"><h2 id="acc-notifications-title">🔔 Mes notifications'
-      +(unread?'<span class="acc-notifications-unread">'+unread+' non lue'+(unread>1?'s':'')+'</span>':'')+'</h2>'
-      +'<button type="button" class="btn sm" onclick="agaiNotificationsOpen()">Voir toutes</button></div>'
-      +rows.slice(0,3).map(function(row){return agaiNotificationRowHtml(row,state);}).join('')
-      +'<p class="agai-notification-status" role="status">'+escHtml(status)+'</p>'
+    home.innerHTML='<div class="acc-notifications-heading"><h2 id="acc-notifications-title">'
+      +'<button type="button" id="acc-notifications-toggle" class="acc-notifications-toggle" aria-controls="acc-notifications-list"'
+      +' aria-expanded="'+state.homeExpanded+'" '+(state.loaded&&!unread&&!state.error?'disabled ':'')
+      +'onclick="agaiNotificationsToggleHome()"><span>🔔 Notifications</span>'
+      +'<span class="acc-notifications-unread'+(!unread?' acc-notifications-empty':'')+'" aria-label="'+unread+' notification'+(unread>1?'s':'')+' non lue'+(unread>1?'s':'')+'">'+unread+'</span>'
+      +'<span class="acc-notifications-chevron" aria-hidden="true">⌄</span></button></h2>'
+      +'<button type="button" class="btn sm" onclick="agaiNotificationsOpen()">Historique</button></div>'
+      +'<div id="acc-notifications-list"'+(state.homeExpanded?'':' hidden')+'>'
+      +unreadRows.slice(0,3).map(function(row){return agaiNotificationRowHtml(row,state);}).join('')
+      +(unread>3?'<p class="agai-notification-status">3 affichées sur '+unread+' non lues. Retrouvez les autres dans l’historique.</p>':'')+'</div>'
+      +'<p class="agai-notification-status" role="status">'+escHtml(state.error||!state.loaded?status:!unread?'Aucune notification non lue.':'')+'</p>'
+      +agaiNotificationsActivationHtml(state)
       +(state.error?'<button type="button" class="btn sm" onclick="agaiNotificationsInboxLoad()">Réessayer</button>':'');
   }
   const target=document.getElementById('agai-notifications-inbox');
@@ -432,6 +515,19 @@ function agaiNotificationsRender(){
     +'onclick="agaiNotificationsMarkRead()">Tout marquer comme lu</button>':'')
     +rows.map(function(row){return agaiNotificationRowHtml(row,state);}).join('')
     +'<p class="agai-notification-status" role="status">'+escHtml(status)+'</p>';
+}
+function agaiNotificationsToggleHome(){
+  const state=agaiNotificationsState();if(!state)return;
+  state.homeExpanded=!state.homeExpanded;agaiNotificationsRender();
+  document.getElementById('acc-notifications-toggle')?.focus();
+}
+function agaiNotificationsSyncDeviceBadge(state){
+  const unread=state.rows.filter(function(row){return !row.read_at;}).length;
+  // L'inscription du worker est facultative et ne doit pas retenir la boîte.
+  agaiNotificationWorker().then(function(registration){
+    if(agaiNotificationsCurrent(state)&&registration?.active)
+      registration.active.postMessage({type:'AGAI_NOTIFICATION_COUNT',count:unread});
+  }).catch(function(){});
 }
 async function agaiNotificationsInboxLoad(force=true){
   const state=agaiNotificationsState();if(!state)return;
@@ -446,12 +542,7 @@ async function agaiNotificationsInboxLoad(force=true){
         return row&&Number.isSafeInteger(row.event_id)&&row.event_id>0;
       });
       state.loaded=true;agaiNotificationsRender();
-      const unread=state.rows.filter(function(row){return !row.read_at;}).length;
-      // L'inscription du worker est facultative et ne doit pas retenir la boîte.
-      agaiNotificationWorker().then(function(registration){
-        if(agaiNotificationsCurrent(state)&&registration?.active)
-          registration.active.postMessage({type:'AGAI_NOTIFICATION_COUNT',count:unread});
-      }).catch(function(){});
+      agaiNotificationsSyncDeviceBadge(state);
     }catch(error){if(agaiNotificationsCurrent(state)){state.error='unavailable';agaiNotificationsRender();}}
     finally{state.loading=null;}
   })();
@@ -461,6 +552,7 @@ async function agaiNotificationsInboxLoad(force=true){
 function agaiNotificationsHomeLoad(){
   const state=agaiNotificationsState();if(!state)return;
   agaiNotificationsRender();
+  if(!state.device.checked&&!state.device.checking)agaiNotificationsDeviceCheck();
   // La boîte de l'accueil partage la requête et le rafraîchissement existants.
   if(!state.loaded)agaiNotificationsInboxLoad(false);
   if(AGAI_NOTIFICATION_OPEN_PENDING)agaiNotificationsShowHome();
@@ -470,11 +562,19 @@ async function agaiNotificationsMarkRead(eventId){
   if(eventId!==undefined&&(!Number.isSafeInteger(eventId)||!state.rows.some(function(row){return row.event_id===eventId;})))return;
   const key=eventId===undefined?'all':eventId;
   if(state.marking.has(key)||state.marking.has('all'))return;
+  const markedIds=new Set(eventId===undefined?state.rows.filter(function(row){return !row.read_at;}).map(function(row){return row.event_id;}):[eventId]);
   state.marking.add(key);agaiNotificationsRender();
   try{
     await agaiNotificationCall('mark_read',eventId===undefined?{}:{eventId:eventId});
     if(state.loading)await state.loading;
-    if(agaiNotificationsCurrent(state))await agaiNotificationsInboxLoad();
+    if(!agaiNotificationsCurrent(state))return;
+    // L'accusé serveur suffit à retirer la ligne, même si l'actualisation échoue.
+    const readAt=new Date().toISOString();
+    state.rows=state.rows.map(function(row){
+      return !row.read_at&&markedIds.has(row.event_id)?Object.assign({},row,{read_at:readAt}):row;
+    });
+    agaiNotificationsRender();agaiNotificationsSyncDeviceBadge(state);
+    await agaiNotificationsInboxLoad();
   }catch(error){if(agaiNotificationsCurrent(state))showToast(error.message||'Lecture non enregistrée.','warn');}
   finally{state.marking.delete(key);if(agaiNotificationsCurrent(state))agaiNotificationsRender();}
 }
@@ -503,6 +603,7 @@ function agaiNotificationConsult(eventId){
       showAstrTab('dispo',document.getElementById('astr-btn-dispo'));
     }
   }else agaiNotificationsOpen();
+  if(!row.read_at)return agaiNotificationsMarkRead(eventId);
 }
 function agaiNotificationsEditing(){
   const modal=document.getElementById('mo');
@@ -526,7 +627,9 @@ function agaiNotificationsShowHome(){
     AGAI_NOTIFICATION_OPEN_NOTICED=true;return;
   }
   AGAI_NOTIFICATION_OPEN_PENDING=false;AGAI_NOTIFICATION_OPEN_NOTICED=false;
+  const state=agaiNotificationsState();if(state)state.homeExpanded=true;
   showT('home',document.getElementById('nav-home'));
+  agaiNotificationsRender();
   const target=document.getElementById('acc-notifications');
   if(target){target.focus({preventScroll:true});target.scrollIntoView({block:'start'});}
 }

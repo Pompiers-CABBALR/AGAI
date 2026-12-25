@@ -167,7 +167,7 @@ test('les dates passées restent consultables sans action de modification, même
   assert.equal(calls.length,0);
 });
 test('l’interface ne crée aucun piquet ni indemnité',()=>{
-  assert.match(html,/modules\/31-weekend-forecast-js\.js\?v=V202612_0046/);
+  assert.match(html,/modules\/31-weekend-forecast-js\.js\?v=V202612_0048/);
   assert.match(source,/Aucun piquet n’est créé automatiquement/);
   assert.doesNotMatch(source,/PIQUETS\[|saveData\(|INDEMNIT/);
 });
