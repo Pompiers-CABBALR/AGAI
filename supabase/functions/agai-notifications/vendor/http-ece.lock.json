@@ -1,0 +1,15 @@
+{
+  "name": "http_ece",
+  "version": "1.2.0",
+  "license": "MIT",
+  "source": "https://registry.npmjs.org/http_ece/-/http_ece-1.2.0.tgz",
+  "integrity": "sha512-JrF8SSLVmcvc5NducxgyOrKXe3EsyHMgBFgSaIUGmArKe+rwr0uphRkRXvwiom3I+fpIfoItveHrfudL8/rxuA==",
+  "upstreamFileSha256": "fce1c268b8bc188f785a25bb95034b8cb4a86ad704bae36d74c4c1b719cfeb35",
+  "vendoredFileSha256": "f547ce0f6c2405e44f43886ec862f59c6153aed5da1a4daff1bbaf2bc53f4f9c",
+  "changes": [
+    "Explicit ESM imports of node:crypto and node:buffer",
+    "ESM wrapper of the unchanged CommonJS exports",
+    "Disable optional ECE_KEYLOG output"
+  ],
+  "runtimeDependencies": []
+}

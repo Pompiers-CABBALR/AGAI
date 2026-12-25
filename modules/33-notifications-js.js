@@ -39,12 +39,14 @@ let AGAI_NOTIFICATION_CONFIG=null;
 let AGAI_NOTIFICATION_STATION='';
 let AGAI_NOTIFICATION_SAVING=false;
 let AGAI_NOTIFICATION_PROFILE_LOGIN='';
-let AGAI_NOTIFICATION_INBOX_LOADING=false;
+let AGAI_NOTIFICATION_INBOX=null;
+let AGAI_NOTIFICATION_OPEN_PENDING=false;
+let AGAI_NOTIFICATION_OPEN_NOTICED=false;
 let AGAI_NOTIFICATION_SW=null;
 function agaiNotificationWorker(){
   if(AGAI_NOTIFICATION_SW)return AGAI_NOTIFICATION_SW;
   if(typeof navigator==='undefined'||!('serviceWorker' in navigator))return Promise.resolve(null);
-  AGAI_NOTIFICATION_SW=navigator.serviceWorker.register('agai-push-sw.js?v=V202612_0043',{scope:'/AGAI/'})
+  AGAI_NOTIFICATION_SW=navigator.serviceWorker.register('agai-push-sw.js?v=V202612_0046',{scope:'/AGAI/'})
     .catch(function(){return null;});
   return AGAI_NOTIFICATION_SW;
 }
@@ -61,7 +63,7 @@ async function agaiNotificationCall(action,data){
   return result;
 }
 function agaiNotificationLabel(type){
-  return (AGAI_NOTIFICATION_TYPES.find(function(item){return item[0]===type;})||[type,type])[1];
+  return (AGAI_NOTIFICATION_TYPES.find(function(item){return item[0]===type;})||['','Notification AGAI'])[1];
 }
 function agaiNotificationDetail(event){
   if(!event||!AGAI_REMINDER_TYPES.has(event.event_type))return '';
@@ -367,40 +369,186 @@ async function agaiNotificationDeviceTest(){
   }catch(error){showToast(error.message||'Test impossible.','warn');}
   finally{await agaiNotificationDeviceRefresh();}
 }
-async function agaiNotificationsInboxLoad(){
-  if(!CU||AGAI_NOTIFICATION_INBOX_LOADING)return;
-  AGAI_NOTIFICATION_INBOX_LOADING=true;
-  try{
-    const data=await agaiNotificationCall('inbox');
-    const unread=(data.inbox||[]).filter(function(row){return !row.read_at;}).length;
-    const badge=document.getElementById('agai-notifications-count');
-    if(badge){badge.textContent=String(unread);badge.hidden=!unread;}
-    const registration=await agaiNotificationWorker();
-    if(registration?.active)registration.active.postMessage({type:'AGAI_NOTIFICATION_COUNT',count:unread});
-    const target=document.getElementById('agai-notifications-inbox');
-    if(target)target.innerHTML=(data.inbox||[]).length
-      ?'<button type="button" class="btn sm" onclick="agaiNotificationsMarkRead()">Tout marquer comme lu</button>'
-        +(data.inbox||[]).map(function(row){return '<div style="border-bottom:1px solid #E2E8F0;padding:9px 0;font-size:12px;'+(!row.read_at?'font-weight:700;':'')+'">'
-          +escHtml(agaiNotificationLabel(row.event?.event_type))+' · '+escHtml(CASERNES.find(function(item){return item.id===row.event?.caserne_id;})?.nom||'Caserne')
-          +(agaiNotificationDetail(row.event)?' · '+escHtml(agaiNotificationDetail(row.event)):'')
-          +' · '+escHtml(new Date(row.created_at).toLocaleString('fr-FR'))+(row.read_at?'':' · Non lue')+'</div>';}).join('')
-      :'<p style="font-size:12px;color:#64748b">Aucune notification reçue.</p>';
-  }catch(error){const target=document.getElementById('agai-notifications-inbox');if(target)target.textContent=error.message||'Boîte indisponible.';}
-  finally{AGAI_NOTIFICATION_INBOX_LOADING=false;}
+function agaiNotificationsSessionReset(){
+  AGAI_NOTIFICATION_INBOX=null;
+  const badge=document.getElementById('agai-notifications-count');
+  if(badge){badge.textContent='0';badge.hidden=true;}
+  for(const id of ['acc-notifications','agai-notifications-inbox']){
+    const target=document.getElementById(id);if(target){target.innerHTML='';if(id==='acc-notifications')target.hidden=true;}
+  }
+  // Ne pas inscrire un appareil à la déconnexion ; effacer seulement son badge existant.
+  if(AGAI_NOTIFICATION_SW)AGAI_NOTIFICATION_SW.then(function(registration){
+    if(!AGAI_NOTIFICATION_INBOX&&registration?.active)
+      registration.active.postMessage({type:'AGAI_NOTIFICATION_COUNT',count:0});
+  }).catch(function(){});
 }
-async function agaiNotificationsMarkRead(){
-  try{await agaiNotificationCall('mark_read');await agaiNotificationsInboxLoad();}
-  catch(error){showToast(error.message||'Lecture non enregistrée.','warn');}
+function agaiNotificationsState(){
+  if(!CU){if(AGAI_NOTIFICATION_INBOX)agaiNotificationsSessionReset();return null;}
+  if(!AGAI_NOTIFICATION_INBOX||AGAI_NOTIFICATION_INBOX.owner!==CU||AGAI_NOTIFICATION_INBOX.login!==CU.l){
+    agaiNotificationsSessionReset();
+    AGAI_NOTIFICATION_INBOX={owner:CU,login:CU.l,rows:[],loaded:false,attemptAt:0,loading:null,error:'',marking:new Set()};
+  }
+  return AGAI_NOTIFICATION_INBOX;
+}
+function agaiNotificationsCurrent(state){return !!state&&state===AGAI_NOTIFICATION_INBOX&&state.owner===CU&&state.login===CU?.l;}
+function agaiNotificationRows(state){
+  return state.rows.slice().sort(function(a,b){
+    return Number(!!a.read_at)-Number(!!b.read_at)
+      ||(Date.parse(b.created_at)||0)-(Date.parse(a.created_at)||0)||b.event_id-a.event_id;
+  });
+}
+function agaiNotificationRowHtml(row,state){
+  const id=row.event_id,detail=agaiNotificationDetail(row.event);
+  const station=CASERNES.find(function(item){return item.id===row.event?.caserne_id;})?.nom||'Caserne';
+  const date=new Date(row.created_at);
+  const busy=state.marking.has(id)||state.marking.has('all');
+  return '<article class="agai-notification-item'+(!row.read_at?' agai-notification-unread':'')+'">'
+    +'<div class="agai-notification-title">'+escHtml(agaiNotificationLabel(row.event?.event_type))+'</div>'
+    +'<div class="agai-notification-detail">'+escHtml(station)+(detail?' · '+escHtml(detail):'')+'</div>'
+    +'<div class="agai-notification-date">'+escHtml(Number.isFinite(date.getTime())?date.toLocaleString('fr-FR'):'')
+    +(row.read_at?' · Lue':' · Non lue')+'</div>'
+    +'<div class="agai-notification-actions"><button type="button" class="btn sm" onclick="agaiNotificationConsult('+id+')">Consulter</button>'
+    +(row.read_at?'':'<button type="button" class="btn sm" '+(busy?'disabled ':'')+'onclick="agaiNotificationsMarkRead('+id+')">Marquer comme lue</button>')+'</div></article>';
+}
+function agaiNotificationsRender(){
+  const state=agaiNotificationsState();if(!state)return;
+  const rows=agaiNotificationRows(state),unread=rows.filter(function(row){return !row.read_at;}).length;
+  const badge=document.getElementById('agai-notifications-count');
+  if(badge){badge.textContent=String(unread);badge.hidden=!unread;}
+  const status=state.error?'Actualisation indisponible. Réessayez dans quelques instants.'
+    :!state.loaded?'Chargement des notifications…':!rows.length?'Aucune notification reçue.':'';
+  const home=document.getElementById('acc-notifications');
+  if(home){
+    home.hidden=false;
+    home.innerHTML='<div class="acc-notifications-heading"><h2 id="acc-notifications-title">🔔 Mes notifications'
+      +(unread?'<span class="acc-notifications-unread">'+unread+' non lue'+(unread>1?'s':'')+'</span>':'')+'</h2>'
+      +'<button type="button" class="btn sm" onclick="agaiNotificationsOpen()">Voir toutes</button></div>'
+      +rows.slice(0,3).map(function(row){return agaiNotificationRowHtml(row,state);}).join('')
+      +'<p class="agai-notification-status" role="status">'+escHtml(status)+'</p>'
+      +(state.error?'<button type="button" class="btn sm" onclick="agaiNotificationsInboxLoad()">Réessayer</button>':'');
+  }
+  const target=document.getElementById('agai-notifications-inbox');
+  if(target)target.innerHTML=(unread?'<button type="button" class="btn sm" '+(state.marking.has('all')?'disabled ':'')
+    +'onclick="agaiNotificationsMarkRead()">Tout marquer comme lu</button>':'')
+    +rows.map(function(row){return agaiNotificationRowHtml(row,state);}).join('')
+    +'<p class="agai-notification-status" role="status">'+escHtml(status)+'</p>';
+}
+async function agaiNotificationsInboxLoad(force=true){
+  const state=agaiNotificationsState();if(!state)return;
+  if(state.loading)return state.loading;
+  if(!force&&state.attemptAt&&Date.now()-state.attemptAt<30000)return;
+  state.attemptAt=Date.now();state.error='';
+  state.loading=(async function(){
+    try{
+      const data=await agaiNotificationCall('inbox');
+      if(!agaiNotificationsCurrent(state))return;
+      state.rows=(Array.isArray(data.inbox)?data.inbox:[]).filter(function(row){
+        return row&&Number.isSafeInteger(row.event_id)&&row.event_id>0;
+      });
+      state.loaded=true;agaiNotificationsRender();
+      const unread=state.rows.filter(function(row){return !row.read_at;}).length;
+      // L'inscription du worker est facultative et ne doit pas retenir la boîte.
+      agaiNotificationWorker().then(function(registration){
+        if(agaiNotificationsCurrent(state)&&registration?.active)
+          registration.active.postMessage({type:'AGAI_NOTIFICATION_COUNT',count:unread});
+      }).catch(function(){});
+    }catch(error){if(agaiNotificationsCurrent(state)){state.error='unavailable';agaiNotificationsRender();}}
+    finally{state.loading=null;}
+  })();
+  agaiNotificationsRender();
+  return state.loading;
+}
+function agaiNotificationsHomeLoad(){
+  const state=agaiNotificationsState();if(!state)return;
+  agaiNotificationsRender();
+  // La boîte de l'accueil partage la requête et le rafraîchissement existants.
+  if(!state.loaded)agaiNotificationsInboxLoad(false);
+  if(AGAI_NOTIFICATION_OPEN_PENDING)agaiNotificationsShowHome();
+}
+async function agaiNotificationsMarkRead(eventId){
+  const state=agaiNotificationsState();if(!state)return;
+  if(eventId!==undefined&&(!Number.isSafeInteger(eventId)||!state.rows.some(function(row){return row.event_id===eventId;})))return;
+  const key=eventId===undefined?'all':eventId;
+  if(state.marking.has(key)||state.marking.has('all'))return;
+  state.marking.add(key);agaiNotificationsRender();
+  try{
+    await agaiNotificationCall('mark_read',eventId===undefined?{}:{eventId:eventId});
+    if(state.loading)await state.loading;
+    if(agaiNotificationsCurrent(state))await agaiNotificationsInboxLoad();
+  }catch(error){if(agaiNotificationsCurrent(state))showToast(error.message||'Lecture non enregistrée.','warn');}
+  finally{state.marking.delete(key);if(agaiNotificationsCurrent(state))agaiNotificationsRender();}
+}
+function agaiNotificationWeekOffset(wk){
+  if(typeof wk!=='string'||!/^\d{8}$/.test(wk))return null;
+  const date=function(key){return Date.UTC(Number(key.slice(0,4)),Number(key.slice(4,6))-1,Number(key.slice(6,8)));};
+  const target=date(wk),parsed=new Date(target);
+  if(parsed.getUTCFullYear()!==Number(wk.slice(0,4))||parsed.getUTCMonth()+1!==Number(wk.slice(4,6))
+    ||parsed.getUTCDate()!==Number(wk.slice(6,8)))return null;
+  const offset=(target-date(weekKey(getMondayOfWeek(0))))/604800000;
+  return Number.isInteger(offset)&&Math.abs(offset)<=520?offset:null;
+}
+function agaiNotificationConsult(eventId){
+  const state=agaiNotificationsState();
+  const row=state?.rows.find(function(item){return item.event_id===eventId;});if(!row)return;
+  const type=row.event?.event_type,wk=row.event?.details?.week_key;
+  const offset=agaiNotificationWeekOffset(wk);
+  if(['dispo_reminder','week_validation_reminder','piquet_validation_reminder'].includes(type)
+    &&row.event.caserne_id===CURRENT_CASERNE_ID&&offset!==null){
+    showT('astreintes',document.getElementById('nav-astreintes'));
+    if(type==='piquet_validation_reminder'){
+      showAstrTab('piquets',document.getElementById('astr-btn-piquets'));
+      astrPiquetWeek=offset;rAstrPiquets();
+    }else{
+      astrDispoWeek=offset;
+      showAstrTab('dispo',document.getElementById('astr-btn-dispo'));
+    }
+  }else agaiNotificationsOpen();
+}
+function agaiNotificationsEditing(){
+  const modal=document.getElementById('mo');
+  if(modal&&modal.style.display!=='none')return true;
+  const active=document.querySelector('.sec.active');
+  if(active?.id==='tab-appel')return true;
+  return !!active&&Array.from(active.querySelectorAll('input,textarea,select')).some(function(field){
+    if(field.disabled||['hidden','button','submit','reset'].includes(field.type))return false;
+    if(field.type==='checkbox'||field.type==='radio')return field.checked!==field.defaultChecked;
+    if(field.tagName==='SELECT')return Array.from(field.options).some(function(option,index){
+      const defaultSelected=option.defaultSelected||(!Array.from(field.options).some(function(item){return item.defaultSelected;})&&index===0);
+      return option.selected!==defaultSelected;
+    });
+    return field.value!==field.defaultValue;
+  });
+}
+function agaiNotificationsShowHome(){
+  if(!CU)return;
+  if(agaiNotificationsEditing()){
+    if(!AGAI_NOTIFICATION_OPEN_NOTICED)showToast('Une notification est disponible sur l’accueil. Votre saisie reste ouverte.','info',6500);
+    AGAI_NOTIFICATION_OPEN_NOTICED=true;return;
+  }
+  AGAI_NOTIFICATION_OPEN_PENDING=false;AGAI_NOTIFICATION_OPEN_NOTICED=false;
+  showT('home',document.getElementById('nav-home'));
+  const target=document.getElementById('acc-notifications');
+  if(target){target.focus({preventScroll:true});target.scrollIntoView({block:'start'});}
 }
 function agaiNotificationsOpen(){
   const nav=document.getElementById('nav-params');
   showT('params',nav,'notifications');
 }
 if(typeof window!=='undefined'){
+  try{
+    const url=new URL(window.location.href);
+    if(url.searchParams.get('notifications')==='1'){
+      AGAI_NOTIFICATION_OPEN_PENDING=true;url.searchParams.delete('notifications');
+      window.history.replaceState(window.history.state,'',url.href);
+    }
+  }catch(_error){}
   if('serviceWorker' in navigator)navigator.serviceWorker.addEventListener('message',function(event){
     if(event.data?.type==='AGAI_NOTIFICATION_NEW'&&CU)agaiNotificationsInboxLoad();
+    if(event.data?.type==='AGAI_NOTIFICATION_OPEN'){
+      AGAI_NOTIFICATION_OPEN_PENDING=true;agaiNotificationsShowHome();
+    }
   });
-  window.addEventListener('focus',function(){if(CU)agaiNotificationsInboxLoad();});
-  document.addEventListener('visibilitychange',function(){if(!document.hidden&&CU)agaiNotificationsInboxLoad();});
-  window.setInterval(function(){if(CU&&!document.hidden)agaiNotificationsInboxLoad();},120000);
+  window.addEventListener('focus',function(){if(CU)agaiNotificationsInboxLoad(false);});
+  document.addEventListener('visibilitychange',function(){if(!document.hidden&&CU)agaiNotificationsInboxLoad(false);});
+  window.setInterval(function(){if(CU&&!document.hidden)agaiNotificationsInboxLoad(false);},120000);
 }

@@ -13,7 +13,7 @@ const candidates=process.platform==='win32'
 const browser=candidates.find(candidate=>candidate&&fs.existsSync(candidate));
 
 const smokeScript=`<script>
-window.addEventListener('load',function(){
+window.addEventListener('load',async function(){
   const errors=[];
   const health=window.__agaiBootHealth&&window.__agaiBootHealth.check();
   if(!health||health.failed.length||health.missing.length)errors.push('modules:'+JSON.stringify(health));
@@ -45,6 +45,25 @@ window.addEventListener('load',function(){
     step.getBoundingClientRect=originalRect;
     syncAppelNatureViewport();
   }catch(error){errors.push('appel:'+String(error&&error.message||error));}
+  try{
+    CU={l:'smoke.local',prenom:'Agent',nom:'Fictif',rights:[]};CURRENT_CASERNE_ID='CIS05';
+    agaiNotificationCall=async function(){return {inbox:[{event_id:1,read_at:null,created_at:'2026-12-25T18:00:00Z',
+      event:{caserne_id:'CIS05',event_type:'piquet_validation_reminder',details:{week_key:'20261228'}}}]};};
+    showT('home',document.getElementById('nav-home'));
+    await agaiNotificationsInboxLoad();
+    const home=document.getElementById('acc-notifications'),reports=document.getElementById('acc-rapports');
+    if(home.hidden||!home.textContent.includes('Mes notifications')||!home.textContent.includes('piquets'))errors.push('notifications-accueil-absentes');
+    if(!(home.compareDocumentPosition(reports)&Node.DOCUMENT_POSITION_FOLLOWING))errors.push('notifications-apres-rapports');
+    if(!home.querySelector('button[onclick="agaiNotificationConsult(1)"]'))errors.push('notifications-consulter-absent');
+  }catch(error){errors.push('notifications:'+String(error&&error.message||error));}
+  try{
+    agaiPasswordRecoveryStart({login:'agent.fictif',resetToken:'a'.repeat(48)});
+    if(document.getElementById('agai-password-recovery').hidden)errors.push('recuperation-absente');
+    if(getComputedStyle(document.getElementById('lu').parentElement).display!=='none')errors.push('ancienne-connexion-visible');
+    if(getComputedStyle(document.getElementById('agai-recovery-new').parentElement).display==='none')errors.push('nouveau-mot-de-passe-masque');
+    if(document.getElementById('app').style.display!=='none'||CU)errors.push('application-ouverte-au-provisoire');
+    agaiPasswordRecoveryCancel();
+  }catch(error){errors.push('recuperation:'+String(error&&error.message||error));}
   document.body.setAttribute('data-agai-smoke',errors.length?'FAIL':'PASS');
   document.body.setAttribute('data-agai-smoke-details',errors.join(' | '));
 });

@@ -2089,7 +2089,7 @@ function editCompteSpecial(role){
     <div class="fg"><div class="fgl">Date de mise en place du nouveau grade</div><input class="fi" type="date" id="ec-grade-effective"/><div style="font-size:10px;color:var(--t2);margin-top:3px;">Obligatoire si le grade est modifié.</div></div>
     <div class="fg"><div class="fgl">Identifiant (auto)</div><input class="fi" type="text" id="ec-login" value="${acc.l}" style="font-family:monospace;font-size:12px;"/></div>
     ${acc.l===CU.l?'<div class="fg"><div class="fgl">Mot de passe actuel (si changement)</div><input class="fi" type="password" id="ec-current-mdp" autocomplete="current-password"/></div>':''}
-    <div class="fg"><div class="fgl">Nouveau mot de passe</div><input class="fi" type="password" id="ec-mdp" placeholder="Laisser vide pour ne pas changer"/></div>
+    ${acc.l===CU.l?'<div class="fg"><div class="fgl">Nouveau mot de passe</div><input class="fi" type="password" id="ec-mdp" placeholder="Laisser vide pour ne pas changer"/></div>':'<div class="fg"><button type="button" class="btn sm" onclick="agaiAdminResetPassword('+escHtml(JSON.stringify(acc.l))+')">Générer un mot de passe provisoire (24 h)</button></div>'}
     ${rightsSection}
     <div id="ec-err" style="font-size:12px;color:#E24B4A;display:none;margin-bottom:8px;"></div>
     <div class="brow">
@@ -2114,7 +2114,7 @@ async function saveCompteSpecial(role){
   const grade=document.getElementById('ec-grade').value;
   const gradeEffective=document.getElementById('ec-grade-effective').value;
   const login=document.getElementById('ec-login').value.trim().toLowerCase();
-  const mdp=document.getElementById('ec-mdp').value;
+  const mdp=document.getElementById('ec-mdp')?.value||'';
   const err=document.getElementById('ec-err');
   if(!prenom||!nom||!login){err.style.display='block';err.textContent='Champs obligatoires.';return;}
   const gradeChanged=grade!==String(acc.grade||'');
@@ -2126,7 +2126,7 @@ async function saveCompteSpecial(role){
     if(!document.getElementById('ec-current-mdp')?.value){err.style.display='block';err.textContent='Mot de passe actuel requis.';return;}
     if(!await agaiPinAuthorize('profile'))return;
   }
-  if(mdp&&!await _agaiLinkedPasswordChange(acc.l===CU.l?'change_password':'admin_reset',acc.l,mdp,document.getElementById('ec-current-mdp')?.value||'')){err.style.display='block';err.textContent='Le mot de passe n’a pas pu être sécurisé sur le serveur.';return;}
+  if(mdp&&(acc.l!==CU.l||!await _agaiLinkedPasswordChange('change_password',acc.l,mdp,document.getElementById('ec-current-mdp')?.value||''))){err.style.display='block';err.textContent='Le mot de passe n’a pas pu être sécurisé sur le serveur.';return;}
   if(gradeChanged)recordPersonnelGradeChange(acc,grade,gradeEffective,CU&&CU.l);
   acc.prenom=prenom;acc.nom=nom;acc.l=login;
   if(mdp){acc.p=await hashPassword(mdp);} // P1
@@ -2160,9 +2160,7 @@ function editAdminCaserne(cid,adminLogin){
     <div class="fg"><div class="fgl">Identifiant (généré auto)</div>
       <input class="fi" type="text" id="adm-login" value="${admin.l}" style="font-family:monospace;font-size:12px;"/>
     </div>
-    <div class="fg"><div class="fgl">Nouveau mot de passe</div>
-      <input class="fi" type="password" id="adm-mdp" placeholder="Laisser vide pour ne pas changer"/>
-    </div>
+    <div class="fg"><button type="button" class="btn sm" onclick="agaiAdminResetPassword(${escHtml(JSON.stringify(admin.l))})">Générer un mot de passe provisoire (24 h)</button></div>
     <div class="fg"><div class="fgl">Couleur de l'UT</div>
       <div style="display:flex;align-items:center;gap:8px;">
         <input type="color" id="adm-couleur" value="${cas.couleur}" style="width:40px;height:32px;border:1px solid var(--brd);border-radius:6px;cursor:pointer;"/>
@@ -2208,22 +2206,17 @@ async function saveAdminCaserne(cid,adminLogin){
   const grade=document.getElementById('adm-grade').value;
   const gradeEffective=document.getElementById('adm-grade-effective').value;
   const login=document.getElementById('adm-login').value.trim().toLowerCase();
-  const mdp=document.getElementById('adm-mdp').value;
   const couleur=document.getElementById('adm-couleur').value;
   const err=document.getElementById('adm-err');
   if(!prenom||!nom||!login){err.style.display='block';err.textContent='Prénom, nom et identifiant sont obligatoires.';return;}
   const gradeChanged=grade!==String(admin.grade||'');
   if(gradeChanged&&!gradeEffective){err.style.display='block';err.textContent='La date de mise en place est obligatoire pour modifier le grade.';return;}
-  const pwdErr=mdp?passwordPolicyError(mdp):'';
-  if(pwdErr){err.style.display='block';err.textContent=pwdErr;return;}
   const oldLogin=admin.l;
-  if(mdp&&!await _agaiLinkedPasswordChange('admin_reset',admin.l,mdp)){err.style.display='block';err.textContent='Le mot de passe n’a pas pu être sécurisé sur le serveur.';return;}
   if(gradeChanged)recordPersonnelGradeChange(admin,grade,gradeEffective,CU&&CU.l);
   admin.prenom=prenom;admin.nom=nom;admin.l=login;
   const adminLogins=getCaserneAdmins(cid).map(function(item){return item.l===oldLogin?login:item.l;});
   d.adminLogins=[...new Set(adminLogins)];
   d.adminLogin=d.adminLogins[0]||'';
-  if(mdp){admin.p=await hashPassword(mdp);} // P1
   cas.couleur=couleur;
   if(oldLogin!==login){
     CASERNE_DATA[cid].equipes?.forEach(eq=>renameEquipeLoginAlias(eq,oldLogin,login));
