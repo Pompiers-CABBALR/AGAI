@@ -1,4 +1,4 @@
-import { createClient } from 'npm:@supabase/supabase-js@2'
+import { createClient, type SupabaseClient } from 'npm:@supabase/supabase-js@2.121.0'
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -82,7 +82,24 @@ function acceptablePin(pin: string): boolean {
   return true
 }
 
-async function verifyCurrentPasswordWithThrottle(admin: ReturnType<typeof createClient>,
+// Recovery grants never create or return an Auth session. Only hashes are persisted.
+function recoverySecret(): string {
+  return Array.from(crypto.getRandomValues(new Uint8Array(24)), byte => byte.toString(16).padStart(2, '0')).join('')
+}
+async function recoveryDigest(value: string): Promise<string> {
+  return bytesToHex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value)))
+}
+async function recoveryCall(admin: SupabaseClient, action: string, args: Record<string, unknown>) {
+  const result = await admin.rpc('agai_password_recovery_service', { p_action: action, p_args: args })
+  if (result.error) {
+    const code = String(result.error.code ?? '')
+    const status = /^PT(400|403|409|410)$/.test(code) ? Number(code.slice(2)) : 503
+    return { data: null, response: json({ error: status === 503 ? 'password_reset_unavailable' : result.error.message }, status) }
+  }
+  return { data: result.data, response: null }
+}
+
+async function verifyCurrentPasswordWithThrottle(admin: SupabaseClient,
   login: string, password: string, stored: string): Promise<'valid' | 'invalid' | 'locked' | 'unavailable'> {
   const { data: attempt, error } = await admin.from('agai_auth_attempts')
     .select('failed_count,locked_until').eq('login', login).maybeSingle()
@@ -114,6 +131,41 @@ Deno.serve(async (req) => {
   try { payload = await req.json() } catch { return json({ error: 'invalid_json' }, 400) }
   const mode = String(payload.mode ?? 'login')
 
+  if (mode === 'complete_password_reset') {
+    const login = normalizeLogin(payload.login)
+    const token = String(payload.resetToken ?? '')
+    const password = String(payload.newPassword ?? '')
+    const confirmation = String(payload.confirmPassword ?? '')
+    if (!login || !/^[0-9a-f]{48}$/.test(token)) return json({ error: 'password_reset_invalid' }, 403)
+    if (password !== confirmation) return json({ error: 'password_confirmation_mismatch' }, 400)
+    if (password.length < 12 || password.length > 256 || !/[a-z]/.test(password)
+      || !/[A-Z]/.test(password) || !/[0-9]/.test(password)) return json({ error: 'password_policy' }, 400)
+    const claimed = await recoveryCall(admin, 'claim', { login, challengeHash: await recoveryDigest(token) })
+    if (claimed.response) return claimed.response
+    const claim = claimed.data
+    let updated = false
+    try {
+      if (await verifyLegacyPassword(password, claim.temporaryHash)) return json({ error: 'password_must_differ' }, 400)
+      const hash = await hashLegacyPassword(password)
+      const changed = await admin.auth.admin.updateUserById(claim.authUserId, { password })
+      if (changed.error && changed.error.code !== 'same_password') return json({ error: 'password_reset_unavailable' }, 503)
+      // Obtain a server-only session to revoke all the account's refresh sessions.
+      // The SQL gate remains closed throughout every external Auth call.
+      const client = createClient(url, anonKey, { auth: { persistSession: false, autoRefreshToken: false } })
+      const signed = await client.auth.signInWithPassword({ email: technicalEmail(login, claim.emailStation), password })
+      if (signed.error || !signed.data.session) return json({ error: 'password_reset_unavailable' }, 503)
+      const revoked = await admin.auth.admin.signOut(signed.data.session.access_token, 'global')
+      if (revoked.error) return json({ error: 'password_reset_unavailable' }, 503)
+      const finished = await recoveryCall(admin, 'finish', { login, claimId: claim.claimId, passwordHash: hash })
+      if (finished.response) return finished.response
+      updated = true
+      return json({ status: 'password_updated', requireLogin: true })
+    } catch { return json({ error: 'password_reset_unavailable' }, 503) }
+    finally {
+      if (!updated) await recoveryCall(admin, 'release', { login, claimId: claim.claimId }).catch(() => {})
+    }
+  }
+
   if (mode === 'login' || mode === 'pilot_link' || mode === 'pilot_login') {
     const createOnly = mode === 'pilot_link'
     const pilotLogin = mode === 'pilot_login'
@@ -124,13 +176,16 @@ Deno.serve(async (req) => {
 
     // Les deux lectures sont indépendantes : les lancer ensemble raccourcit
     // la vérification sans modifier le contrôle des tentatives ni des droits.
-    const [{ data: attempt, error: attemptError }, { data: credential, error: credentialError }] = await Promise.all([
+    const [{ data: attempt, error: attemptError }, { data: credential, error: credentialError }, recovery] = await Promise.all([
       admin.from('agai_auth_attempts').select('*').eq('login', login).maybeSingle(),
       admin.from('agai_identity_credentials').select('*').eq('login', login).eq('active', true).maybeSingle(),
+      recoveryCall(admin, 'status', { login }),
     ])
+    if (recovery.response) return recovery.response
     if (attemptError || credentialError) return json({ error: 'authentication_unavailable' }, 503)
     if (attempt?.locked_until && new Date(attempt.locked_until).getTime() > Date.now()) return json({ error: 'temporarily_locked' }, 429)
-    const valid = credential ? await verifyLegacyPassword(password, credential.password_hash) : false
+    const valid = credential ? await verifyLegacyPassword(password,
+      recovery.data?.required ? recovery.data.temporaryHash : credential.password_hash) : false
     if (!valid) {
       const failed = Number(attempt?.failed_count ?? 0) + 1
       const delay = failed >= 8 ? 15 * 60 : failed >= 5 ? 2 * 60 : 0
@@ -145,6 +200,16 @@ Deno.serve(async (req) => {
       if (access.data !== true) return json({ error: 'account_unavailable' }, 403)
     }
     await admin.from('agai_auth_attempts').upsert({ login, failed_count: 0, locked_until: null, last_attempt_at: new Date().toISOString() })
+
+    if (recovery.data?.required) {
+      if (createOnly) return json({ error: 'password_change_required' }, 403)
+      const resetToken = recoverySecret()
+      const challenge = await recoveryCall(admin, 'challenge', { login,
+        resetId: recovery.data.resetId, challengeHash: await recoveryDigest(resetToken) })
+      if (challenge.response) return challenge.response
+      return json({ status: 'password_change_required', login, resetToken,
+        expiresAt: challenge.data.expiresAt, temporaryExpiresAt: recovery.data.expiresAt })
+    }
 
     const email = technicalEmail(login, credential.caserne_id)
     let { data: link } = await admin.from('agai_auth_links').select('*').eq('login', login).maybeSingle()
@@ -176,6 +241,7 @@ Deno.serve(async (req) => {
       } else link = inserted.data
     }
 
+    if (!authUserId) return json({ error: 'identity_link_failed' }, 503)
     const publicClient = createClient(url, anonKey, { auth: { persistSession: false, autoRefreshToken: false } })
     let signed = await publicClient.auth.signInWithPassword({ email, password })
     // Réécrire le mot de passe à chaque connexion révoque les sessions déjà
@@ -227,6 +293,9 @@ Deno.serve(async (req) => {
   if (caller.error || !caller.data.user) return json({ error: 'authentication_required' }, 401)
   const sessionId = verifiedSessionId(accessToken)
   if (!sessionId) return json({ error: 'session_unavailable' }, 401)
+  const recoveryAllowed = await recoveryCall(admin, 'allowed', { user: caller.data.user.id, session: sessionId })
+  if (recoveryAllowed.response) return recoveryAllowed.response
+  if (recoveryAllowed.data !== true) return json({ error: 'password_change_required_or_session_revoked' }, 403)
   const callerLogin = normalizeLogin(caller.data.user.app_metadata?.agai_login)
   const { data: callerCredential } = await admin.from('agai_identity_credentials')
     .select('active,app_role,caserne_id,password_hash').eq('login', callerLogin).maybeSingle()
@@ -369,6 +438,46 @@ Deno.serve(async (req) => {
       .eq('active', true).maybeSingle()
     if (granted.error || !granted.data) return json({ error: 'admin_station_not_allowed' }, 403)
     effectiveStation = requestedStation
+  }
+
+  if (mode === 'admin_reset') return json({ error: 'client_update_required' }, 426)
+  if (mode === 'admin_reset_provisional') {
+    if (!['superadmin', 'administrateur_caserne'].includes(callerRole)) return json({ error: 'forbidden' }, 403)
+    const targetLogin = normalizeLogin(payload.login)
+    const actor = { login: targetLogin, actorLogin: callerLogin,
+      actorUser: caller.data.user.id, actorSession: sessionId, actorStation: effectiveStation }
+    const prepared = await recoveryCall(admin, 'prepare_issue', actor)
+    if (prepared.response) return prepared.response
+    let targetUserId = prepared.data.authUserId
+    if (!prepared.data.authUserId) {
+      // An agent who has never signed in may also lose their initial password.
+      // The technical identity receives an undisclosed random secret, never the provisional.
+      const target = prepared.data
+      if (target.recoverableAuthUserId) {
+        const existing = await admin.auth.admin.getUserById(target.recoverableAuthUserId)
+        if (existing.error || existing.data.user?.email !== technicalEmail(targetLogin, target.caserneId))
+          return json({ error: 'identity_link_failed' }, 503)
+        targetUserId = target.recoverableAuthUserId
+      } else {
+        const created = await admin.auth.admin.createUser({
+          email: technicalEmail(targetLogin, target.caserneId), password: recoverySecret() + 'aA7', email_confirm: true,
+          app_metadata: { agai_login: targetLogin, caserne_id: target.caserneId, app_role: target.appRole,
+            agai_password_recovery_created: true },
+          user_metadata: { first_name: target.firstName, last_name: target.lastName },
+        })
+        if (created.error || !created.data.user) return json({ error: 'identity_creation_failed' }, 503)
+        targetUserId = created.data.user.id
+      }
+    }
+    // At least 192 random bits; the suffix meets the existing password policy.
+    const temporaryPassword = recoverySecret() + 'aA7'
+    const issued = await recoveryCall(admin, 'issue', {
+      ...actor,
+      authUserId: targetUserId,
+      temporaryHash: await hashLegacyPassword(temporaryPassword),
+    })
+    if (issued.response) return issued.response
+    return json({ status: 'provisional_password_issued', temporaryPassword, expiresAt: issued.data.expiresAt })
   }
 
   // Inventaire réservé au superadmin : aucune empreinte de mot de passe,
@@ -567,25 +676,6 @@ Deno.serve(async (req) => {
     return json({ status: 'password_updated' })
   }
 
-  if (mode === 'admin_reset') {
-    if (!['superadmin', 'administrateur_caserne'].includes(callerRole)) return json({ error: 'forbidden' }, 403)
-    const targetLogin = normalizeLogin(payload.login)
-    const newPassword = String(payload.newPassword ?? '')
-    const { data: target } = await admin.from('agai_identity_credentials').select('*').eq('login', targetLogin).maybeSingle()
-    if (!target || targetLogin === callerLogin || (callerRole !== 'superadmin' &&
-      (target.caserne_id !== effectiveStation || ['superadmin','chef_corps','administrateur_caserne'].includes(target.app_role))))
-      return json({ error: 'forbidden' }, 403)
-    if (newPassword.length < 12) return json({ error: 'password_policy' }, 400)
-    const hash = await hashLegacyPassword(newPassword)
-    const changed = await admin.from('agai_identity_credentials').update({ password_hash: hash, source_updated_at: new Date().toISOString() }).eq('login', targetLogin)
-    if (changed.error) return json({ error: 'credential_update_failed' }, 503)
-    const { data: targetLink } = await admin.from('agai_auth_links').select('*').eq('login', targetLogin).maybeSingle()
-    if (targetLink?.auth_user_id) {
-      const authChanged = await admin.auth.admin.updateUserById(targetLink.auth_user_id, { password: newPassword })
-      if (authChanged.error) return json({ error: 'identity_update_failed' }, 503)
-    }
-    return json({ status: 'password_updated' })
-  }
 
   return json({ error: 'unsupported_mode' }, 400)
 })

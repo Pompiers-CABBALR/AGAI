@@ -1,0 +1,232 @@
+{
+  "preparedAt": "2026-12-25T18:24:57.230Z",
+  "baseCommit": "77308e3ce0f45bef28133bc86bd6edbe9bc457ee",
+  "proposedVersion": "V202612_0045",
+  "productionModified": false,
+  "hostedProjectsCreated": 0,
+  "paidResourcesCreated": 0,
+  "javaScript": {
+    "modules": {
+      "passed": 779,
+      "failed": 0
+    },
+    "bundle": {
+      "passed": 779,
+      "failed": 0
+    }
+  },
+  "sql": {
+    "selectedSuite": {
+      "passed": 36,
+      "failed": 0
+    },
+    "finalRecoveryCases": {
+      "passed": 7,
+      "failed": 0
+    }
+  },
+  "nativeAuth": {
+    "passed": 37,
+    "failed": 0,
+    "blocked": false,
+    "services": {
+      "postgres": "17.12",
+      "auth": "v2.200.0",
+      "postgrest": "16.8",
+      "deno": "2.9.10",
+      "supabaseJs": "2.121.0"
+    },
+    "servicesStopped": true,
+    "results": [
+      {
+        "name": "real Auth rejects a superadmin profile write without PIN elevation",
+        "status": "passed"
+      },
+      {
+        "name": "real session and superadmin PIN allow one audited global qualification save",
+        "status": "passed"
+      },
+      {
+        "name": "both real authenticated directory RPCs show the saved global roles",
+        "status": "passed"
+      },
+      {
+        "name": "stale profile save returns finite HTTP 409 with no write or audit change",
+        "status": "passed"
+      },
+      {
+        "name": "anonymous, agents, other station and chief cannot change global qualifications",
+        "status": "passed"
+      },
+      {
+        "name": "anonymous and ordinary agents cannot enumerate the privileged directories",
+        "status": "passed"
+      },
+      {
+        "name": "the chief personal profile requires a profile PIN and remains read only",
+        "status": "passed"
+      },
+      {
+        "name": "a fresh real Auth session requires PIN elevation again and retains saved qualifications",
+        "status": "passed"
+      },
+      {
+        "name": "the notification endpoint checks a real own Auth session",
+        "status": "passed"
+      },
+      {
+        "name": "a real authenticated test records denied outbound transport without contacting any provider",
+        "status": "passed"
+      },
+      {
+        "name": "a repeated real device test is rate limited",
+        "status": "passed"
+      },
+      {
+        "name": "directory rollback leaves all saved profiles, audit and finite conflicts intact",
+        "status": "passed"
+      },
+      {
+        "name": "unused migration rollback restores access definition and can be reapplied without data changes",
+        "status": "passed"
+      },
+      {
+        "name": "recovery tables, service RPC and audit are inaccessible to ordinary and anonymous callers",
+        "status": "passed"
+      },
+      {
+        "name": "reset is refused without administrator PIN elevation and leaves credentials unchanged",
+        "status": "passed"
+      },
+      {
+        "name": "administrators cannot reset themselves, privileged accounts or another station",
+        "status": "passed"
+      },
+      {
+        "name": "legacy permanent administrative reset is rejected with no state change",
+        "status": "passed"
+      },
+      {
+        "name": "a provisional expires exactly 24 hours after issue and only its hash is stored",
+        "status": "passed"
+      },
+      {
+        "name": "old JWTs cannot read tables, bypass RPCs, elevate PIN or access the notification service",
+        "status": "passed"
+      },
+      {
+        "name": "restrictive RLS also blocks an own-row policy outside the REST pre-request hook",
+        "status": "passed"
+      },
+      {
+        "name": "the provisional cannot create a direct Supabase Auth session",
+        "status": "passed"
+      },
+      {
+        "name": "a provisional login returns only a limited recovery token and creates no Auth session",
+        "status": "passed"
+      },
+      {
+        "name": "mismatch, weak password, wrong token and reuse of the provisional do not change the credential",
+        "status": "passed"
+      },
+      {
+        "name": "the provisional remains usable just before 24 hours without granting application access",
+        "status": "passed"
+      },
+      {
+        "name": "expiry is enforced at exactly 24 hours by database time and does not restore the old password",
+        "status": "passed"
+      },
+      {
+        "name": "reissuing invalidates the previous provisional and recovery grant",
+        "status": "passed"
+      },
+      {
+        "name": "an expired form grant can be renewed without extending the 24-hour provisional",
+        "status": "passed"
+      },
+      {
+        "name": "an injected auth_update failure stays closed and permits a safe retry",
+        "status": "passed"
+      },
+      {
+        "name": "an injected signout failure stays closed and permits a safe retry",
+        "status": "passed"
+      },
+      {
+        "name": "an injected finish failure stays closed and permits a safe retry",
+        "status": "passed"
+      },
+      {
+        "name": "completion atomically consumes recovery rights and saves the personal password",
+        "status": "passed"
+      },
+      {
+        "name": "only a new real Auth login can access data after completion; every prior token stays blocked",
+        "status": "passed"
+      },
+      {
+        "name": "concurrent completions cannot consume the same recovery twice",
+        "status": "passed"
+      },
+      {
+        "name": "superadmin can issue for a privileged account while that account still receives no provisional session",
+        "status": "passed"
+      },
+      {
+        "name": "an agent who has never signed in can recover without a provisional Auth password or lost profile",
+        "status": "passed"
+      },
+      {
+        "name": "rollback refuses to remove safeguards once recoveries exist and preserves all data and audit",
+        "status": "passed"
+      },
+      {
+        "name": "all operational records, validated reports, PILP and qualifications are byte-for-byte unchanged",
+        "status": "passed"
+      }
+    ]
+  },
+  "denoTypecheck": {
+    "status": "passed",
+    "sdkVersion": "2.121.0",
+    "dependenciesLocked": true
+  },
+  "browser": [
+    {
+      "viewportWidth": 390,
+      "status": "passed",
+      "fictitiousData": true
+    },
+    {
+      "viewportWidth": 1366,
+      "status": "passed",
+      "fictitiousData": true
+    }
+  ],
+  "operationalRowsUnchanged": true,
+  "migrationAppliedToProduction": false,
+  "sourceSha256": [
+    {
+      "path": "supabase/functions/agai-account-link/index.ts",
+      "sha256": "a1ced800fc216bf5804f3451d2b1a2c01a17d7b328209748e7c482d5959a1470"
+    },
+    {
+      "path": "supabase/functions/agai-account-link/deno.lock",
+      "sha256": "55d5e9d33b2d123ea6eccdc10b55cb77a4b5d49be5b3a1ff3d07d80a8af1ab54"
+    },
+    {
+      "path": "supabase/migrations/20261225175838_password_recovery_24h.sql",
+      "sha256": "4de4ed855e963647083f4b2463fb062776e05050be1707d932dbbad8b4a18489"
+    },
+    {
+      "path": "modules/36-password-recovery-js.js",
+      "sha256": "4ae35859bc1d04f26fc9381ab37e65e65ca3a297fedad4a6a57c2efa4cb26485"
+    },
+    {
+      "path": "app.js",
+      "sha256": "dfef2c4e77c93ca42301b023f79d5e94dc8650a07ab644eafe5e01138ad06765"
+    }
+  ]
+}

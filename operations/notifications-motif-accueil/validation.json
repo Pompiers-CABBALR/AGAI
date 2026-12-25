@@ -1,0 +1,116 @@
+{
+  "preparedAt": "2026-12-25T17:47:50.544Z",
+  "baseCommit": "77308e3ce0f45bef28133bc86bd6edbe9bc457ee",
+  "proposedVersion": "V202612_0044",
+  "productionModified": false,
+  "paidResourcesCreated": 0,
+  "sqlMigrationsAdded": 0,
+  "javaScript": {
+    "lastCompleteModulesSuite": {
+      "passed": 783,
+      "failed": 0
+    },
+    "lastCompleteBundleSuite": {
+      "passed": 783,
+      "failed": 0
+    },
+    "finalHomeNotificationScenariosEachMode": {
+      "passed": 7,
+      "failed": 0
+    },
+    "addedNonblockingWorkerRegressionIncluded": true
+  },
+  "sql": {
+    "passed": 29,
+    "failed": 0
+  },
+  "denoInterop": {
+    "passed": 2,
+    "failed": 0,
+    "externalNetworkPermission": false
+  },
+  "nativeAuth": {
+    "passed": 14,
+    "failed": 0,
+    "blocked": false,
+    "services": {
+      "postgres": "17.12",
+      "auth": "v2.200.0",
+      "postgrest": "16.8",
+      "deno": "2.9.10",
+      "supabaseJs": "2.121.0"
+    },
+    "servicesStopped": true,
+    "results": [
+      {
+        "name": "real Auth rejects a superadmin profile write without PIN elevation",
+        "status": "passed"
+      },
+      {
+        "name": "real session and superadmin PIN allow one audited global qualification save",
+        "status": "passed"
+      },
+      {
+        "name": "both real authenticated directory RPCs show the saved global roles",
+        "status": "passed"
+      },
+      {
+        "name": "stale profile save returns finite HTTP 409 with no write or audit change",
+        "status": "passed"
+      },
+      {
+        "name": "anonymous, agents, other station and chief cannot change global qualifications",
+        "status": "passed"
+      },
+      {
+        "name": "anonymous and ordinary agents cannot enumerate the privileged directories",
+        "status": "passed"
+      },
+      {
+        "name": "the chief personal profile requires a profile PIN and remains read only",
+        "status": "passed"
+      },
+      {
+        "name": "a fresh real Auth session requires PIN elevation again and retains saved qualifications",
+        "status": "passed"
+      },
+      {
+        "name": "the notification endpoint checks a real own Auth session",
+        "status": "passed"
+      },
+      {
+        "name": "a real authenticated test records denied outbound transport without contacting any provider",
+        "status": "passed"
+      },
+      {
+        "name": "a repeated real device test is rate limited",
+        "status": "passed"
+      },
+      {
+        "name": "real Auth inbox exposes only the connected account notifications",
+        "status": "passed"
+      },
+      {
+        "name": "real Auth marks only an owned event and rejects invalid eventId without other writes",
+        "status": "passed"
+      },
+      {
+        "name": "directory rollback leaves all saved profiles, audit and finite conflicts intact",
+        "status": "passed"
+      }
+    ]
+  },
+  "browser": [
+    {
+      "viewportWidth": 390,
+      "status": "passed",
+      "fictitiousData": true
+    },
+    {
+      "viewportWidth": 1366,
+      "status": "passed",
+      "fictitiousData": true
+    }
+  ],
+  "newMotifPhysicalDeviceReceptionConfirmed": false
+}

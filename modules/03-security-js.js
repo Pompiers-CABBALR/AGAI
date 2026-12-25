@@ -51,6 +51,10 @@ function _agaiAuthAccessToken(){
   return String(session.access_token);
 }
 function _agaiStoreAuthSession(session){
+  if((!session||session._agai_link_login!==_agaiAuthSession?._agai_link_login)
+    &&typeof agaiNotificationsSessionReset==='function')agaiNotificationsSessionReset();
+  if((!session||session._agai_link_login!==_agaiAuthSession?._agai_link_login)
+    &&typeof agaiPasswordRecoveryDiscard==='function')agaiPasswordRecoveryDiscard();
   _agaiAuthSession=session&&session.access_token?session:null;
   if(!_agaiAuthSession)_agaiAuthRefreshFailureCount=0;
   try{
@@ -174,7 +178,14 @@ async function _agaiOnlineBootstrapLogin(login,password){
       body:JSON.stringify({mode:PERSONNEL_SECURE_CIS05_PILOT?'pilot_login':'login',login:normalized,password:password})
     },8000);
     const response=verified.response,result=verified.result;
+    if(!response.ok&&response.status===410&&result.error==='password_reset_expired'){
+      _agaiLoginFailureReason='password_reset_expired';return null;
+    }
     if(!response.ok){_agaiLoginFailureReason=response.status===400||response.status===401||response.status===403?'refused':'service';return null;}
+    if(result.status==='password_change_required'&&result.login===normalized
+      &&/^[0-9a-f]{48}$/.test(String(result.resetToken||''))&&typeof agaiPasswordRecoveryStart==='function'){
+      agaiPasswordRecoveryStart(result);_agaiLoginFailureReason='password_change_required';return null;
+    }
     if(result.personnelEnforcementEnabled!==true||!result.session||!result.session.access_token
       ||result.login!==normalized||!result.profile||result.profile.login!==normalized
       ||result.profile.caserneId!==result.caserneId||result.profile.appRole!==result.appRole){_agaiLoginFailureReason='service';return null;}
@@ -870,6 +881,7 @@ async function _agaiCreateNewAuthAccount(account,password,loginSessionToken){
   return outcome;
 }
 async function _agaiLinkedPasswordChange(mode,login,newPassword,currentPassword){
+  if(mode!=='change_password')return false;
   if(AUTH_LINK_MODE!=='on'||!_agaiAuthLinkLoginEligible(login))return false;
   const token=_agaiAuthAccessToken();
   if(!token)return false;
