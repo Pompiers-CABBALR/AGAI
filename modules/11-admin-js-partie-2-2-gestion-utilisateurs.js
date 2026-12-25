@@ -1,24 +1,11 @@
 // === MODULE: admin.js (partie 2/2 — gestion utilisateurs) ===
 // ────────────────── ADMIN ──────────────────
 function showResetPwd(login){
-  // Toggle the inline password form for this user
-  document.querySelectorAll('[id^="pwd-form-"]').forEach(el=>{if(el.id!=='pwd-form-'+login)el.style.display='none';});
-  const form=document.getElementById('pwd-form-'+login);
-  if(form)form.style.display=form.style.display==='none'||form.style.display===''?'flex':'none';
+  if(CU&&login===CU.l){showT('params',document.getElementById('nav-params'));return;}
+  return agaiAdminResetPassword(login);
 }
 async function resetPwd(login){
-  const inp=document.getElementById('pwd-inp-'+login);
-  if(!inp||!inp.value.trim()){showToast('Saisir un nouveau mot de passe.','warn');return;}
-  const pwdErr=passwordPolicyError(inp.value);
-  if(pwdErr){showToast(pwdErr,'warn');return;}
-  const u=USERS.find(x=>x.l===login);
-  if(!u)return;
-  if(!await _agaiLinkedPasswordChange('admin_reset',login,inp.value.trim())){showToast('Mot de passe non modifié : liaison serveur indisponible.','error');return;}
-  const hashed=await hashPassword(inp.value.trim()); // P1
-  u.p=hashed;
-  if(CU&&CU.l===login)CU.p=hashed;
-  inp.value='';
-  saveData();rAdm();
+  return agaiAdminResetPassword(login);
 }
 function isChefCentre(){return CU&&CU.fonction==='Chef de centre';}
 
@@ -251,13 +238,9 @@ function rAdm(){
     const fonct2Opts=["Chef d'agrès tout engin","Chef d'agrès 1 équipe","Chef d'équipe","Équipier"];
     const fonct2Cell=showFonct2?(isSA&&!saEditable||u.responsableFormation===true&&!isSuperAdmin())?`<td style="font-size:12px;color:var(--t2);">${u.fonction2||'—'}</td>`:`<td><select onchange="updateUser('${u.l}','fonction2',this.value)" style="width:160px;padding:3px 5px;border:1px solid var(--brd);border-radius:5px;font-size:11px;"><option value="">— Aucune —</option>${fonct2Opts.map(f=>`<option${f===(u.fonction2||'')?' selected':''}>${f}</option>`).join('')}</select></td>`:`<td style="color:var(--t2);font-size:11px;text-align:center;">—</td>`;
     const pwdCell=(isSA&&!saEditable)?'<td style="color:var(--t2);font-size:11px;">—</td>':`<td style="white-space:nowrap;">
-      <button style="background:var(--bg);color:var(--t2);border:1px solid var(--brd);border-radius:5px;padding:3px 8px;font-size:11px;cursor:pointer;" onclick="showResetPwd('${u.l}')">&#x1F511; Modifier</button>
+      <button style="background:var(--bg);color:var(--t2);border:1px solid var(--brd);border-radius:5px;padding:3px 8px;font-size:11px;cursor:pointer;" onclick="showResetPwd(${escHtml(JSON.stringify(u.l))})">&#x1F511; ${u.l===CU.l?'Mon mot de passe':'Provisoire 24 h'}</button>
       ${u.l!==CU.l?`<button type="button" class="btn sm" onclick="agaiPinResetOther('${u.l}')" title="Réinitialiser le code personnel à six chiffres">Code 6 chiffres</button>`:''}
-      <div id="pwd-form-${u.l}" style="display:none;margin-top:4px;gap:4px;align-items:center;">
-        <input type="password" id="pwd-inp-${u.l}" placeholder="Nouveau mdp" style="width:90px;padding:3px 6px;border:1px solid var(--brd);border-radius:5px;font-size:11px;"/>
-        <button style="background:var(--grn);color:#fff;border:none;border-radius:5px;padding:3px 7px;font-size:10px;cursor:pointer;" onclick="resetPwd('${u.l}')">✓</button>
-        <button style="background:none;border:none;color:var(--t2);cursor:pointer;font-size:13px;" onclick="document.getElementById('pwd-form-${u.l}').style.display='none'">✕</button>
-      </div>
+
     </td>`;
     const rightsCell=(isSA&&!saEditable)?RIGHTS_SHORT.map(()=>'<td style="text-align:center;"><input type="checkbox" checked disabled></td>').join('')
       :RIGHTS_SHORT.map(r=>{

@@ -1546,6 +1546,8 @@ function _agaiAuthAccessToken(){
   return String(session.access_token);
 }
 function _agaiStoreAuthSession(session){
+  if((!session||session._agai_link_login!==_agaiAuthSession?._agai_link_login)
+    &&typeof agaiPasswordRecoveryDiscard==='function')agaiPasswordRecoveryDiscard();
   _agaiAuthSession=session&&session.access_token?session:null;
   if(!_agaiAuthSession)_agaiAuthRefreshFailureCount=0;
   try{
@@ -1669,7 +1671,14 @@ async function _agaiOnlineBootstrapLogin(login,password){
       body:JSON.stringify({mode:PERSONNEL_SECURE_CIS05_PILOT?'pilot_login':'login',login:normalized,password:password})
     },8000);
     const response=verified.response,result=verified.result;
+    if(!response.ok&&response.status===410&&result.error==='password_reset_expired'){
+      _agaiLoginFailureReason='password_reset_expired';return null;
+    }
     if(!response.ok){_agaiLoginFailureReason=response.status===400||response.status===401||response.status===403?'refused':'service';return null;}
+    if(result.status==='password_change_required'&&result.login===normalized
+      &&/^[0-9a-f]{48}$/.test(String(result.resetToken||''))&&typeof agaiPasswordRecoveryStart==='function'){
+      agaiPasswordRecoveryStart(result);_agaiLoginFailureReason='password_change_required';return null;
+    }
     if(result.personnelEnforcementEnabled!==true||!result.session||!result.session.access_token
       ||result.login!==normalized||!result.profile||result.profile.login!==normalized
       ||result.profile.caserneId!==result.caserneId||result.profile.appRole!==result.appRole){_agaiLoginFailureReason='service';return null;}
@@ -2365,6 +2374,7 @@ async function _agaiCreateNewAuthAccount(account,password,loginSessionToken){
   return outcome;
 }
 async function _agaiLinkedPasswordChange(mode,login,newPassword,currentPassword){
+  if(mode!=='change_password')return false;
   if(AUTH_LINK_MODE!=='on'||!_agaiAuthLinkLoginEligible(login))return false;
   const token=_agaiAuthAccessToken();
   if(!token)return false;
@@ -2766,10 +2776,13 @@ async function doLogin(){
       if(btn)btn.textContent='Chargement…';
     }):null;
     if(PERSONNEL_ONLINE_GATE&&!onlineBootstrap){
+      if(_agaiLoginFailureReason==='password_change_required')return;
       lerr.style.display='block';
       const reason=typeof _agaiLoginFailureReason==='string'?_agaiLoginFailureReason:'';
       const diagnosisAvailable=typeof _agaiLoginRepairRecordFailure==='function'&&_agaiLoginRepairRecordFailure(reason);
-      lerr.textContent=reason==='data'
+      lerr.textContent=reason==='password_reset_expired'
+          ?'Le mot de passe provisoire a expiré. Demandez-en un nouveau à un administrateur.'
+          :reason==='data'
           ?'Votre identité est vérifiée, mais les données ne chargent pas. '+(diagnosisAvailable?'Touchez « Diagnostiquer ma connexion ».':'Réessayez dans un instant.')
           :reason==='busy'
             ?'Une synchronisation est déjà en cours. Patientez puis réessayez.'
@@ -5013,7 +5026,7 @@ function editCompteSpecial(role){
     <div class="fg"><div class="fgl">Date de mise en place du nouveau grade</div><input class="fi" type="date" id="ec-grade-effective"/><div style="font-size:10px;color:var(--t2);margin-top:3px;">Obligatoire si le grade est modifié.</div></div>
     <div class="fg"><div class="fgl">Identifiant (auto)</div><input class="fi" type="text" id="ec-login" value="${acc.l}" style="font-family:monospace;font-size:12px;"/></div>
     ${acc.l===CU.l?'<div class="fg"><div class="fgl">Mot de passe actuel (si changement)</div><input class="fi" type="password" id="ec-current-mdp" autocomplete="current-password"/></div>':''}
-    <div class="fg"><div class="fgl">Nouveau mot de passe</div><input class="fi" type="password" id="ec-mdp" placeholder="Laisser vide pour ne pas changer"/></div>
+    ${acc.l===CU.l?'<div class="fg"><div class="fgl">Nouveau mot de passe</div><input class="fi" type="password" id="ec-mdp" placeholder="Laisser vide pour ne pas changer"/></div>':'<div class="fg"><button type="button" class="btn sm" onclick="agaiAdminResetPassword('+escHtml(JSON.stringify(acc.l))+')">Générer un mot de passe provisoire (24 h)</button></div>'}
     ${rightsSection}
     <div id="ec-err" style="font-size:12px;color:#E24B4A;display:none;margin-bottom:8px;"></div>
     <div class="brow">
@@ -5038,7 +5051,7 @@ async function saveCompteSpecial(role){
   const grade=document.getElementById('ec-grade').value;
   const gradeEffective=document.getElementById('ec-grade-effective').value;
   const login=document.getElementById('ec-login').value.trim().toLowerCase();
-  const mdp=document.getElementById('ec-mdp').value;
+  const mdp=document.getElementById('ec-mdp')?.value||'';
   const err=document.getElementById('ec-err');
   if(!prenom||!nom||!login){err.style.display='block';err.textContent='Champs obligatoires.';return;}
   const gradeChanged=grade!==String(acc.grade||'');
@@ -5050,7 +5063,7 @@ async function saveCompteSpecial(role){
     if(!document.getElementById('ec-current-mdp')?.value){err.style.display='block';err.textContent='Mot de passe actuel requis.';return;}
     if(!await agaiPinAuthorize('profile'))return;
   }
-  if(mdp&&!await _agaiLinkedPasswordChange(acc.l===CU.l?'change_password':'admin_reset',acc.l,mdp,document.getElementById('ec-current-mdp')?.value||'')){err.style.display='block';err.textContent='Le mot de passe n’a pas pu être sécurisé sur le serveur.';return;}
+  if(mdp&&(acc.l!==CU.l||!await _agaiLinkedPasswordChange('change_password',acc.l,mdp,document.getElementById('ec-current-mdp')?.value||''))){err.style.display='block';err.textContent='Le mot de passe n’a pas pu être sécurisé sur le serveur.';return;}
   if(gradeChanged)recordPersonnelGradeChange(acc,grade,gradeEffective,CU&&CU.l);
   acc.prenom=prenom;acc.nom=nom;acc.l=login;
   if(mdp){acc.p=await hashPassword(mdp);} // P1
@@ -5084,9 +5097,7 @@ function editAdminCaserne(cid,adminLogin){
     <div class="fg"><div class="fgl">Identifiant (généré auto)</div>
       <input class="fi" type="text" id="adm-login" value="${admin.l}" style="font-family:monospace;font-size:12px;"/>
     </div>
-    <div class="fg"><div class="fgl">Nouveau mot de passe</div>
-      <input class="fi" type="password" id="adm-mdp" placeholder="Laisser vide pour ne pas changer"/>
-    </div>
+    <div class="fg"><button type="button" class="btn sm" onclick="agaiAdminResetPassword(${escHtml(JSON.stringify(admin.l))})">Générer un mot de passe provisoire (24 h)</button></div>
     <div class="fg"><div class="fgl">Couleur de l'UT</div>
       <div style="display:flex;align-items:center;gap:8px;">
         <input type="color" id="adm-couleur" value="${cas.couleur}" style="width:40px;height:32px;border:1px solid var(--brd);border-radius:6px;cursor:pointer;"/>
@@ -5132,22 +5143,17 @@ async function saveAdminCaserne(cid,adminLogin){
   const grade=document.getElementById('adm-grade').value;
   const gradeEffective=document.getElementById('adm-grade-effective').value;
   const login=document.getElementById('adm-login').value.trim().toLowerCase();
-  const mdp=document.getElementById('adm-mdp').value;
   const couleur=document.getElementById('adm-couleur').value;
   const err=document.getElementById('adm-err');
   if(!prenom||!nom||!login){err.style.display='block';err.textContent='Prénom, nom et identifiant sont obligatoires.';return;}
   const gradeChanged=grade!==String(admin.grade||'');
   if(gradeChanged&&!gradeEffective){err.style.display='block';err.textContent='La date de mise en place est obligatoire pour modifier le grade.';return;}
-  const pwdErr=mdp?passwordPolicyError(mdp):'';
-  if(pwdErr){err.style.display='block';err.textContent=pwdErr;return;}
   const oldLogin=admin.l;
-  if(mdp&&!await _agaiLinkedPasswordChange('admin_reset',admin.l,mdp)){err.style.display='block';err.textContent='Le mot de passe n’a pas pu être sécurisé sur le serveur.';return;}
   if(gradeChanged)recordPersonnelGradeChange(admin,grade,gradeEffective,CU&&CU.l);
   admin.prenom=prenom;admin.nom=nom;admin.l=login;
   const adminLogins=getCaserneAdmins(cid).map(function(item){return item.l===oldLogin?login:item.l;});
   d.adminLogins=[...new Set(adminLogins)];
   d.adminLogin=d.adminLogins[0]||'';
-  if(mdp){admin.p=await hashPassword(mdp);} // P1
   cas.couleur=couleur;
   if(oldLogin!==login){
     CASERNE_DATA[cid].equipes?.forEach(eq=>renameEquipeLoginAlias(eq,oldLogin,login));
@@ -12888,24 +12894,11 @@ async function saveProfil(){
 // === MODULE: admin.js (partie 2/2 — gestion utilisateurs) ===
 // ────────────────── ADMIN ──────────────────
 function showResetPwd(login){
-  // Toggle the inline password form for this user
-  document.querySelectorAll('[id^="pwd-form-"]').forEach(el=>{if(el.id!=='pwd-form-'+login)el.style.display='none';});
-  const form=document.getElementById('pwd-form-'+login);
-  if(form)form.style.display=form.style.display==='none'||form.style.display===''?'flex':'none';
+  if(CU&&login===CU.l){showT('params',document.getElementById('nav-params'));return;}
+  return agaiAdminResetPassword(login);
 }
 async function resetPwd(login){
-  const inp=document.getElementById('pwd-inp-'+login);
-  if(!inp||!inp.value.trim()){showToast('Saisir un nouveau mot de passe.','warn');return;}
-  const pwdErr=passwordPolicyError(inp.value);
-  if(pwdErr){showToast(pwdErr,'warn');return;}
-  const u=USERS.find(x=>x.l===login);
-  if(!u)return;
-  if(!await _agaiLinkedPasswordChange('admin_reset',login,inp.value.trim())){showToast('Mot de passe non modifié : liaison serveur indisponible.','error');return;}
-  const hashed=await hashPassword(inp.value.trim()); // P1
-  u.p=hashed;
-  if(CU&&CU.l===login)CU.p=hashed;
-  inp.value='';
-  saveData();rAdm();
+  return agaiAdminResetPassword(login);
 }
 function isChefCentre(){return CU&&CU.fonction==='Chef de centre';}
 
@@ -13138,13 +13131,9 @@ function rAdm(){
     const fonct2Opts=["Chef d'agrès tout engin","Chef d'agrès 1 équipe","Chef d'équipe","Équipier"];
     const fonct2Cell=showFonct2?(isSA&&!saEditable||u.responsableFormation===true&&!isSuperAdmin())?`<td style="font-size:12px;color:var(--t2);">${u.fonction2||'—'}</td>`:`<td><select onchange="updateUser('${u.l}','fonction2',this.value)" style="width:160px;padding:3px 5px;border:1px solid var(--brd);border-radius:5px;font-size:11px;"><option value="">— Aucune —</option>${fonct2Opts.map(f=>`<option${f===(u.fonction2||'')?' selected':''}>${f}</option>`).join('')}</select></td>`:`<td style="color:var(--t2);font-size:11px;text-align:center;">—</td>`;
     const pwdCell=(isSA&&!saEditable)?'<td style="color:var(--t2);font-size:11px;">—</td>':`<td style="white-space:nowrap;">
-      <button style="background:var(--bg);color:var(--t2);border:1px solid var(--brd);border-radius:5px;padding:3px 8px;font-size:11px;cursor:pointer;" onclick="showResetPwd('${u.l}')">&#x1F511; Modifier</button>
+      <button style="background:var(--bg);color:var(--t2);border:1px solid var(--brd);border-radius:5px;padding:3px 8px;font-size:11px;cursor:pointer;" onclick="showResetPwd(${escHtml(JSON.stringify(u.l))})">&#x1F511; ${u.l===CU.l?'Mon mot de passe':'Provisoire 24 h'}</button>
       ${u.l!==CU.l?`<button type="button" class="btn sm" onclick="agaiPinResetOther('${u.l}')" title="Réinitialiser le code personnel à six chiffres">Code 6 chiffres</button>`:''}
-      <div id="pwd-form-${u.l}" style="display:none;margin-top:4px;gap:4px;align-items:center;">
-        <input type="password" id="pwd-inp-${u.l}" placeholder="Nouveau mdp" style="width:90px;padding:3px 6px;border:1px solid var(--brd);border-radius:5px;font-size:11px;"/>
-        <button style="background:var(--grn);color:#fff;border:none;border-radius:5px;padding:3px 7px;font-size:10px;cursor:pointer;" onclick="resetPwd('${u.l}')">✓</button>
-        <button style="background:none;border:none;color:var(--t2);cursor:pointer;font-size:13px;" onclick="document.getElementById('pwd-form-${u.l}').style.display='none'">✕</button>
-      </div>
+
     </td>`;
     const rightsCell=(isSA&&!saEditable)?RIGHTS_SHORT.map(()=>'<td style="text-align:center;"><input type="checkbox" checked disabled></td>').join('')
       :RIGHTS_SHORT.map(r=>{
@@ -22254,7 +22243,7 @@ function exportAdminMonthlyExcel(){
 //   2. Si oui → un bandeau invite l'utilisateur à recharger (il garde la main).
 //   3. Le rechargement reste toujours manuel afin de ne jamais interrompre
 //      un départ, une intervention ou une consultation opérationnelle.
-const APP_VERSION='V202612_0043';
+const APP_VERSION='V202612_0045';
 const _VER_CHECK_MS=2*60*1000;      // contrôle toutes les 2 minutes
 let _verNouvelle=null;              // version détectée en ligne
 let _verReloading=false;
@@ -36267,7 +36256,7 @@ let AGAI_NOTIFICATION_SW=null;
 function agaiNotificationWorker(){
   if(AGAI_NOTIFICATION_SW)return AGAI_NOTIFICATION_SW;
   if(typeof navigator==='undefined'||!('serviceWorker' in navigator))return Promise.resolve(null);
-  AGAI_NOTIFICATION_SW=navigator.serviceWorker.register('agai-push-sw.js?v=V202612_0043',{scope:'/AGAI/'})
+  AGAI_NOTIFICATION_SW=navigator.serviceWorker.register('agai-push-sw.js?v=V202612_0045',{scope:'/AGAI/'})
     .catch(function(){return null;});
   return AGAI_NOTIFICATION_SW;
 }
@@ -36913,4 +36902,132 @@ function agaiReminderSettingsOpenCalendar(){
   if(CURRENT_CASERNE_ID==='EMAJ')
     agaiReminderSettingsLoad('agai-common-reminders','EMAJ',AGAI_COMMON_REMINDERS);
   else{const panel=document.getElementById('agai-common-reminders');if(panel)panel.innerHTML='';}
+}
+
+// Provisoire : droit limité au changement du mot de passe, sans session Auth.
+let AGAI_PASSWORD_RECOVERY=null;
+let AGAI_PASSWORD_ISSUE_OPEN=false;
+let AGAI_PASSWORD_ISSUE_DIALOG=null;
+const AGAI_PASSWORD_RECOVERY_MESSAGES={
+  password_reset_expired:'Le mot de passe provisoire a expiré. Demandez-en un nouveau à un administrateur.',
+  password_reset_invalid:'Cette demande n’est plus valable. Si vous venez d’enregistrer votre nouveau mot de passe, utilisez-le à la connexion. Sinon, reconnectez-vous avec le provisoire.',
+  password_reset_busy:'Un changement est déjà en cours. Patientez une minute avant de réessayer.',
+  password_confirmation_mismatch:'Les deux mots de passe ne correspondent pas.',
+  password_must_differ:'Choisissez un mot de passe différent du provisoire.',
+  password_policy:'Choisissez au moins 12 caractères avec une minuscule, une majuscule et un chiffre.',
+  forbidden:'Cette réinitialisation n’est pas autorisée avec vos droits actuels.',
+  identity_link_missing:'Le compte doit être lié à son identité serveur avant la réinitialisation.',
+  password_reset_issuing_disabled:'Les nouvelles réinitialisations sont temporairement suspendues.',
+  account_unavailable:'Ce compte n’est pas disponible. Contactez un administrateur.'
+};
+async function agaiPasswordRecoveryRequest(payload,authenticated){
+  const token=authenticated?_agaiAuthAccessToken():SB_KEY;
+  if(!token)throw Error('Connexion vérifiée nécessaire.');
+  const headers={apikey:SB_KEY,Authorization:'Bearer '+token,'Content-Type':'application/json','x-device-id':agaiDeviceId()};
+  const response=await _agaiAuthFetchWithTimeout(AUTH_LINK_ENDPOINT,{
+    method:'POST',headers:authenticated?_agaiAdminStationEdgeHeaders(headers):headers,
+    body:JSON.stringify(payload),cache:'no-store'
+  },15000);
+  const data=await response.json().catch(function(){return {};});
+  if(!response.ok)throw Error(AGAI_PASSWORD_RECOVERY_MESSAGES[data.error]||'Service de récupération indisponible. Réessayez dans quelques instants.');
+  return data;
+}
+function agaiPasswordRecoveryDiscard(){
+  AGAI_PASSWORD_RECOVERY=null;
+  for(const id of ['agai-recovery-new','agai-recovery-confirm']){const field=document.getElementById(id);if(field)field.value='';}
+  const panel=document.getElementById('agai-password-recovery');if(panel)panel.hidden=true;
+  if(document.body)document.body.classList.remove('password-recovery-active');
+  if(AGAI_PASSWORD_ISSUE_DIALOG){
+    const secret=AGAI_PASSWORD_ISSUE_DIALOG.querySelector('#agai-password-issue-secret');if(secret)secret.value='';
+    if(AGAI_PASSWORD_ISSUE_DIALOG.open)AGAI_PASSWORD_ISSUE_DIALOG.close();
+  }
+}
+function agaiPasswordRecoveryStart(data){
+  if(typeof _agaiOnlineDiscardPreparedLogin==='function')_agaiOnlineDiscardPreparedLogin();
+  if(typeof _rcStopRealtime==='function')_rcStopRealtime();
+  if(typeof _rcStopPolling==='function')_rcStopPolling();
+  AGAI_PASSWORD_RECOVERY={login:data.login,token:data.resetToken,busy:false};
+  document.getElementById('lp').value='';
+  document.getElementById('app').style.display='none';
+  const globalView=document.getElementById('global-view');if(globalView)globalView.style.display='none';
+  document.getElementById('lw').style.display='flex';
+  document.body.classList.add('password-recovery-active');
+  const panel=document.getElementById('agai-password-recovery');panel.hidden=false;
+  document.getElementById('agai-recovery-login').textContent=data.login;
+  document.getElementById('agai-recovery-new').value='';document.getElementById('agai-recovery-confirm').value='';
+  document.getElementById('agai-recovery-message').textContent='';
+  document.getElementById('agai-recovery-new').focus();
+}
+function agaiPasswordRecoveryCancel(){
+  if(AGAI_PASSWORD_RECOVERY?.busy)return;
+  AGAI_PASSWORD_RECOVERY=null;
+  document.getElementById('agai-recovery-new').value='';document.getElementById('agai-recovery-confirm').value='';
+  document.getElementById('agai-password-recovery').hidden=true;
+  document.body.classList.remove('password-recovery-active');
+  document.getElementById('lp').focus();
+}
+async function agaiPasswordRecoveryComplete(event){
+  if(event)event.preventDefault();
+  const state=AGAI_PASSWORD_RECOVERY;if(!state||state.busy)return;
+  const password=document.getElementById('agai-recovery-new').value;
+  const confirm=document.getElementById('agai-recovery-confirm').value;
+  const message=document.getElementById('agai-recovery-message');
+  const error=passwordPolicyError(password)||(password!==confirm?AGAI_PASSWORD_RECOVERY_MESSAGES.password_confirmation_mismatch:'');
+  if(error){message.textContent=error;return;}
+  state.busy=true;document.getElementById('agai-recovery-submit').disabled=true;message.textContent='Enregistrement sécurisé…';
+  try{
+    const data=await agaiPasswordRecoveryRequest({mode:'complete_password_reset',login:state.login,
+      resetToken:state.token,newPassword:password,confirmPassword:confirm},false);
+    if(AGAI_PASSWORD_RECOVERY!==state)return;
+    if(data.status!=='password_updated'||data.requireLogin!==true)throw Error('Le changement n’a pas pu être confirmé.');
+    state.busy=false;agaiPasswordRecoveryCancel();
+    document.getElementById('lu').value=state.login;
+    const loginError=document.getElementById('lerr');loginError.textContent='Mot de passe enregistré. Connectez-vous avec votre nouveau mot de passe.';loginError.style.display='block';
+  }catch(error){if(AGAI_PASSWORD_RECOVERY===state)message.textContent=error.message||'Enregistrement indisponible.';}
+  finally{state.busy=false;document.getElementById('agai-recovery-submit').disabled=false;}
+}
+async function agaiAdminResetPassword(login){
+  if(AGAI_PASSWORD_ISSUE_OPEN||!CU||login===CU.l||!(isSuperAdmin()||isAdminModeActive()))return;
+  AGAI_PASSWORD_ISSUE_OPEN=true;
+  try{
+    if(typeof agaiPinAuthorize==='function'&&!await agaiPinAuthorize(isSuperAdmin()?'superadmin':'admin'))return;
+    const owner=CU;
+    const dialog=document.createElement('dialog');dialog.className='agai-password-dialog';
+    AGAI_PASSWORD_ISSUE_DIALOG=dialog;
+    dialog.setAttribute('aria-labelledby','agai-password-issue-title');
+    dialog.innerHTML='<h2 id="agai-password-issue-title">Mot de passe provisoire</h2>'
+      +'<p>Compte : <strong id="agai-password-issue-login"></strong></p>'
+      +'<p>Après vérification de l’identité de l’agent, générez un provisoire valable 24 heures. Il devra choisir son mot de passe à sa connexion. Les anciennes sessions du compte perdront leur accès.</p>'
+      +'<div id="agai-password-issue-result" hidden><label for="agai-password-issue-secret">À communiquer confidentiellement à l’agent</label>'
+      +'<textarea id="agai-password-issue-secret" readonly autocomplete="off" spellcheck="false"></textarea>'
+      +'<p id="agai-password-issue-expiry"></p><p>Ce mot de passe ne sera plus affiché après fermeture.</p>'
+      +'<button type="button" class="btn sm" id="agai-password-issue-copy">Copier le provisoire</button></div>'
+      +'<p id="agai-password-issue-message" role="status"></p>'
+      +'<div class="brow"><button type="button" class="btn pr" id="agai-password-issue-generate">Générer le provisoire</button>'
+      +'<button type="button" class="btn" id="agai-password-issue-close">Fermer</button></div>';
+    document.body.appendChild(dialog);
+    const find=function(id){return dialog.querySelector('#agai-password-issue-'+id);};
+    find('login').textContent=login;
+    let busy=false;
+    find('generate').onclick=async function(){
+      if(CU!==owner){dialog.close();return;}
+      if(busy)return;busy=true;find('generate').disabled=true;find('close').disabled=true;find('message').textContent='Génération…';
+      try{
+        const data=await agaiPasswordRecoveryRequest({mode:'admin_reset_provisional',login:login},true);
+        if(CU!==owner||!dialog.open)return;
+        if(data.status!=='provisional_password_issued'||typeof data.temporaryPassword!=='string')throw Error('La génération n’a pas pu être confirmée.');
+        find('secret').value=data.temporaryPassword;find('result').hidden=false;find('generate').hidden=true;
+        find('expiry').textContent='Valable jusqu’au '+new Date(data.expiresAt).toLocaleString('fr-FR',{timeZone:'Europe/Paris'})+' (heure de Paris).';
+        find('message').textContent='Le changement sera obligatoire à la prochaine connexion.';
+      }catch(error){if(dialog.open)find('message').textContent=error.message||'Génération indisponible.';find('generate').disabled=false;}
+      finally{busy=false;find('close').disabled=false;}
+    };
+    find('copy').onclick=async function(){
+      try{await navigator.clipboard.writeText(find('secret').value);find('message').textContent='Provisoire copié. Transmettez-le confidentiellement.';}
+      catch(_error){find('secret').focus();find('secret').select();find('message').textContent='Sélectionnez puis copiez le provisoire.';}
+    };
+    dialog.addEventListener('cancel',function(event){if(busy)event.preventDefault();});
+    find('close').onclick=function(){if(!busy)dialog.close();};
+    await new Promise(function(resolve){dialog.addEventListener('close',function(){find('secret').value='';dialog.remove();resolve();},{once:true});dialog.showModal();});
+  }finally{AGAI_PASSWORD_ISSUE_OPEN=false;AGAI_PASSWORD_ISSUE_DIALOG=null;}
 }

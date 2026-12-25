@@ -45,6 +45,14 @@ window.addEventListener('load',function(){
     step.getBoundingClientRect=originalRect;
     syncAppelNatureViewport();
   }catch(error){errors.push('appel:'+String(error&&error.message||error));}
+  try{
+    agaiPasswordRecoveryStart({login:'agent.fictif',resetToken:'a'.repeat(48)});
+    if(document.getElementById('agai-password-recovery').hidden)errors.push('recuperation-absente');
+    if(getComputedStyle(document.getElementById('lu').parentElement).display!=='none')errors.push('ancienne-connexion-visible');
+    if(getComputedStyle(document.getElementById('agai-recovery-new').parentElement).display==='none')errors.push('nouveau-mot-de-passe-masque');
+    if(document.getElementById('app').style.display!=='none'||CU)errors.push('application-ouverte-au-provisoire');
+    agaiPasswordRecoveryCancel();
+  }catch(error){errors.push('recuperation:'+String(error&&error.message||error));}
   document.body.setAttribute('data-agai-smoke',errors.length?'FAIL':'PASS');
   document.body.setAttribute('data-agai-smoke-details',errors.join(' | '));
 });

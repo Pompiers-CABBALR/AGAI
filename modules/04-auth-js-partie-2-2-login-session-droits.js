@@ -96,10 +96,13 @@ async function doLogin(){
       if(btn)btn.textContent='Chargement…';
     }):null;
     if(PERSONNEL_ONLINE_GATE&&!onlineBootstrap){
+      if(_agaiLoginFailureReason==='password_change_required')return;
       lerr.style.display='block';
       const reason=typeof _agaiLoginFailureReason==='string'?_agaiLoginFailureReason:'';
       const diagnosisAvailable=typeof _agaiLoginRepairRecordFailure==='function'&&_agaiLoginRepairRecordFailure(reason);
-      lerr.textContent=reason==='data'
+      lerr.textContent=reason==='password_reset_expired'
+          ?'Le mot de passe provisoire a expiré. Demandez-en un nouveau à un administrateur.'
+          :reason==='data'
           ?'Votre identité est vérifiée, mais les données ne chargent pas. '+(diagnosisAvailable?'Touchez « Diagnostiquer ma connexion ».':'Réessayez dans un instant.')
           :reason==='busy'
             ?'Une synchronisation est déjà en cours. Patientez puis réessayez.'
