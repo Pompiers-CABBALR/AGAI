@@ -22247,7 +22247,7 @@ function exportAdminMonthlyExcel(){
 //   2. Si oui → un bandeau invite l'utilisateur à recharger (il garde la main).
 //   3. Le rechargement reste toujours manuel afin de ne jamais interrompre
 //      un départ, une intervention ou une consultation opérationnelle.
-const APP_VERSION='V202612_0046';
+const APP_VERSION='V202612_0047';
 const _VER_CHECK_MS=2*60*1000;      // contrôle toutes les 2 minutes
 let _verNouvelle=null;              // version détectée en ligne
 let _verReloading=false;
@@ -36262,7 +36262,7 @@ let AGAI_NOTIFICATION_SW=null;
 function agaiNotificationWorker(){
   if(AGAI_NOTIFICATION_SW)return AGAI_NOTIFICATION_SW;
   if(typeof navigator==='undefined'||!('serviceWorker' in navigator))return Promise.resolve(null);
-  AGAI_NOTIFICATION_SW=navigator.serviceWorker.register('agai-push-sw.js?v=V202612_0046',{scope:'/AGAI/'})
+  AGAI_NOTIFICATION_SW=navigator.serviceWorker.register('agai-push-sw.js?v=V202612_0047',{scope:'/AGAI/'})
     .catch(function(){return null;});
   return AGAI_NOTIFICATION_SW;
 }
@@ -36602,7 +36602,7 @@ function agaiNotificationsState(){
   if(!CU){if(AGAI_NOTIFICATION_INBOX)agaiNotificationsSessionReset();return null;}
   if(!AGAI_NOTIFICATION_INBOX||AGAI_NOTIFICATION_INBOX.owner!==CU||AGAI_NOTIFICATION_INBOX.login!==CU.l){
     agaiNotificationsSessionReset();
-    AGAI_NOTIFICATION_INBOX={owner:CU,login:CU.l,rows:[],loaded:false,attemptAt:0,loading:null,error:'',marking:new Set()};
+    AGAI_NOTIFICATION_INBOX={owner:CU,login:CU.l,rows:[],loaded:false,attemptAt:0,loading:null,error:'',marking:new Set(),homeExpanded:false};
   }
   return AGAI_NOTIFICATION_INBOX;
 }
@@ -36628,19 +36628,26 @@ function agaiNotificationRowHtml(row,state){
 }
 function agaiNotificationsRender(){
   const state=agaiNotificationsState();if(!state)return;
-  const rows=agaiNotificationRows(state),unread=rows.filter(function(row){return !row.read_at;}).length;
+  const rows=agaiNotificationRows(state),unreadRows=rows.filter(function(row){return !row.read_at;}),unread=unreadRows.length;
   const badge=document.getElementById('agai-notifications-count');
   if(badge){badge.textContent=String(unread);badge.hidden=!unread;}
   const status=state.error?'Actualisation indisponible. Réessayez dans quelques instants.'
     :!state.loaded?'Chargement des notifications…':!rows.length?'Aucune notification reçue.':'';
   const home=document.getElementById('acc-notifications');
   if(home){
+    if(state.loaded&&!unread&&!state.error)state.homeExpanded=false;
     home.hidden=false;
-    home.innerHTML='<div class="acc-notifications-heading"><h2 id="acc-notifications-title">🔔 Mes notifications'
-      +(unread?'<span class="acc-notifications-unread">'+unread+' non lue'+(unread>1?'s':'')+'</span>':'')+'</h2>'
-      +'<button type="button" class="btn sm" onclick="agaiNotificationsOpen()">Voir toutes</button></div>'
-      +rows.slice(0,3).map(function(row){return agaiNotificationRowHtml(row,state);}).join('')
-      +'<p class="agai-notification-status" role="status">'+escHtml(status)+'</p>'
+    home.innerHTML='<div class="acc-notifications-heading"><h2 id="acc-notifications-title">'
+      +'<button type="button" id="acc-notifications-toggle" class="acc-notifications-toggle" aria-controls="acc-notifications-list"'
+      +' aria-expanded="'+state.homeExpanded+'" '+(state.loaded&&!unread&&!state.error?'disabled ':'')
+      +'onclick="agaiNotificationsToggleHome()"><span>🔔 Notifications</span>'
+      +'<span class="acc-notifications-unread'+(!unread?' acc-notifications-empty':'')+'" aria-label="'+unread+' notification'+(unread>1?'s':'')+' non lue'+(unread>1?'s':'')+'">'+unread+'</span>'
+      +'<span class="acc-notifications-chevron" aria-hidden="true">⌄</span></button></h2>'
+      +'<button type="button" class="btn sm" onclick="agaiNotificationsOpen()">Historique</button></div>'
+      +'<div id="acc-notifications-list"'+(state.homeExpanded?'':' hidden')+'>'
+      +unreadRows.slice(0,3).map(function(row){return agaiNotificationRowHtml(row,state);}).join('')
+      +(unread>3?'<p class="agai-notification-status">3 affichées sur '+unread+' non lues. Retrouvez les autres dans l’historique.</p>':'')+'</div>'
+      +'<p class="agai-notification-status" role="status">'+escHtml(state.error||!state.loaded?status:!unread?'Aucune notification non lue.':'')+'</p>'
       +(state.error?'<button type="button" class="btn sm" onclick="agaiNotificationsInboxLoad()">Réessayer</button>':'');
   }
   const target=document.getElementById('agai-notifications-inbox');
@@ -36648,6 +36655,19 @@ function agaiNotificationsRender(){
     +'onclick="agaiNotificationsMarkRead()">Tout marquer comme lu</button>':'')
     +rows.map(function(row){return agaiNotificationRowHtml(row,state);}).join('')
     +'<p class="agai-notification-status" role="status">'+escHtml(status)+'</p>';
+}
+function agaiNotificationsToggleHome(){
+  const state=agaiNotificationsState();if(!state)return;
+  state.homeExpanded=!state.homeExpanded;agaiNotificationsRender();
+  document.getElementById('acc-notifications-toggle')?.focus();
+}
+function agaiNotificationsSyncDeviceBadge(state){
+  const unread=state.rows.filter(function(row){return !row.read_at;}).length;
+  // L'inscription du worker est facultative et ne doit pas retenir la boîte.
+  agaiNotificationWorker().then(function(registration){
+    if(agaiNotificationsCurrent(state)&&registration?.active)
+      registration.active.postMessage({type:'AGAI_NOTIFICATION_COUNT',count:unread});
+  }).catch(function(){});
 }
 async function agaiNotificationsInboxLoad(force=true){
   const state=agaiNotificationsState();if(!state)return;
@@ -36662,12 +36682,7 @@ async function agaiNotificationsInboxLoad(force=true){
         return row&&Number.isSafeInteger(row.event_id)&&row.event_id>0;
       });
       state.loaded=true;agaiNotificationsRender();
-      const unread=state.rows.filter(function(row){return !row.read_at;}).length;
-      // L'inscription du worker est facultative et ne doit pas retenir la boîte.
-      agaiNotificationWorker().then(function(registration){
-        if(agaiNotificationsCurrent(state)&&registration?.active)
-          registration.active.postMessage({type:'AGAI_NOTIFICATION_COUNT',count:unread});
-      }).catch(function(){});
+      agaiNotificationsSyncDeviceBadge(state);
     }catch(error){if(agaiNotificationsCurrent(state)){state.error='unavailable';agaiNotificationsRender();}}
     finally{state.loading=null;}
   })();
@@ -36686,11 +36701,19 @@ async function agaiNotificationsMarkRead(eventId){
   if(eventId!==undefined&&(!Number.isSafeInteger(eventId)||!state.rows.some(function(row){return row.event_id===eventId;})))return;
   const key=eventId===undefined?'all':eventId;
   if(state.marking.has(key)||state.marking.has('all'))return;
+  const markedIds=new Set(eventId===undefined?state.rows.filter(function(row){return !row.read_at;}).map(function(row){return row.event_id;}):[eventId]);
   state.marking.add(key);agaiNotificationsRender();
   try{
     await agaiNotificationCall('mark_read',eventId===undefined?{}:{eventId:eventId});
     if(state.loading)await state.loading;
-    if(agaiNotificationsCurrent(state))await agaiNotificationsInboxLoad();
+    if(!agaiNotificationsCurrent(state))return;
+    // L'accusé serveur suffit à retirer la ligne, même si l'actualisation échoue.
+    const readAt=new Date().toISOString();
+    state.rows=state.rows.map(function(row){
+      return !row.read_at&&markedIds.has(row.event_id)?Object.assign({},row,{read_at:readAt}):row;
+    });
+    agaiNotificationsRender();agaiNotificationsSyncDeviceBadge(state);
+    await agaiNotificationsInboxLoad();
   }catch(error){if(agaiNotificationsCurrent(state))showToast(error.message||'Lecture non enregistrée.','warn');}
   finally{state.marking.delete(key);if(agaiNotificationsCurrent(state))agaiNotificationsRender();}
 }
@@ -36719,6 +36742,7 @@ function agaiNotificationConsult(eventId){
       showAstrTab('dispo',document.getElementById('astr-btn-dispo'));
     }
   }else agaiNotificationsOpen();
+  if(!row.read_at)return agaiNotificationsMarkRead(eventId);
 }
 function agaiNotificationsEditing(){
   const modal=document.getElementById('mo');
@@ -36742,7 +36766,9 @@ function agaiNotificationsShowHome(){
     AGAI_NOTIFICATION_OPEN_NOTICED=true;return;
   }
   AGAI_NOTIFICATION_OPEN_PENDING=false;AGAI_NOTIFICATION_OPEN_NOTICED=false;
+  const state=agaiNotificationsState();if(state)state.homeExpanded=true;
   showT('home',document.getElementById('nav-home'));
+  agaiNotificationsRender();
   const target=document.getElementById('acc-notifications');
   if(target){target.focus({preventScroll:true});target.scrollIntoView({block:'start'});}
 }

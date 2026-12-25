@@ -52,7 +52,11 @@ window.addEventListener('load',async function(){
     showT('home',document.getElementById('nav-home'));
     await agaiNotificationsInboxLoad();
     const home=document.getElementById('acc-notifications'),reports=document.getElementById('acc-rapports');
-    if(home.hidden||!home.textContent.includes('Mes notifications')||!home.textContent.includes('piquets'))errors.push('notifications-accueil-absentes');
+    if(home.hidden||!home.textContent.includes('Notifications')||!home.textContent.includes('piquets'))errors.push('notifications-accueil-absentes');
+    if(!document.getElementById('acc-notifications-list').hidden)errors.push('notifications-non-repliees');
+    document.getElementById('acc-notifications-toggle').click();
+    if(document.getElementById('acc-notifications-list').hidden||document.getElementById('acc-notifications-toggle').getAttribute('aria-expanded')!=='true')errors.push('notifications-depliage-inactif');
+    if(document.activeElement.id!=='acc-notifications-toggle')errors.push('notifications-focus-perdu');
     if(!(home.compareDocumentPosition(reports)&Node.DOCUMENT_POSITION_FOLLOWING))errors.push('notifications-apres-rapports');
     if(!home.querySelector('button[onclick="agaiNotificationConsult(1)"]'))errors.push('notifications-consulter-absent');
   }catch(error){errors.push('notifications:'+String(error&&error.message||error));}

@@ -1462,8 +1462,15 @@ button.annual-duty-row:hover,button.annual-duty-row:focus-visible{background:#ef
 .annual-duty-editor summary{cursor:pointer;font-weight:700;padding:4px}
 .acc-notifications{margin-top:14px;border:1px solid #bfdbfe;scroll-margin-top:16px}
 .acc-notifications-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
-.acc-notifications-heading h2{margin:0;font-size:16px}
-.acc-notifications-unread{display:inline-block;margin-left:6px;padding:2px 7px;border-radius:12px;background:#1d4ed8;color:#fff;font-size:11px;vertical-align:middle}
+.acc-notifications-heading h2{flex:1;min-width:0;margin:0;font-size:15px}
+.acc-notifications-toggle{display:flex;align-items:center;gap:8px;width:100%;min-height:44px;padding:4px 0;border:0;background:transparent;color:inherit;font:inherit;font-weight:700;text-align:left;cursor:pointer}
+.acc-notifications-toggle:focus-visible{outline:2px solid #2563eb;outline-offset:3px;border-radius:4px}
+.acc-notifications-toggle:disabled{cursor:default}
+.acc-notifications-unread{display:inline-block;flex-shrink:0;min-width:22px;padding:2px 7px;border-radius:12px;background:#1d4ed8;color:#fff;font-size:12px;text-align:center}
+.acc-notifications-empty{background:#e2e8f0;color:#475569}
+.acc-notifications-chevron{margin-left:auto;font-size:20px;transition:transform .15s}
+.acc-notifications-toggle[aria-expanded="true"] .acc-notifications-chevron{transform:rotate(180deg)}
+.acc-notifications-toggle:disabled .acc-notifications-chevron{visibility:hidden}
 .agai-notification-item{margin-top:9px;padding:10px;border:1px solid #e2e8f0;border-radius:8px;background:#f8fafc;overflow-wrap:anywhere}
 .agai-notification-unread{border-left:4px solid #2563eb;background:#eff6ff}
 .agai-notification-title{font-size:13px;font-weight:700}

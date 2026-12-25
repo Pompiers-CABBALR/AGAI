@@ -12,7 +12,7 @@ const escape=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&
 function fixture(id,type='dispo_reminder',read=false){return {event_id:id,read_at:read?'2026-12-25T18:01:00Z':null,
   created_at:'2026-12-25T18:'+String(id).padStart(2,'0')+':00Z',event:{event_type:type,caserne_id:'CIS05',details:{week_key:'20261228'}}};}
 function harness(options={}){
-  const elements=Object.fromEntries(['acc-notifications','agai-notifications-inbox','agai-notifications-count','mo','nav-home','nav-params',
+  const elements=Object.fromEntries(['acc-notifications','acc-notifications-toggle','agai-notifications-inbox','agai-notifications-count','mo','nav-home','nav-params',
     'nav-astreintes','astr-btn-piquets','astr-btn-dispo'].map(id=>[id,{id,innerHTML:'',textContent:'',hidden:false,style:{display:id==='mo'?'none':''},focus(){this.focused=true;},scrollIntoView(){this.scrolled=true;}}]));
   let active={id:'tab-home',querySelectorAll:()=>[]};
   const listeners={},calls=[],messages=[],intervals=[];
@@ -27,21 +27,32 @@ function harness(options={}){
     showAstrTab:tab=>{calls.push(['astr',tab]);if(tab==='piquets')context.astrPiquetWeek=0;},rAstrPiquets:()=>calls.push(['piquets',context.astrPiquetWeek])};
   vm.createContext(context);vm.runInContext(code,context);
   let inbox=options.rows||[];
-  context.agaiNotificationCall=async(action,data)=>{calls.push([action,data]);return {inbox};};
+  context.agaiNotificationCall=async(action,data)=>{
+    calls.push([action,data]);
+    if(action==='mark_read')inbox=inbox.map(row=>data?.eventId===undefined||row.event_id===data.eventId?{...row,read_at:'2026-12-25T18:01:00Z'}:row);
+    return {inbox};
+  };
   return {c:context,e:elements,calls,messages,listeners,intervals,setRows:r=>{inbox=r;},setActive:a=>{active=a;}};
 }
-test('l’accueil place les trois notifications prioritaires juste au-dessus des rapports sans les marquer lues',async()=>{
+test('l’accueil replie les seules notifications non lues au-dessus des rapports, sans requête ni lecture au dépliage',async()=>{
   const html=fs.readFileSync(path.join(root,'index.html'),'utf8');
   assert.ok(html.indexOf('id="acc-notifications"')<html.indexOf('id="acc-rapports"'));
   const h=harness({rows:[fixture(5,'dispo_reminder',true),fixture(1),fixture(3),fixture(2)]});
   await h.c.agaiNotificationsInboxLoad();
   const home=h.e['acc-notifications'].innerHTML;
-  assert.match(home,/3 non lues/);assert.match(home,/Voir toutes/);
+  assert.match(home,/3 notifications non lues/);assert.match(home,/Historique/);
+  assert.match(home,/aria-expanded="false"/);assert.match(home,/id="acc-notifications-list" hidden/);
   assert.deepEqual([...home.matchAll(/agaiNotificationConsult\((\d+)\)/g)].map(m=>Number(m[1])),[3,2,1]);
   assert.match(h.e['agai-notifications-inbox'].innerHTML,/agaiNotificationConsult\(5\)/);
   assert.equal(h.e['agai-notifications-count'].textContent,'3');
   assert.equal(h.calls.filter(c=>c[0]==='mark_read').length,0);
+  h.c.agaiNotificationsToggleHome();
+  assert.match(h.e['acc-notifications'].innerHTML,/aria-expanded="true"/);
+  assert.equal(h.e['acc-notifications-toggle'].focused,true);
   for(let i=0;i<20;i++)h.c.agaiNotificationsHomeLoad();
+  assert.match(h.e['acc-notifications'].innerHTML,/aria-expanded="true"/);
+  h.c.agaiNotificationsToggleHome();
+  assert.match(h.e['acc-notifications'].innerHTML,/aria-expanded="false"/);
   assert.equal(h.calls.filter(c=>c[0]==='inbox').length,1);
   assert.equal(h.intervals.length,1);assert.equal(h.intervals[0].delay,120000);
 });
@@ -52,7 +63,7 @@ test('les titres et noms affichés sont échappés et les états vide ou indispo
   assert.doesNotMatch(h.e['acc-notifications'].innerHTML,/<img|<svg/);
   assert.match(h.e['acc-notifications'].innerHTML,/&lt;img/);
   h.setRows([]);await h.c.agaiNotificationsInboxLoad();
-  assert.match(h.e['acc-notifications'].innerHTML,/Aucune notification reçue/);
+  assert.match(h.e['acc-notifications'].innerHTML,/Aucune notification non lue/);
   h.c.agaiNotificationCall=async()=>{h.calls.push(['failed-inbox']);throw Error('private server detail');};
   await h.c.agaiNotificationsInboxLoad();
   for(let i=0;i<20;i++)h.c.agaiNotificationsHomeLoad();
@@ -83,6 +94,8 @@ test('marquer une notification utilise son eventId et rafraîchit les deux empla
   await h.c.agaiNotificationsMarkRead(1);
   assert.equal(h.calls.find(c=>c[0]==='mark_read')[1].eventId,1);
   assert.equal(h.e['agai-notifications-count'].textContent,'1');
+  assert.doesNotMatch(h.e['acc-notifications'].innerHTML,/agaiNotificationConsult\(1\)/);
+  assert.match(h.e['agai-notifications-inbox'].innerHTML,/agaiNotificationConsult\(1\)/);
   await h.c.agaiNotificationsMarkRead(999);
   assert.equal(h.calls.filter(c=>c[0]==='mark_read').length,1);
 });
@@ -93,20 +106,62 @@ test('un worker encore en cours d’inscription ne bloque pas la boîte de réce
   h.setRows([fixture(2)]);await h.c.agaiNotificationsInboxLoad();
   assert.match(h.e['acc-notifications'].innerHTML,/agaiNotificationConsult\(2\)/);
 });
-test('consulter les trois rappels ouvre la bonne semaine sans lecture ni validation automatique',async()=>{
+test('consulter les trois rappels ouvre la bonne semaine et enregistre la lecture sans valider le planning',async()=>{
   for(const [type,tab] of [['dispo_reminder','dispo'],['week_validation_reminder','dispo'],['piquet_validation_reminder','piquets']]){
     const h=harness({rows:[fixture(1,type)]});await h.c.agaiNotificationsInboxLoad();
-    h.c.agaiNotificationConsult(1);
+    await h.c.agaiNotificationConsult(1);
     assert.ok(h.calls.some(c=>c[0]==='tab'&&c[1]==='astreintes'));
     assert.ok(h.calls.some(c=>c[0]==='astr'&&c[1]===tab));
     assert.equal(tab==='piquets'?h.c.astrPiquetWeek:h.c.astrDispoWeek,1);
-    assert.equal(h.calls.filter(c=>c[0]==='mark_read').length,0);
+    assert.equal(h.calls.filter(c=>c[0]==='mark_read').length,1);
+    assert.equal(h.calls.find(c=>c[0]==='mark_read')[1].eventId,1);
+    assert.doesNotMatch(h.e['acc-notifications'].innerHTML,/agaiNotificationConsult\(1\)/);
   }
   const h=harness({rows:[fixture(1)]});h.c.CURRENT_CASERNE_ID='CIS01';await h.c.agaiNotificationsInboxLoad();
-  h.c.agaiNotificationConsult(1);
+  await h.c.agaiNotificationConsult(1);
   assert.ok(h.calls.some(c=>c[0]==='tab'&&c[1]==='params'&&c[2]==='notifications'));
   assert.equal(h.c.agaiNotificationWeekOffset('20260230'),null);
   assert.equal(h.c.agaiNotificationWeekOffset('20261229'),null);
+});
+
+test('la dernière lecture replie l’accueil, remet le compteur à zéro et conserve tout l’historique',async()=>{
+  const h=harness({rows:[fixture(1),fixture(2,'dispo_reminder',true)]});await h.c.agaiNotificationsInboxLoad();
+  h.c.agaiNotificationsToggleHome();await h.c.agaiNotificationsMarkRead(1);
+  const home=h.e['acc-notifications'].innerHTML;
+  assert.match(home,/aria-expanded="false"/);assert.match(home,/Aucune notification non lue/);
+  assert.doesNotMatch(home,/<article/);assert.equal(h.e['agai-notifications-count'].textContent,'0');
+  assert.match(h.e['agai-notifications-inbox'].innerHTML,/agaiNotificationConsult\(1\)/);
+  assert.match(h.e['agai-notifications-inbox'].innerHTML,/agaiNotificationConsult\(2\)/);
+  await Promise.resolve();assert.equal(h.messages.at(-1).count,0);
+  assert.deepEqual([...new Set(h.calls.map(c=>c[0]))],['inbox','mark_read']);
+});
+
+test('une lecture refusée reste visible, mais une lecture confirmée disparaît même si le rafraîchissement échoue',async()=>{
+  const h=harness({rows:[fixture(1)]});await h.c.agaiNotificationsInboxLoad();
+  h.c.agaiNotificationCall=async()=>{throw Error('Indisponible');};
+  await h.c.agaiNotificationsMarkRead(1);
+  assert.match(h.e['acc-notifications'].innerHTML,/agaiNotificationConsult\(1\)/);
+  assert.equal(h.e['agai-notifications-count'].textContent,'1');
+  h.c.agaiNotificationCall=async action=>{if(action==='mark_read')return {};throw Error('Indisponible');};
+  await h.c.agaiNotificationsMarkRead(1);
+  assert.doesNotMatch(h.e['acc-notifications'].innerHTML,/agaiNotificationConsult\(1\)/);
+  assert.equal(h.e['agai-notifications-count'].textContent,'0');
+  assert.match(h.e['agai-notifications-inbox'].innerHTML,/agaiNotificationConsult\(1\)/);
+  assert.match(h.e['acc-notifications'].innerHTML,/Actualisation indisponible/);
+});
+
+test('une ancienne réponse en vol ne réaffiche pas la lecture et tout marquer ne masque pas un nouvel événement',async()=>{
+  const h=harness({rows:[fixture(1)]});await h.c.agaiNotificationsInboxLoad();let release,first=true;
+  h.c.agaiNotificationCall=async action=>{
+    if(action==='mark_read')return {};
+    if(first){first=false;return new Promise(resolve=>{release=resolve;});}
+    throw Error('Rafraîchissement indisponible');
+  };
+  const poll=h.c.agaiNotificationsInboxLoad(),mark=h.c.agaiNotificationsMarkRead();
+  release({inbox:[fixture(1),fixture(2)]});await poll;await mark;
+  assert.doesNotMatch(h.e['acc-notifications'].innerHTML,/agaiNotificationConsult\(1\)/);
+  assert.match(h.e['acc-notifications'].innerHTML,/agaiNotificationConsult\(2\)/);
+  assert.equal(h.e['agai-notifications-count'].textContent,'1');
 });
 test('le clic sur un bandeau attend la connexion puis ouvre le bloc sans effacer une saisie',async()=>{
   const h=harness({url:'https://example.test/AGAI/?notifications=1&autre=ok#test'});
