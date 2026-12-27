@@ -22255,7 +22255,7 @@ function exportAdminMonthlyExcel(){
 //   2. Si oui → un bandeau invite l'utilisateur à recharger (il garde la main).
 //   3. Le rechargement reste toujours manuel afin de ne jamais interrompre
 //      un départ, une intervention ou une consultation opérationnelle.
-const APP_VERSION='V202612_0049';
+const APP_VERSION='V202612_0050';
 const _VER_CHECK_MS=2*60*1000;      // contrôle toutes les 2 minutes
 let _verNouvelle=null;              // version détectée en ligne
 let _verReloading=false;
@@ -34012,21 +34012,27 @@ function pqDraftPlan(wk,engin,options={}){
     return until>=proposed[1]?'existing':'existing-partial';
   }
   const draft=[];
+  let carriedCrew=new Map();
   JOURS_FULL.forEach(function(jour,di){
     // La continuité vaut pour toute la journée, y compris entre deux périodes.
-    // Le lendemain, le cumul hebdomadaire reprend la main pour répartir la charge.
-    const previousCrew=new Map();
+    // Au changement de jour, répartir la charge après les deux premières heures
+    // d'un éventuel binôme commencé juste avant la relève.
+    const firstMinute=di*1440+periods[0].from;
+    const previousCrew=new Map(Array.from(carriedCrew).filter(function(entry){
+      const old=entry[1];return old.until===firstMinute&&firstMinute-old.since<120;
+    }));
+    const daySlices=[];
     periods.forEach(function(period){
-      const slices=[];
       for(let from=period.from;from<period.to;from+=gran){
         const to=Math.min(from+gran,period.to);
-        slices.push({from,to,debut:pqDraftClock(from),fin:pqDraftClock(to)});
+        daySlices.push({period,from,to,debut:pqDraftClock(from),fin:pqDraftClock(to)});
       }
-      const availableByUser=new Map();
-      USERS.forEach(function(u){
+    });
+    const availableByUser=new Map();
+    USERS.forEach(function(u){
         const dispo=DISPOS[wk]?.[u.l];
         const userGran=typeof dispoGranularityFor==='function'?dispoGranularityFor(u.l,wk):gran;
-        availableByUser.set(u.l,slices.map(function(slice){
+        availableByUser.set(u.l,daySlices.map(function(slice){
           if(!dispo||!Number.isInteger(userGran)||userGran<=0||1440%userGran)return false;
           for(let minute=slice.from;minute<slice.to;){
             const relative=(minute-start+1440)%1440,slot=Math.floor(relative/userGran);
@@ -34036,14 +34042,19 @@ function pqDraftPlan(wk,engin,options={}){
           return options.ignoreExisting?!pqPlanningExistingConflict(wk,u.l,jour,slice.debut,slice.fin,existingForPlan)
             :!hasConflitPiquet(wk,u.l,jour,slice.debut,slice.fin,-1);
         }));
-      });
+    });
+    periods.forEach(function(period){
+      const slices=daySlices.filter(function(slice){return slice.period===period;});
       const lastSegment=new Map();
-      slices.forEach(function(slice,sliceIndex){
+      slices.forEach(function(slice){
+        const sliceIndex=daySlices.indexOf(slice);
         const remaining=new Map(USERS.map(function(u){
           const availability=availableByUser.get(u.l);
-          let length=0;
-          while(sliceIndex+length<availability.length&&availability[sliceIndex+length])length++;
-          return [u.l,length];
+          let minutes=0,until=slice.from;
+          for(let index=sliceIndex;index<daySlices.length&&availability[index]&&daySlices[index].from===until;index++){
+            minutes+=daySlices[index].to-daySlices[index].from;until=daySlices[index].to;
+          }
+          return [u.l,minutes];
         }));
         const slotDrafts=engins.map(function(targetEngin){
           const s={wk,engin:targetEngin,jour,label:period.label,
@@ -34057,6 +34068,11 @@ function pqDraftPlan(wk,engin,options={}){
           return s;
         });
         const night=period.label==='Nuit',allocated=new Set();
+        function put(s,role,u){
+          s[role]=u.l;allocated.add(u.l);
+          const burden=load.get(u.l);burden.minutes+=slice.to-slice.from;
+          if(night)burden.nights++;
+        }
         function assign(s,role,agents){
           const previous=previousCrew.get(s.engin)?.[role]||'';
           const reserved=new Set(Array.from(previousCrew.entries())
@@ -34065,19 +34081,54 @@ function pqDraftPlan(wk,engin,options={}){
           const u=pick(agents.filter(function(agent){return !allocated.has(agent.l);}),
             night,role==='driver',true,remaining,previous,reserved);
           if(!u)return;
-          s[role]=u.l;allocated.add(u.l);
-          const burden=load.get(u.l);
-          burden.minutes+=slice.to-slice.from;
-          if(night)burden.nights++;
+          put(s,role,u);
         }
         // Un second départ incomplet ne doit pas priver le premier de son conducteur.
         // Garder toutefois les chefs nécessaires aux départs suivants quand des
         // conducteurs non chefs sont disponibles sur cette même tranche.
         const pending=slotDrafts.filter(function(s){return !s.state.startsWith('existing');});
-        pending.forEach(function(s,index){
+        const pool=USERS.filter(function(u){return availableByUser.get(u.l)[sliceIndex];});
+        function capacity(list,departures){return Math.min(departures,Math.floor(list.length/2),list.filter(isChefAgresByGrade).length);}
+        const held=new Set();
+        pending.forEach(function(s){
+          const old=previousCrew.get(s.engin);
+          const minute=di*1440+slice.from;
+          if(!old?.chief||!old.driver||old.until!==minute||minute-old.since>=120
+            ||allocated.has(old.chief)||allocated.has(old.driver)||!s.chiefEligible.includes(old.chief)||!s.eligible.includes(old.driver))return;
+          put(s,'chief',USERS.find(function(u){return u.l===old.chief;}));
+          put(s,'driver',USERS.find(function(u){return u.l===old.driver;}));held.add(s);
+        });
+        const unheld=pending.filter(function(s){return !held.has(s);});
+        unheld.forEach(function(s,index){
+          const available=pool.filter(function(u){return !allocated.has(u.l);});
+          const stablePool=available.filter(function(u){return remaining.get(u.l)>=120;});
+          const stableTarget=capacity(stablePool,unheld.length-index);
+          const instantTarget=capacity(available,unheld.length-index);
+          const old=previousCrew.get(s.engin);
+          const reserved=new Set(Array.from(previousCrew.entries()).filter(function(e){return e[0]!==s.engin;})
+            .flatMap(function(e){return [e[1].chief,e[1].driver];}).filter(Boolean));
+          const pairs=[];
+          available.filter(isChefAgresByGrade).forEach(function(chief){available.forEach(function(driver){
+            if(chief===driver)return;
+            const stable=Math.min(remaining.get(chief.l),remaining.get(driver.l))>=120;
+            if(stable&&1+capacity(stablePool.filter(function(u){return u!==chief&&u!==driver;}),unheld.length-index-1)<stableTarget)return;
+            if(!stable&&!stableTarget&&1+capacity(available.filter(function(u){return u!==chief&&u!==driver;}),unheld.length-index-1)<instantTarget)return;
+            pairs.push({chief,driver,stable,
+              continuous:Number(chief.l===old?.chief)+Number(driver.l===old?.driver),
+              reserved:Number(reserved.has(chief.l))+Number(reserved.has(driver.l)),
+              duration:Math.min(remaining.get(chief.l),remaining.get(driver.l)),
+              burden:load.get(chief.l).minutes+load.get(driver.l).minutes
+                +(night?(load.get(chief.l).nights+load.get(driver.l).nights)*240:0)});
+          });});
+          pairs.sort(function(a,b){return Number(b.stable)-Number(a.stable)
+            ||tier(a.chief)-tier(b.chief)||tier(a.driver)-tier(b.driver)
+            ||b.continuous-a.continuous||a.reserved-b.reserved||b.duration-a.duration||a.burden-b.burden
+            ||Number(isChefAgresByGrade(a.driver))-Number(isChefAgresByGrade(b.driver))
+            ||String(a.chief.l).localeCompare(String(b.chief.l),'fr')||String(a.driver.l).localeCompare(String(b.driver.l),'fr');});
+          if(pairs.length){put(s,'chief',pairs[0].chief);put(s,'driver',pairs[0].driver);return;}
           assign(s,'chief',USERS.filter(function(u){return s.chiefEligible.includes(u.l);}));
           let drivers=USERS.filter(function(u){return s.eligible.includes(u.l)&&!allocated.has(u.l);});
-          const later=pending.slice(index+1);
+          const later=unheld.slice(index+1);
           const remainingChiefs=USERS.filter(function(u){return !allocated.has(u.l)
             &&later.some(function(other){return other.chiefEligible.includes(u.l);});}).length;
           if(later.length&&remainingChiefs<=later.length){
@@ -34085,9 +34136,9 @@ function pqDraftPlan(wk,engin,options={}){
             if(nonChiefs.length)drivers=nonChiefs;
           }
           assign(s,'driver',drivers);
-          s.state=s.chief&&s.driver?'ready':s.chief||s.driver?'partial':'empty';
         });
         slotDrafts.forEach(function(s){
+          if(!s.state.startsWith('existing'))s.state=s.chief&&s.driver?'ready':s.chief||s.driver?'partial':'empty';
           const last=lastSegment.get(s.engin);
           const adjacent=last&&last.label===s.label&&last.fin===s.debut
             &&!last.state.startsWith('existing')&&!s.state.startsWith('existing');
@@ -34131,12 +34182,63 @@ function pqDraftPlan(wk,engin,options={}){
           }else{
             draft.push(s);lastSegment.set(s.engin,s);
           }
-          previousCrew.set(s.engin,{chief:s.chief,driver:s.driver});
+          const old=previousCrew.get(s.engin),minute=di*1440+slice.from;
+          const continuous=old&&old.until===minute&&old.chief===s.chief&&old.driver===s.driver;
+          previousCrew.set(s.engin,{chief:s.chief,driver:s.driver,since:continuous?old.since:minute,until:di*1440+slice.to});
         });
       });
     });
+    carriedCrew=previousCrew;
   });
-  return draft;
+  pqWeeklyTagShortCrews(draft);
+  return pqWeeklyLeaveShortCrews(draft,wk,options,existingForPlan);
+}
+function pqWeeklyTagShortCrews(draft){
+  const chains=new Map();
+  draft.forEach(function(s){
+    s.shortCrew=false;s.crewDurationMinutes=0;
+    if(!s.chief||!s.driver||s.state.startsWith('existing'))return;
+    const chief=pqWeeklyRange({wk:s.wk,jour:s.jour,debut:s.chiefHDebut||s.debut,fin:s.chiefHFin||s.fin});
+    const driver=pqWeeklyRange({wk:s.wk,jour:s.jour,debut:s.driverHDebut||s.debut,fin:s.driverHFin||s.fin});
+    const from=Math.max(chief[0],driver[0]),to=Math.min(chief[1],driver[1]);
+    if(from>=to)return;
+    const key=s.engin+'|'+s.chief+'|'+s.driver;
+    if(!chains.has(key))chains.set(key,[]);chains.get(key).push({s,from,to});
+  });
+  chains.forEach(function(entries){
+    entries.sort(function(a,b){return a.from-b.from;});
+    let group=[],from=0,to=0;
+    function finish(){group.forEach(function(e){e.s.crewDurationMinutes=to-from;e.s.shortCrew=to-from<120;});}
+    entries.forEach(function(e){if(!group.length||e.from>to){finish();group=[e];from=e.from;to=e.to;}else{group.push(e);to=Math.max(to,e.to);}});finish();
+  });
+}
+function pqWeeklyLeaveShortCrews(draft,wk,options,existingForPlan){
+  const result=draft.flatMap(function(s){
+    if(!s.shortCrew)return [s];
+    const global=pqWeeklyRange(s);
+    const chief=pqWeeklyRange({wk,jour:s.jour,debut:s.chiefHDebut||s.debut,fin:s.chiefHFin||s.fin});
+    const driver=pqWeeklyRange({wk,jour:s.jour,debut:s.driverHDebut||s.debut,fin:s.driverHFin||s.fin});
+    const joint=[Math.max(chief[0],driver[0]),Math.min(chief[1],driver[1])];
+    const points=[...new Set([global[0],global[1],chief[0],chief[1],driver[0],driver[1]])]
+      .filter(function(at){return at>=global[0]&&at<=global[1];}).sort(function(a,b){return a-b;});
+    return points.slice(0,-1).map(function(from,index){
+      const to=points[index+1],short=from<joint[1]&&to>joint[0];
+      const part=Object.assign({},s,{debut:pqDraftClock(from),fin:pqDraftClock(to),
+        chief:!short&&from>=chief[0]&&to<=chief[1]?s.chief:'',
+        driver:!short&&from>=driver[0]&&to<=driver[1]?s.driver:'',coverageGap:false,
+        minimumDurationUnfilled:short,omittedCrewMinutes:short?s.crewDurationMinutes:0});
+      for(const key of ['chiefHDebut','chiefHFin','driverHDebut','driverHFin','partialChief','partialDriver',
+        'partialChiefHDebut','partialChiefHFin','partialDriverHDebut','partialDriverHFin'])delete part[key];
+      part.state=part.chief&&part.driver?'ready':part.chief||part.driver?'partial':'empty';
+      part.eligible=USERS.filter(function(u){return pqPlanningMemberAllowed(wk,part,{login:u.l})
+        &&(options.ignoreExisting?!pqPlanningExistingConflict(wk,u.l,part.jour,part.debut,part.fin,existingForPlan)
+          :!hasConflitPiquet(wk,u.l,part.jour,part.debut,part.fin,-1));}).map(function(u){return u.l;});
+      part.chiefEligible=USERS.filter(function(u){return part.eligible.includes(u.l)&&isChefAgresByGrade(u);}).map(function(u){return u.l;});
+      return part;
+    });
+  });
+  pqWeeklyTagShortCrews(result);
+  return result;
 }
 // Remplace l'ancienne suggestion limitée à huit créneaux.
 function suggestCreneaux(wk,engin,options){
@@ -34182,6 +34284,8 @@ function pqWeeklySetChoice(index,role,login){
   slot.driverHFin=slot.driver&&slot.driver===slot.partialDriver?slot.partialDriverHFin||'':'';
   slot.coverageGap=!!(slot.chiefHDebut||slot.chiefHFin||slot.driverHDebut||slot.driverHFin);
   slot.state=slot.chief&&slot.driver?'ready':slot.chief||slot.driver?'partial':'empty';
+  slot.minimumDurationUnfilled=false;
+  pqWeeklyTagShortCrews(_pqWeeklyDraft);
   pqWeeklyRenderDraft();
 }
 function pqWeeklyRenderDraft(){
@@ -34208,8 +34312,9 @@ function pqWeeklyRenderDraft(){
     +(_pqWeeklySnapshot?.authoritative?'<p style="font-size:11px;color:#1D4ED8;">Données relues sur le serveur · journée à partir de '+String(_pqWeeklySnapshot.authoritative.rule.weekStartHour).padStart(2,'0')+' h · aperçu du '+escHtml(new Date(_pqWeeklySnapshot.authoritative.loadedAt).toLocaleString('fr-FR'))+'.</p>':'')
     +(reviewOnly?'<p style="font-size:12px;color:#9A3412;font-weight:600;">Aperçu en lecture seule. La feuille enregistrée et ses validations restent conservées.</p>':'')
     +(_pqWeeklySnapshot?.issues?.length?'<p style="font-size:11px;color:#991B1B;">'+_pqWeeklySnapshot.issues.length+' piquet(s) actuel(s) à vérifier. Cet aperçu ne les remplace pas.</p>':'')
-    +'<div style="font-size:11px;color:#475569;margin:4px 0 8px;">Chef d’agrès et conducteur distincts. Équipe principale prioritaire, puis secondaire, autres équipes et sans équipe. '
-    +'Binômes conservés tant qu’ils sont disponibles ; à priorité égale, les longues plages et la charge hebdomadaire départagent. '+existing+' créneaux déjà couverts ; '
+    +'<div style="font-size:11px;color:#475569;margin:4px 0 8px;">Chef d’agrès et conducteur distincts. '
+    +'Les binômes proposés automatiquement tiennent au moins 2 h, et plus longtemps si possible. Priorité à l’astreinte forte, puis faible et aux renforts parmi ces binômes. '
+    +'Un binôme commencé reste en place 2 h tant que ses membres sont disponibles. Les plages où le même binôme ne tient pas 2 h restent à compléter. '+existing+' créneaux déjà couverts ; '
     +completeCount+' piquets avec binôme complet ; '+incompleteCount+' piquets incomplets (rôle ou plage horaire) ; '+blocked+' créneaux sans proposition enregistrable. Aucun enregistrement automatique.</div>'
     +'<div class="pq-weekly-list" style="max-height:50vh;overflow-y:auto;">';
   JOURS_FULL.forEach(function(jour){
@@ -34229,6 +34334,7 @@ function pqWeeklyRenderDraft(){
         :partial?'Incomplet — départ non garanti'
         :s.state==='existing'?'Piquet déjà présent'
         :s.state==='existing-partial'?'Piquet existant incomplet — départ non garanti'
+        :s.minimumDurationUnfilled?'À compléter — binôme de moins de 2 h écarté'
         :s.eligible.length?'Aucun agent libre pour ce départ':'Aucun agent disponible';
       const name=function(login){
         const u=USERS.find(function(agent){return agent.l===login;});
@@ -34251,6 +34357,8 @@ function pqWeeklyRenderDraft(){
       };
       html+='<div style="background:'+bg+';border:1px solid '+border+';border-radius:7px;padding:6px;margin:4px 0;font-size:11px;">'
         +'<div style="font-weight:700;">'+escHtml(piquetDepartureLabel(s.engin))+' · '+escHtml(s.label)+' · '+s.debut+'–'+s.fin+' · '+status+'</div>';
+      if(s.shortCrew)html+='<p style="margin:5px 0;color:#9A3412;font-weight:600;">Créneau court : même binôme pendant '+s.crewDurationMinutes+' min (moins de 2 h). Vérifiez le relais.</p>';
+      if(s.minimumDurationUnfilled)html+='<p style="margin:5px 0;color:#9A3412;">Plage laissée à compléter : binôme disponible '+s.omittedCrewMinutes+' min seulement. Aucune affectation automatique.</p>';
       if(!reviewOnly&&['ready','partial','empty'].includes(s.state)){
         html+='<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:5px;margin-top:5px;">'
           +select('chief')+select('driver')+'</div>'
@@ -34402,9 +34510,11 @@ function pqWeeklySaveWeek(verified){
   const skippedAtConfirmation=JSON.stringify(checked.skipped);
   const partial=checked.entries.filter(function(p){return !p.chefAgres||!p.conducteur;}).length;
   const uncovered=checked.entries.filter(function(p){return p.note.startsWith('Présence partielle : ');}).length;
+  const shortCrews=_pqWeeklyDraft.filter(function(s){return s.shortCrew;}).length;
   confirmModal('Ajouter '+checked.entries.length+' créneaux VTU ? '
     +(partial?partial+' resteront incomplets et empêcheront la validation de la semaine. ':'')
     +(uncovered?uncovered+' auront une présence partielle : vérifiez les heures sans binôme avant validation. ':'')
+    +(shortCrews?shortCrews+' créneau(x) comprennent un binôme de moins de 2 h : vérifiez les relais signalés. ':'')
     +(checked.skipped.length?checked.skipped.length+' autres créneaux seront laissés de côté et resteront à traiter. ':'')
     +'Les piquets existants ne seront pas modifiés. Vérifiez ensuite « Sync OK ».',async function(){
     if(snapshot.authoritative&&!await pqPlanningRecheck())return;
@@ -36516,7 +36626,7 @@ let AGAI_NOTIFICATION_SW=null;
 function agaiNotificationWorker(){
   if(AGAI_NOTIFICATION_SW)return AGAI_NOTIFICATION_SW;
   if(typeof navigator==='undefined'||!('serviceWorker' in navigator))return Promise.resolve(null);
-  AGAI_NOTIFICATION_SW=navigator.serviceWorker.register('agai-push-sw.js?v=V202612_0049',{scope:'/AGAI/'})
+  AGAI_NOTIFICATION_SW=navigator.serviceWorker.register('agai-push-sw.js?v=V202612_0050',{scope:'/AGAI/'})
     .catch(function(){return null;});
   return AGAI_NOTIFICATION_SW;
 }
