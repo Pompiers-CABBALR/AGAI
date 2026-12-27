@@ -1295,7 +1295,7 @@ function envoyerDispoRequest(wk,login){
 function dispoRequestIsPending(request){
   return !!request&&['en-attente','en-attente-responsable'].includes(request.statut);
 }
-function dispoRequestVisibleTo(request,wk,viewerLogin){
+function dispoRequestDecisionScope(request,wk,viewerLogin){
   if(!request||!viewerLogin)return false;
   if(request.kind==='remplacement'&&request.replacementLogin===viewerLogin)return true;
   if(isAdminModeActive())return true;
@@ -1307,6 +1307,28 @@ function dispoRequestVisibleTo(request,wk,viewerLogin){
   const replacementTeam=request.replacementLogin?getEquipeOfUser(request.replacementLogin,wk):null;
   return (Array.isArray(request.notifiedLogins)&&request.notifiedLogins.includes(viewerLogin))
     ||requesterTeam?.resp===viewerLogin||strongTeam?.resp===viewerLogin||replacementTeam?.resp===viewerLogin;
+}
+function dispoRequestInCurrentStation(request){
+  return !!request&&(!request.caserneId||request.caserneId===CURRENT_CASERNE_ID)
+    &&USERS.some(function(user){return user&&user.l===request.login
+      &&(!user.caserneId||user.caserneId===CURRENT_CASERNE_ID);});
+}
+function dispoRequestVisibleTo(request,wk,viewerLogin){
+  if(!dispoRequestInCurrentStation(request)||!viewerLogin)return false;
+  // Tous les vrais responsables de la caserne consultent les demandes en
+  // mode normal ; la consultation ne donne pas le droit de les décider.
+  return dispoRequestDecisionScope(request,wk,viewerLogin)
+    ||viewerLogin===CU?.l&&isRespEquipe();
+}
+function dispoRequestCanRespond(request,wk,viewerLogin){
+  if(!dispoRequestInCurrentStation(request)||!dispoRequestIsPending(request)
+    ||!viewerLogin||viewerLogin!==CU?.l||!dispoRequestDecisionScope(request,wk,viewerLogin))return false;
+  if(typeof ASTR_REPLACEMENT_ENABLED!=='undefined'&&ASTR_REPLACEMENT_ENABLED){
+    if(request.kind==='erreur')return request.statut==='en-attente'&&astrReplacementStrongLead(wk)===viewerLogin;
+    if(request.kind==='remplacement')return request.statut==='en-attente'&&request.replacementLogin===viewerLogin
+      ||request.statut==='en-attente-responsable'&&astrReplacementStrongLead(wk)===viewerLogin;
+  }
+  return true;
 }
 function getDispoRequestsBadge(wk){
   if(!DISPO_REQUESTS[wk])return 0;
@@ -1488,6 +1510,9 @@ function repondreDispoRequest(wk,reqId,reponse){
   if(!DISPO_REQUESTS[wk])return;
   const req=DISPO_REQUESTS[wk].find(function(r){return r.id===reqId;});
   if(!req)return;
+  if(!dispoRequestCanRespond(req,wk,CU?.l)){
+    showToast('Demande consultable. La réponse reste réservée au responsable concerné ou au mode administrateur autorisé. Aucune donnée modifiée.','warn');return;
+  }
   if(req.kind==='remplacement'&&ASTR_REPLACEMENT_ENABLED){
     astrRespondReplacementRequest(wk,req,reponse);return;
   }
@@ -1840,13 +1865,12 @@ function rAstrDispo(){
           const replacement=USERS.find(function(user){return user&&user.l===r.replacementLogin;});
           const replacementFlow=ASTR_REPLACEMENT_ENABLED&&r.kind==='remplacement';
           const errorFlow=ASTR_REPLACEMENT_ENABLED&&r.kind==='erreur';
-          const mayDecide=errorFlow?r.statut==='en-attente'&&astrReplacementStrongLead(wk)===CU.l
-            :!replacementFlow||r.statut==='en-attente'&&r.replacementLogin===CU.l
-              ||r.statut==='en-attente-responsable'&&astrReplacementStrongLead(wk)===CU.l;
+          const mayDecide=dispoRequestCanRespond(r,wk,CU.l);
           const waitingFor=replacementFlow
             ?r.statut==='en-attente'?'En attente de l’accord du remplaçant.'
               :'En attente du responsable de l’astreinte forte.'
-            :errorFlow?'En attente du responsable de l’astreinte forte.':'';
+            :errorFlow?'En attente du responsable de l’astreinte forte.'
+              :'Consultation seule : réponse par le responsable de l’agent ou de l’astreinte forte, ou par un administrateur en mode actif.';
           return '<div style="background:#fff;border-radius:8px;padding:8px 10px;margin-bottom:6px;border:1px solid #DDD6FE;">'
             +'<div style="display:flex;align-items:center;gap:8px;margin-bottom:4px;">'
             +'<span style="font-size:12px;font-weight:600;">'+escHtml(u?fullName(u):r.login)+'</span>'
