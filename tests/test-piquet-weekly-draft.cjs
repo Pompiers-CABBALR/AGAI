@@ -196,12 +196,12 @@ test('le raccourci de la page piquets ouvre la proposition VTU sans enregistrer'
 });
 test('une semaine avec piquet incomplet demande confirmation avec réserve',()=>{
   const planning=fs.readFileSync(path.join(__dirname,'../modules/12-astreintes-js.js'),'utf8');
-  const start=planning.indexOf('function validerPiquets(){');
+  const start=planning.indexOf('function validerPiquets(');
   const end=planning.indexOf('function exportPiquets(){',start);
   assert.ok(start>=0&&end>start);
   let confirmed=false,warning='';
   const context={
-    astrPiquetWeek:0,getMondayOfWeek:()=>new Date(),weekKey:()=> 'week',weekLabel:()=> 'cette semaine',
+    PERSONNEL_ONLINE_GATE:false,astrPiquetWeek:0,getMondayOfWeek:()=>new Date(),weekKey:()=> 'week',weekLabel:()=> 'cette semaine',
     PIQUETS:{week:[{chefAgres:'ca-f',conducteur:''}]},
     showToast:message=>{warning=message;},
     confirmModal:message=>{confirmed=true;warning=message;}

@@ -42,7 +42,7 @@ function pqWeeklyMemberRange(slot,role,login){
 function pqWeeklyRangesOverlap(a,b){return a[0]<b[1]&&b[0]<a[1];}
 function pqDraftPlan(wk,engin,options={}){
   const engins=Array.isArray(engin)?engin:[engin];
-  const existingForPlan=options.ignoreExisting?[]:(PIQUETS[wk]||[]);
+  const existingForPlan=options.ignoreExisting?(PIQUETS[wk]||[]).filter(function(p){return !/^VTU\b/i.test(String(p.engin||''));}):(PIQUETS[wk]||[]);
   const gran=ASTR_CONFIG.granularity||60;
   const start=astrScheduleForWeek(wk).weekStartHour*60;
   const slots=getSlotsPerDay(gran);
@@ -131,12 +131,16 @@ function pqDraftPlan(wk,engin,options={}){
       const availableByUser=new Map();
       USERS.forEach(function(u){
         const dispo=DISPOS[wk]?.[u.l];
+        const userGran=typeof dispoGranularityFor==='function'?dispoGranularityFor(u.l,wk):gran;
         availableByUser.set(u.l,slices.map(function(slice){
-          const clock=slice.from%1440;
-          const slot=Math.floor(((clock-start+1440)%1440)/gran);
-          return !!dispo&&slot<slots&&dispo[di+'_'+slot]===true
-            &&personnelDispoSlotAllowed(wk,u.l,di,slot,gran)
-            &&(options.ignoreExisting||!hasConflitPiquet(wk,u.l,jour,slice.debut,slice.fin,-1));
+          if(!dispo||!Number.isInteger(userGran)||userGran<=0||1440%userGran)return false;
+          for(let minute=slice.from;minute<slice.to;){
+            const relative=(minute-start+1440)%1440,slot=Math.floor(relative/userGran);
+            if(dispo[di+'_'+slot]!==true||!personnelDispoSlotAllowed(wk,u.l,di,slot,userGran))return false;
+            minute+=Math.min(slice.to-minute,userGran-relative%userGran);
+          }
+          return options.ignoreExisting?!pqPlanningExistingConflict(wk,u.l,jour,slice.debut,slice.fin,existingForPlan)
+            :!hasConflitPiquet(wk,u.l,jour,slice.debut,slice.fin,-1);
         }));
       });
       const lastSegment=new Map();
@@ -241,7 +245,9 @@ function pqDraftPlan(wk,engin,options={}){
   return draft;
 }
 // Remplace l'ancienne suggestion limitée à huit créneaux.
-function suggestCreneaux(wk,engin){
+function suggestCreneaux(wk,engin,options){
+  if(typeof PERSONNEL_ONLINE_GATE!=='undefined'&&PERSONNEL_ONLINE_GATE)
+    return pqPlanningPrepare(wk,engin,options||{});
   const target=document.getElementById('pq-suggestions');
   if(!target)return;
   if(!/^VTU\b/i.test(String(engin||''))){
@@ -285,24 +291,32 @@ function pqWeeklySetChoice(index,role,login){
   pqWeeklyRenderDraft();
 }
 function pqWeeklyRenderDraft(){
+  if(_pqWeeklySnapshot?.authoritative&&!_pqPlanningInside)
+    return pqPlanningWith(_pqWeeklySnapshot.authoritative,pqWeeklyRenderDraft);
   const target=document.getElementById('pq-suggestions');
   if(!target)return;
   const scrollTop=target.querySelector('.pq-weekly-list')?.scrollTop||0;
   const ready=_pqWeeklyDraft.filter(function(s){return s.state==='ready';}).length;
   const partialCount=_pqWeeklyDraft.filter(function(s){return s.state==='partial';}).length;
+  const completeCount=_pqWeeklyDraft.filter(function(s){return s.state==='ready'&&!s.coverageGap;}).length;
+  const incompleteCount=_pqWeeklyDraft.filter(function(s){return s.state==='partial'||s.coverageGap;}).length;
   const existing=_pqWeeklyDraft.filter(function(s){return s.state==='existing';}).length;
   const blocked=_pqWeeklyDraft.length-ready-partialCount-existing;
   const validShape=_pqWeeklyDraft.length>0&&!!_pqWeeklySnapshot?.engins.length;
   const toSave=ready+partialCount;
+  const reviewOnly=_pqWeeklySnapshot?.reviewOnly===true;
   const leftAside=_pqWeeklyDraft.filter(function(s){return s.state==='empty'||s.state==='existing-partial';});
   const leftAsideLabels=leftAside.slice(0,8).map(function(s){
     return escHtml(s.jour+' '+s.label+' · '+piquetDepartureLabel(s.engin));
   }).join(' ; ')+(leftAside.length>8?' ; … +'+(leftAside.length-8):'');
   let html='<div style="background:#F8FAFC;border:1px solid #CBD5E1;border-radius:8px;padding:10px;margin-bottom:8px;">'
-    +'<div style="font-weight:700;font-size:13px;">Proposition sur toute la semaine — '+(_pqWeeklySnapshot?.engins.length||0)+' départ(s) VTU, 2 agents par créneau</div>'
+    +'<div style="font-weight:700;font-size:13px;">'+(reviewOnly?'Nouvelle proposition — feuille actuelle conservée':'Proposition sur toute la semaine')+' — '+(_pqWeeklySnapshot?.engins.length||0)+' départ(s) VTU</div>'
+    +(_pqWeeklySnapshot?.authoritative?'<p style="font-size:11px;color:#1D4ED8;">Données relues sur le serveur · journée à partir de '+String(_pqWeeklySnapshot.authoritative.rule.weekStartHour).padStart(2,'0')+' h · aperçu du '+escHtml(new Date(_pqWeeklySnapshot.authoritative.loadedAt).toLocaleString('fr-FR'))+'.</p>':'')
+    +(reviewOnly?'<p style="font-size:12px;color:#9A3412;font-weight:600;">Aperçu en lecture seule. La feuille enregistrée et ses validations restent conservées.</p>':'')
+    +(_pqWeeklySnapshot?.issues?.length?'<p style="font-size:11px;color:#991B1B;">'+_pqWeeklySnapshot.issues.length+' piquet(s) actuel(s) à vérifier. Cet aperçu ne les remplace pas.</p>':'')
     +'<div style="font-size:11px;color:#475569;margin:4px 0 8px;">Chef d’agrès et conducteur distincts. Équipe principale prioritaire, puis secondaire, autres équipes et sans équipe. '
     +'Binômes conservés tant qu’ils sont disponibles ; à priorité égale, les longues plages et la charge hebdomadaire départagent. '+existing+' créneaux déjà couverts ; '
-    +ready+' binômes proposés ; '+partialCount+' piquets incomplets ; '+blocked+' créneaux sans proposition enregistrable. Aucun enregistrement automatique.</div>'
+    +completeCount+' piquets avec binôme complet ; '+incompleteCount+' piquets incomplets (rôle ou plage horaire) ; '+blocked+' créneaux sans proposition enregistrable. Aucun enregistrement automatique.</div>'
     +'<div class="pq-weekly-list" style="max-height:50vh;overflow-y:auto;">';
   JOURS_FULL.forEach(function(jour){
     html+='<div style="font-weight:700;font-size:12px;margin:8px 0 4px;">'+escHtml(jour)+'</div>';
@@ -343,16 +357,16 @@ function pqWeeklyRenderDraft(){
       };
       html+='<div style="background:'+bg+';border:1px solid '+border+';border-radius:7px;padding:6px;margin:4px 0;font-size:11px;">'
         +'<div style="font-weight:700;">'+escHtml(piquetDepartureLabel(s.engin))+' · '+escHtml(s.label)+' · '+s.debut+'–'+s.fin+' · '+status+'</div>';
-      if(['ready','partial','empty'].includes(s.state)){
+      if(!reviewOnly&&['ready','partial','empty'].includes(s.state)){
         html+='<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:5px;margin-top:5px;">'
           +select('chief')+select('driver')+'</div>'
           +'<button type="button" class="btn sm" style="margin-top:5px;" onclick="applySuggestion('+index+')">Préremplir ce créneau</button>';
-      }
+      }else if(reviewOnly){html+='<div style="margin-top:5px;">Chef : '+name(s.chief)+(s.chief?' · '+(s.chiefHDebut||s.debut)+'–'+(s.chiefHFin||s.fin):'')+'<br>Conducteur : '+name(s.driver)+(s.driver?' · '+(s.driverHDebut||s.debut)+'–'+(s.driverHFin||s.fin):'')+'</div>';}
       html+='</div>';
     });
   });
   html+='</div>'
-    +(validShape&&toSave?'<button type="button" class="btn pr sm" style="margin-top:9px;" onclick="pqWeeklySaveWeek()">Enregistrer en groupe les '+toSave+' créneaux proposés'+(partialCount?' ('+partialCount+' incomplets)':'')+'</button>'
+    +(reviewOnly?'<div style="margin-top:8px;font-size:12px;font-weight:600;">Aucun enregistrement ni remplacement automatique.</div>':validShape&&toSave?'<button type="button" class="btn pr sm" style="margin-top:9px;" onclick="pqWeeklySaveWeek()">Enregistrer en groupe les '+toSave+' créneaux proposés'+(partialCount?' ('+partialCount+' incomplets)':'')+'</button>'
       :validShape&&blocked===0?'<div style="margin-top:8px;color:#166534;font-size:11px;font-weight:600;">La semaine est déjà couverte par les piquets existants.</div>'
       :validShape?'<div style="margin-top:8px;color:#9A3412;font-size:11px;font-weight:600;">Aucun nouveau créneau enregistrable pour le moment.</div>'
       :'<div style="margin-top:8px;color:#9A3412;font-size:11px;font-weight:600;">Proposition incomplète : relancez la préparation.</div>')
@@ -368,7 +382,7 @@ function pqWeeklyRenderDraft(){
         &&(p.chefAgres!==s.chief||p.conducteur!==s.driver);
     });
   });
-  if(replacements.length){
+  if(replacements.length&&!reviewOnly){
     html+='<details style="background:#EFF6FF;border:1px solid #BFDBFE;border-radius:8px;padding:10px;margin-bottom:8px;font-size:11px;">'
       +'<summary style="cursor:pointer;font-weight:700;">Aperçu de reprise des piquets déjà enregistrés ('+replacements.length+' plages à examiner)</summary>'
       +'<p>Simulation en lecture seule : ces propositions supposent une nouvelle répartition de la semaine. '
@@ -393,6 +407,15 @@ function pqWeeklyRenderDraft(){
 }
 function pqWeeklyWrites(){
   const snapshot=_pqWeeklySnapshot;
+  if(snapshot?.reviewOnly)return {error:'Cet aperçu est en lecture seule. La feuille actuelle est conservée.'};
+  if(snapshot?.authoritative&&!_pqPlanningInside){
+    if(pqPlanningPending(snapshot.caserneId,snapshot.wk)||pqPlanningCanonical(PIQUETS[snapshot.wk]||[])!==pqPlanningCanonical(snapshot.authoritative.piquets))
+      return {error:'Des piquets ou des saisies locales ont changé. Synchronisez puis relancez la proposition.'};
+    if(pqPlanningCanonical(astrScheduleForWeek(snapshot.wk))!==pqPlanningCanonical(snapshot.authoritative.rule)
+      ||pqPlanningCanonical(pqWeeklyVtuEngins())!==pqPlanningCanonical(snapshot.engins))
+      return {error:'Les réglages locaux diffèrent des réglages confirmés. Rechargez AGAI avant tout enregistrement.'};
+    return pqPlanningWith(snapshot.authoritative,function(){return pqWeeklyWrites();});
+  }
   if(!snapshot||!pqWeeklyCanEdit(snapshot.wk)
     ||!snapshot.engins.length||!_pqWeeklyDraft.length)
     return {error:'Cette proposition n’est plus disponible. Rouvrez la préparation de semaine.'};
@@ -471,7 +494,9 @@ function pqWeeklyWrites(){
   }
   return {entries,skipped};
 }
-function pqWeeklySaveWeek(){
+function pqWeeklySaveWeek(verified){
+  if(_pqWeeklySnapshot?.authoritative&&verified!==_pqWeeklySnapshot)
+    return pqPlanningRecheck(function(){return pqWeeklySaveWeek(_pqWeeklySnapshot);});
   const checked=pqWeeklyWrites();
   if(checked.error){showToast(checked.error,'warn');return;}
   if(!checked.entries.length){
@@ -487,7 +512,8 @@ function pqWeeklySaveWeek(){
     +(partial?partial+' resteront incomplets et empêcheront la validation de la semaine. ':'')
     +(uncovered?uncovered+' auront une présence partielle : vérifiez les heures sans binôme avant validation. ':'')
     +(checked.skipped.length?checked.skipped.length+' autres créneaux seront laissés de côté et resteront à traiter. ':'')
-    +'Les piquets existants ne seront pas modifiés. Vérifiez ensuite « Sync OK ».',function(){
+    +'Les piquets existants ne seront pas modifiés. Vérifiez ensuite « Sync OK ».',async function(){
+    if(snapshot.authoritative&&!await pqPlanningRecheck())return;
     const fresh=pqWeeklyWrites();
     if(fresh.error||_pqWeeklySnapshot!==snapshot
       ||JSON.stringify(fresh.entries)!==entriesAtConfirmation
@@ -507,7 +533,10 @@ function pqWeeklySaveWeek(){
       +'. Attendez « Sync OK ».','success');
   });
 }
-function applySuggestion(index){
+function applySuggestion(index,verified){
+  if(_pqWeeklySnapshot?.reviewOnly){showToast('Aperçu en lecture seule : feuille conservée.','info');return;}
+  if(_pqWeeklySnapshot?.authoritative&&verified!==_pqWeeklySnapshot)
+    return pqPlanningRecheck(function(){return applySuggestion(index,_pqWeeklySnapshot);});
   const previous=_pqWeeklyDraft[index];
   if(!previous)return;
   if(!pqWeeklyCanEdit(previous.wk)||CURRENT_CASERNE_ID!==_pqWeeklySnapshot?.caserneId
@@ -515,7 +544,8 @@ function applySuggestion(index){
     showToast('Cette proposition n’est plus disponible. Relancez la préparation.','warn');return;
   }
   // Recontrôler les disponibilités et les piquets avant le préremplissage.
-  const fresh=pqDraftPlan(previous.wk,_pqWeeklySnapshot.engins).find(function(s){
+  const calculate=function(){return pqDraftPlan(previous.wk,_pqWeeklySnapshot.engins);};
+  const fresh=(_pqWeeklySnapshot.authoritative?pqPlanningWith(_pqWeeklySnapshot.authoritative,calculate):calculate()).find(function(s){
     return s.engin===previous.engin&&s.jour===previous.jour&&s.label===previous.label
       &&s.debut===previous.debut&&s.fin===previous.fin;
   });
@@ -564,4 +594,220 @@ function applySuggestion(index){
   if(target)target.innerHTML='<div style="padding:8px;background:#EFF6FF;border-radius:7px;font-size:12px;">'
     +'Créneau prérempli, non enregistré. Vérifiez les rôles et les heures avant « Valider ». '
     +(fresh.state==='partial'?'<strong>Incomplet : départ non garanti.</strong>':'')+'</div>';
+}
+
+// Préparation en ligne : une lecture ciblée ne remplace jamais le cache ni la feuille.
+let _pqPlanningRequest=0;
+let _pqPlanningInside=false;
+let _pqPlanningChecking=false;
+let _pqPlanningValidationPermit=null;
+let _pqPlanningValidationBusy=false;
+function pqPlanningCanonical(value){
+  if(typeof _rcCanonicalSyncValue==='function')return JSON.stringify(_rcCanonicalSyncValue(value));
+  function ordered(v){return Array.isArray(v)?v.map(ordered):v&&typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(function(k){return [k,ordered(v[k])];})):v;}
+  return JSON.stringify(ordered(value));
+}
+function pqPlanningPending(cid,wk){
+  if(typeof _rcPendingDirty==='undefined')return false;
+  return Array.from(_rcPendingDirty).some(function(id){return typeof id==='string'&&(id===cid+'__config__main'
+    ||id.startsWith(cid+'__dispo__'+wk+'__')||id.startsWith(cid+'__equipe__')||id.startsWith(cid+'__user__')
+    ||id.includes('__formStag__')||id.includes('__formForm__'));});
+}
+function pqPlanningSameOwner(owner,cid){return !!CU&&CU===owner&&CU.l===owner.l&&CURRENT_CASERNE_ID===cid;}
+async function pqPlanningReadRows(filters,owner,cid){
+  const rows=[],seen=new Set();let total=null;
+  for(let page=0;page<10;page++){
+    if(!pqPlanningSameOwner(owner,cid))throw new Error('La session ou la caserne a changé.');
+    const query=new URLSearchParams(Object.assign({select:'id,caserne,type,data,updated_at',deleted:'eq.false',order:'id.asc',limit:'500',offset:String(page*500)},filters));
+    const response=await _agaiFetchWithTimeout(RC_REST+'?'+query.toString(),{method:'GET',headers:Object.assign({},_sbHeaders,{Prefer:'count=exact'}),cache:'no-store'},15000);
+    if(!pqPlanningSameOwner(owner,cid))throw new Error('La session ou la caserne a changé.');
+    if(!response.ok)throw new Error('Lecture des données de piquet impossible. Réessayez après synchronisation.');
+    const count=/\/(\d+)$/.exec(response.headers.get('Content-Range')||'');
+    const batch=await response.json();
+    if(!Array.isArray(batch)||!count)throw new Error('Lecture incomplète : aucune proposition calculée.');
+    const currentTotal=Number(count[1]);
+    if(currentTotal>5000||total!==null&&total!==currentTotal)throw new Error('Les données ont changé pendant la lecture. Relancez la préparation.');
+    total=currentTotal;
+    for(const row of batch){if(!row||!row.id||seen.has(row.id))throw new Error('Lecture incohérente. Relancez la préparation.');seen.add(row.id);rows.push(row);}
+    if(rows.length===total)return rows;
+    if(batch.length!==500||rows.length>total)throw new Error('Lecture incomplète : aucune proposition calculée.');
+  }
+  throw new Error('Lecture trop volumineuse : aucune proposition calculée.');
+}
+function pqPlanningConfigPart(row,wk){
+  const data=row&&row.data||{};
+  return {astrConfig:data.astrConfig,piquets:data.piquets?.[wk]||[],rotation:data.planningRotations?.[wk]||null,validated:data.piquetsValidated?.[wk]===true};
+}
+function pqPlanningSnapshot(rows,wk,cid,owner){
+  const configs=rows.filter(function(r){return r.id===cid+'__config__main'&&r.caserne===cid&&r.type==='config'&&!r.deleted;});
+  if(configs.length!==1)throw new Error('Les réglages de la caserne ne sont pas confirmés. Aucun calcul par défaut.');
+  const part=pqPlanningConfigPart(configs[0],wk),config=part.astrConfig;
+  if(!config||!Number.isInteger(config.weekStartHour)||config.weekStartHour<0||config.weekStartHour>23
+    ||!Number.isInteger(config.weekStartDay)||config.weekStartDay<0||config.weekStartDay>6
+    ||!Array.isArray(config.engins)||!config.engins.length||config.engins.some(function(e){return typeof e!=='string'||!e.trim();})
+    ||!Array.isArray(part.piquets))throw new Error('Réglages horaires ou départs incomplets. Aucun calcul par défaut.');
+  const snapshot={owner,cid,wk,astrConfig:JSON.parse(JSON.stringify(config)),piquets:JSON.parse(JSON.stringify(part.piquets)),
+    rotation:part.rotation,validated:part.validated,users:[],teams:[],dispos:{},trainings:[],loadedAt:new Date().toISOString()};
+  rows.forEach(function(r){
+    if(r.deleted||!r.data)return;
+    if(r.caserne===cid&&r.type==='user'){
+      const user=typeof _rcAccountWithoutCredential==='function'?_rcAccountWithoutCredential(r.data):Object.assign({},r.data);
+      for(const key of ['p','password','password_hash','passwordHash','pin','pinHash'])delete user[key];
+      if(user.l)snapshot.users.push(user);
+    }else if(r.caserne===cid&&r.type==='equipe')snapshot.teams.push(JSON.parse(JSON.stringify(r.data)));
+    else if(r.caserne===cid&&r.type==='dispo'&&r.data.wk===wk&&r.data.login)snapshot.dispos[r.data.login]=JSON.parse(JSON.stringify(r.data.slots||{}));
+    else if(['formStag','formForm'].includes(r.type))snapshot.trainings.push({type:r.type,data:JSON.parse(JSON.stringify(r.data))});
+  });
+  if(!snapshot.users.length||!snapshot.teams.length)throw new Error('Personnel ou équipes non confirmés. Aucun calcul par défaut.');
+  snapshot.rule=pqPlanningWith(snapshot,function(){return astrScheduleForWeek(wk);});
+  const rule=snapshot.rule,gran=snapshot.astrConfig.granularity??60;
+  if(!Number.isInteger(gran)||gran<=0||1440%gran||!Number.isInteger(rule.weekStartHour)||rule.weekStartHour<0||rule.weekStartHour>23
+    ||!(rule.morningStart<rule.afternoonStart&&rule.afternoonStart<rule.eveningStart&&rule.eveningStart<rule.nightStart&&rule.nightStart<=24))
+    throw new Error('Les périodes horaires ne sont pas cohérentes. Aucun calcul par défaut.');
+  snapshot.signature=pqPlanningCanonical({part,users:snapshot.users,teams:snapshot.teams,dispos:snapshot.dispos,trainings:snapshot.trainings});
+  return snapshot;
+}
+async function pqPlanningLoad(wk){
+  if(!/^\d{8}$/.test(String(wk||''))||!CU||!_agaiAuthAccessToken())throw new Error('Connexion authentifiée nécessaire pour préparer la semaine.');
+  const owner=CU,cid=CURRENT_CASERNE_ID;
+  const from=wk.slice(0,4)+'-'+wk.slice(4,6)+'-'+wk.slice(6,8),last=new Date(from+'T12:00:00');
+  if(!Number.isFinite(last.getTime()))throw new Error('Semaine invalide.');last.setDate(last.getDate()+7);
+  const through=last.getFullYear()+'-'+String(last.getMonth()+1).padStart(2,'0')+'-'+String(last.getDate()).padStart(2,'0');
+  const configFilter={id:'eq.'+cid+'__config__main'};
+  const results=await Promise.all([
+    pqPlanningReadRows(configFilter,owner,cid),
+    pqPlanningReadRows({caserne:'eq.'+cid,type:'eq.dispo','data->>wk':'eq.'+wk},owner,cid),
+    pqPlanningReadRows({caserne:'eq.'+cid,type:'in.(user,equipe)'},owner,cid),
+    pqPlanningReadRows({type:'in.(formStag,formForm)','data->>ddebut':'lte.'+through,'data->>dfin':'gte.'+from},owner,cid)
+  ]);
+  const confirmed=await pqPlanningReadRows(configFilter,owner,cid);
+  if(results[0].length!==1||confirmed.length!==1||pqPlanningCanonical(pqPlanningConfigPart(results[0][0],wk))!==pqPlanningCanonical(pqPlanningConfigPart(confirmed[0],wk)))
+    throw new Error('Les réglages ou la feuille ont changé pendant la lecture. Relancez la préparation.');
+  if(!pqPlanningSameOwner(owner,cid))throw new Error('La session ou la caserne a changé.');
+  return pqPlanningSnapshot(results.flat(),wk,cid,owner);
+}
+function pqPlanningWith(snapshot,compute){
+  // Portée strictement synchrone : les objets de la feuille et du cache restent intacts.
+  const previous={USERS,EQUIPES,DISPOS,PIQUETS,ASTR_CONFIG,PLANNING_ROTATIONS,PIQUETS_VALIDATED,inside:_pqPlanningInside};
+  const cache=typeof personnelPlanningCheckContext==='function'?personnelPlanningCheckContext.cache:null;
+  try{
+    USERS=snapshot.users;EQUIPES=snapshot.teams;DISPOS={[snapshot.wk]:snapshot.dispos};PIQUETS={[snapshot.wk]:snapshot.piquets};
+    ASTR_CONFIG=snapshot.astrConfig;PLANNING_ROTATIONS={[snapshot.wk]:snapshot.rotation};PIQUETS_VALIDATED={[snapshot.wk]:snapshot.validated};_pqPlanningInside=true;
+    if(typeof personnelPlanningCheckContext==='function'){
+      const context={training:new Map(),dates:new Map(),lifecycle:new Map(),users:new Map()};
+      const range=personnelPlanningSlotRange(snapshot.wk,0,0,8*1440);
+      snapshot.trainings.forEach(function(row){
+        const kind=row.type==='formStag'?'Formation':'Formation formateur';
+        const windows=personnelScheduleWindows(kind,row.data,range.start,range.end);
+        personnelScheduleLogins(kind,row.data).forEach(function(login){
+          if(!context.training.has(login))context.training.set(login,[]);
+          windows.forEach(function(w){context.training.get(login).push({start:w.start,end:w.end,label:'En formation'});});
+        });
+      });
+      personnelPlanningCheckContext.cache=new Map([[snapshot.wk,context]]);
+    }
+    const result=compute();if(result&&typeof result.then==='function')throw new Error('La portée de calcul doit rester synchrone.');return result;
+  }finally{
+    USERS=previous.USERS;EQUIPES=previous.EQUIPES;DISPOS=previous.DISPOS;PIQUETS=previous.PIQUETS;ASTR_CONFIG=previous.ASTR_CONFIG;
+    PLANNING_ROTATIONS=previous.PLANNING_ROTATIONS;PIQUETS_VALIDATED=previous.PIQUETS_VALIDATED;_pqPlanningInside=previous.inside;
+    if(typeof personnelPlanningCheckContext==='function')personnelPlanningCheckContext.cache=cache;
+  }
+}
+function pqPlanningMembers(p){
+  return Array.isArray(p.membres)&&p.membres.length?p.membres:[
+    p.chefAgres?{login:p.chefAgres,role:'Chef d’agrès'}:null,p.conducteur?{login:p.conducteur,role:'Conducteur'}:null,
+    p.chefEquipe?{login:p.chefEquipe,role:'Chef d’équipe'}:null,p.stagiaire?{login:p.stagiaire,role:'Équipier'}:null].filter(Boolean);
+}
+function pqPlanningExistingConflict(wk,login,jour,debut,fin,piquets){
+  const range=pqWeeklyRange({wk,jour,debut,fin});
+  return piquets.some(function(p){return pqPlanningMembers(p).some(function(m){return m.login===login
+    &&pqWeeklyRangesOverlap(range,pqWeeklyRange({wk,jour:p.jour,debut:m.hDebut||p.debut,fin:m.hFin||p.fin}));});});
+}
+function pqPlanningMemberAllowed(wk,p,member){
+  if(!member.login||!USERS.some(function(u){return u.l===member.login;}))return false;
+  const begin=member.hDebut||p.debut,end=member.hFin||p.fin;
+  if(!/^([01]\d|2[0-3]):[0-5]\d$/.test(begin||'')||!/^([01]\d|2[0-3]):[0-5]\d$/.test(end||'')||!JOURS_FULL.includes(p.jour))return false;
+  const range=pqWeeklyRange({wk,jour:p.jour,debut:begin,fin:end}),start=astrScheduleForWeek(wk).weekStartHour*60;
+  const gran=typeof dispoGranularityFor==='function'?dispoGranularityFor(member.login,wk):ASTR_CONFIG.granularity||60;
+  if(!Number.isInteger(gran)||gran<=0||1440%gran)return false;
+  for(let at=range[0];at<range[1];){
+    const relative=at-start,day=Math.floor(relative/1440),minute=((relative%1440)+1440)%1440,slot=Math.floor(minute/gran);
+    if(day<0||day>6||DISPOS[wk]?.[member.login]?.[day+'_'+slot]!==true||!personnelDispoSlotAllowed(wk,member.login,day,slot,gran))return false;
+    at+=Math.min(range[1]-at,gran-minute%gran);
+  }
+  return true;
+}
+function pqPlanningIssues(snapshot,piquets){
+  return pqPlanningWith(snapshot,function(){return piquets.flatMap(function(p,index){
+    const members=pqPlanningMembers(p),bad=members.filter(function(m){return !pqPlanningMemberAllowed(snapshot.wk,p,m);});
+    const configured=snapshot.astrConfig.engins.includes(p.engin);
+    return configured&&!bad.length?[]:[{index,engin:p.engin,jour:p.jour,debut:p.debut,fin:p.fin,configured,
+      logins:bad.map(function(m){return m.login;})}];
+  });});
+}
+async function pqPlanningPrepare(wk,engin,options){
+  const target=document.getElementById('pq-suggestions');if(!target)return;
+  const request=++_pqPlanningRequest,owner=CU,cid=CURRENT_CASERNE_ID;
+  _pqWeeklySnapshot=null;_pqWeeklyDraft=[];_pqWeeklyRepriseDraft=[];
+  target.innerHTML='<p role="status">Lecture des réglages et des disponibilités confirmés…</p>';
+  try{
+    const authoritative=await pqPlanningLoad(wk);
+    if(request!==_pqPlanningRequest||!pqPlanningSameOwner(owner,cid)||document.getElementById('pq-suggestions')!==target)return;
+    if(!pqPlanningWith(authoritative,function(){return pqWeeklyCanEdit(wk);}))throw new Error('Cette semaine ne peut pas être modifiée.');
+    const engins=pqPlanningWith(authoritative,pqWeeklyVtuEngins);
+    if(!engins.length)throw new Error('Aucun départ VTU configuré sur le serveur.');
+    const issues=pqPlanningIssues(authoritative,authoritative.piquets);
+    const reviewOnly=options.reviewOnly===true||issues.length>0;
+    _pqWeeklyDraft=pqPlanningWith(authoritative,function(){return pqDraftPlan(wk,engins,{ignoreExisting:reviewOnly});});
+    _pqWeeklyRepriseDraft=!reviewOnly&&authoritative.piquets.length?pqPlanningWith(authoritative,function(){return pqDraftPlan(wk,engins,{ignoreExisting:true});}):[];
+    _pqWeeklySnapshot={wk,engins,caserneId:cid,authoritative,issues,reviewOnly,
+      granularity:authoritative.astrConfig.granularity||60,schedule:JSON.stringify(authoritative.rule),
+      piquets:JSON.stringify(authoritative.piquets),rotation:JSON.stringify(authoritative.rotation)};
+    pqWeeklyRenderDraft();
+  }catch(error){
+    if(request===_pqPlanningRequest&&pqPlanningSameOwner(owner,cid)&&document.getElementById('pq-suggestions')===target)
+      target.innerHTML='<p role="alert" style="color:#991B1B;">'+escHtml(error.message||'Préparation indisponible.')+' La feuille actuelle est conservée.</p>';
+  }
+}
+async function pqPlanningRecheck(continueAction){
+  const expected=_pqWeeklySnapshot;if(!expected?.authoritative||expected.reviewOnly||_pqPlanningChecking)return false;
+  _pqPlanningChecking=true;
+  try{
+    const fresh=await pqPlanningLoad(expected.wk);
+    if(_pqWeeklySnapshot!==expected||!pqPlanningSameOwner(expected.authoritative.owner,expected.caserneId)
+      ||fresh.signature!==expected.authoritative.signature||pqPlanningPending(expected.caserneId,expected.wk))
+      throw new Error('Les réglages, disponibilités ou piquets ont changé. Relancez la proposition.');
+    if(continueAction){_pqPlanningChecking=false;continueAction();}return true;
+  }catch(error){showToast(error.message||'Vérification indisponible. Aucun piquet ajouté.','warn');return false;}
+  finally{_pqPlanningChecking=false;}
+}
+function openPiquetWeeklyReview(wk){
+  if(!pqWeeklyCanEdit(wk)){showToast('Cette semaine ne peut pas être préparée.','warn');return;}
+  document.getElementById('mt').textContent='Nouvelle proposition — lecture seule';
+  document.getElementById('mi').textContent='La feuille actuelle est conservée.';
+  document.getElementById('mb').innerHTML='<div id="pq-suggestions"></div>'
+    +'<div class="brow"><button class="btn sm" onclick="cM()">Fermer</button></div>';
+  document.getElementById('mo').style.display='flex';
+  const engin=pqWeeklyVtuEngins()[0]||'VTU';
+  return suggestCreneaux(wk,engin,{reviewOnly:true});
+}
+async function pqPlanningValidateCurrent(wk,expected){
+  try{
+    const snapshot=await pqPlanningLoad(wk);
+    if(JSON.stringify(PIQUETS[wk]||[])!==expected||pqPlanningPending(snapshot.cid,wk)
+      ||pqPlanningCanonical(PIQUETS[wk]||[])!==pqPlanningCanonical(snapshot.piquets))
+      throw new Error('La feuille ou les disponibilités ne sont pas synchronisées. Aucune validation effectuée.');
+    if(pqPlanningIssues(snapshot,snapshot.piquets).length)
+      throw new Error('Des piquets utilisent des départs non configurés ou des heures non disponibles. Recalculez la proposition avant validation.');
+    return true;
+  }catch(error){showToast(error.message||'Contrôle indisponible. Aucun piquet validé.','warn',7000);return false;}
+}
+async function pqPlanningValidateBefore(wk){
+  if(_pqPlanningValidationBusy)return;
+  _pqPlanningValidationBusy=true;
+  const expected=JSON.stringify(PIQUETS[wk]||[]);
+  try{
+    if(!await pqPlanningValidateCurrent(wk,expected))return;
+    _pqPlanningValidationPermit={wk,expected};validerPiquets(_pqPlanningValidationPermit);
+  }finally{_pqPlanningValidationPermit=null;_pqPlanningValidationBusy=false;}
 }
