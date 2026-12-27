@@ -606,7 +606,7 @@ async function handleUser(req,input) {
     }));
     const ids=(inbox||[]).map(row=>row.event_id);
     const events=ids.length?await database(query('agai_notification_events',{
-      select:'id,caserne_id,event_type,created_at,details',id:'in.('+ids.join(',')+')'
+      select:'id,caserne_id,event_type,created_at,details,source_id',id:'in.('+ids.join(',')+')'
     })):[];
     return reply({inbox:(inbox||[]).map(row=>({...row,event:(events||[]).find(e=>e.id===row.event_id)||null}))});
   }

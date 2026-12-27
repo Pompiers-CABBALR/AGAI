@@ -46,7 +46,7 @@ let AGAI_NOTIFICATION_SW=null;
 function agaiNotificationWorker(){
   if(AGAI_NOTIFICATION_SW)return AGAI_NOTIFICATION_SW;
   if(typeof navigator==='undefined'||!('serviceWorker' in navigator))return Promise.resolve(null);
-  AGAI_NOTIFICATION_SW=navigator.serviceWorker.register('agai-push-sw.js?v=V202612_0050',{scope:'/AGAI/'})
+  AGAI_NOTIFICATION_SW=navigator.serviceWorker.register('agai-push-sw.js?v=V202612_0051',{scope:'/AGAI/'})
     .catch(function(){return null;});
   return AGAI_NOTIFICATION_SW;
 }
@@ -69,6 +69,12 @@ function agaiNotificationLabel(type){
   return (AGAI_NOTIFICATION_TYPES.find(function(item){return item[0]===type;})||['','Notification AGAI'])[1];
 }
 function agaiNotificationDetail(event){
+  const request=agaiNotificationCachedRequest(event);
+  if(request){
+    const user=typeof USERS!=='undefined'&&USERS.find(function(u){return u.l===request.login;});
+    return [(user?fullName(user):request.login),agaiNotificationRequestWeekLabel(request.wk),
+      request.statut==='en-attente'||request.statut==='en-attente-responsable'?'En attente':request.statut].filter(Boolean).join(' · ');
+  }
   if(!event||!AGAI_REMINDER_TYPES.has(event.event_type))return '';
   const details=event.details||{};
   const date=String(details.subject_date||'');
@@ -79,6 +85,75 @@ function agaiNotificationDetail(event){
   if(['fmpa_reminder','inter_uti_reminder','sainte_barbe_reminder'].includes(event.event_type))
     return formatted?'Date : '+formatted:'';
   return formatted?'Échéance : '+formatted:'';
+}
+function agaiNotificationRequestSource(event){
+  if(!event||!['astreinte_change_requested','relief_requested'].includes(event.event_type)
+    ||event.caserne_id!==CURRENT_CASERNE_ID)return '';
+  const source=String(event.source_id||''),prefix=CURRENT_CASERNE_ID+'__dispoRequest__';
+  return source.startsWith(prefix)&&/^[A-Za-z0-9_-]{1,160}$/.test(source.slice(prefix.length))?source:'';
+}
+function agaiNotificationCachedRequest(event){
+  const source=agaiNotificationRequestSource(event);
+  if(!source||typeof DISPO_REQUESTS==='undefined'||!DISPO_REQUESTS)return null;
+  for(const wk of Object.keys(DISPO_REQUESTS)){
+    const request=(DISPO_REQUESTS[wk]||[]).find(function(r){return r&&r.caserneId===CURRENT_CASERNE_ID
+      &&CURRENT_CASERNE_ID+'__dispoRequest__'+r.id===source;});
+    if(request)return Object.assign({wk:wk},request);
+  }
+  return null;
+}
+function agaiNotificationRequestWeekLabel(wk){
+  if(agaiNotificationWeekOffset(wk)===null)return '';
+  const start=new Date(Date.UTC(Number(wk.slice(0,4)),Number(wk.slice(4,6))-1,Number(wk.slice(6,8)),12));
+  const end=new Date(start);end.setUTCDate(end.getUTCDate()+6);
+  return 'Du '+start.toLocaleDateString('fr-FR',{timeZone:'UTC'})+' au '+end.toLocaleDateString('fr-FR',{timeZone:'UTC'});
+}
+async function agaiNotificationConsultRequest(row,state){
+  const source=agaiNotificationRequestSource(row.event),cid=CURRENT_CASERNE_ID;
+  if(!source||!agaiNotificationsCurrent(state)||!_agaiAuthAccessToken())return false;
+  const modal=document.getElementById('mo'),title=document.getElementById('mt'),intro=document.getElementById('mi'),body=document.getElementById('mb');
+  if(!modal||!title||!intro||!body)return false;
+  title.textContent='Demande de disponibilité';intro.textContent='Consultation en lecture seule';
+  body.innerHTML='<div id="agai-notification-request-detail" role="status">Chargement de la demande…</div>';
+  modal.style.display='flex';
+  const target=document.getElementById('agai-notification-request-detail');
+  const current=function(){return agaiNotificationsCurrent(state)&&CURRENT_CASERNE_ID===cid
+    &&document.getElementById('agai-notification-request-detail')===target&&modal.style.display!=='none';};
+  try{
+    const query=new URLSearchParams({select:'id,caserne,type,data',id:'eq.'+source,caserne:'eq.'+cid,type:'eq.dispoRequest',deleted:'eq.false',limit:'1'});
+    const response=await _agaiFetchWithTimeout(RC_REST+'?'+query.toString(),{method:'GET',headers:_sbHeaders,cache:'no-store'},15000);
+    if(!current())return false;
+    if(!response.ok)throw new Error('Lecture de la demande impossible. Réessayez après synchronisation.');
+    const rows=await response.json();if(!current())return false;
+    const record=Array.isArray(rows)&&rows.length===1?rows[0]:null,request=record?.data;
+    if(!record||record.id!==source||record.caserne!==cid||record.type!=='dispoRequest'||!request
+      ||request.caserneId&&request.caserneId!==cid||cid+'__dispoRequest__'+request.id!==source
+      ||agaiNotificationWeekOffset(request.wk)===null)throw new Error('Demande introuvable ou non accessible.');
+    const user=typeof USERS!=='undefined'&&USERS.find(function(u){return u.l===request.login;});
+    const name=user?fullName(user):request.login;
+    const status={'en-attente':'En attente','en-attente-responsable':'En attente du responsable','accepte':'Acceptée','refuse':'Refusée'}[request.statut]||request.statut||'Non renseigné';
+    const details=(Array.isArray(request.slotsDetail)?request.slotsDetail:[]).slice(0,14).map(function(day){
+      return '<div style="margin:6px 0;"><strong>'+escHtml(String(day?.jour||'').slice(0,120))+'</strong><br>'
+        +escHtml(String(day?.heures||'').slice(0,2000))+'</div>';
+    }).join('');
+    title.textContent='Demande de disponibilité — '+name;
+    target.removeAttribute('role');
+    target.innerHTML='<p><strong>'+escHtml(agaiNotificationRequestWeekLabel(request.wk))+'</strong></p>'
+      +'<p>Agent : '+escHtml(name)+'<br>État : '+escHtml(status)+'</p>'
+      +(request.motif?'<p><strong>Commentaire de l’agent</strong><br>'+escHtml(String(request.motif).slice(0,2000))+'</p>':'')
+      +'<div style="border:1px solid #CBD5E1;border-radius:8px;padding:10px;"><strong>Créneaux cochés, tels qu’enregistrés</strong>'
+      +(details||'<p>'+Number(Array.isArray(request.slots)?request.slots.length:0)+' créneau(x) demandé(s). Consultez la semaine pour le détail.</p>')+'</div>'
+      +'<p style="font-size:12px;color:#475569;">Le commentaire ne remplace pas les créneaux cochés. Cette consultation ne modifie aucune disponibilité et ne valide pas la demande.</p>'
+      +'<button class="btn sm" onclick="agaiNotificationOpenRequestWeek(\''+cid+'\',\''+request.wk+'\')">Voir les demandes de la semaine</button>';
+    if(!row.read_at)await agaiNotificationsMarkRead(row.event_id);
+    return true;
+  }catch(error){if(current()){target.setAttribute('role','alert');target.textContent=error.message||'Consultation indisponible.';}return false;}
+}
+function agaiNotificationOpenRequestWeek(cid,wk){
+  const offset=agaiNotificationWeekOffset(wk);
+  if(!CU||cid!==CURRENT_CASERNE_ID||offset===null)return;
+  cM();showT('astreintes',document.getElementById('nav-astreintes'));astrDispoWeek=offset;
+  showAstrTab('dispo',document.getElementById('astr-btn-dispo'));
 }
 function agaiNotificationStationRows(){
   return (typeof sortedCasernesForDisplay==='function'?sortedCasernesForDisplay(CASERNES):CASERNES)
@@ -590,6 +665,7 @@ function agaiNotificationWeekOffset(wk){
 function agaiNotificationConsult(eventId){
   const state=agaiNotificationsState();
   const row=state?.rows.find(function(item){return item.event_id===eventId;});if(!row)return;
+  if(agaiNotificationRequestSource(row.event))return agaiNotificationConsultRequest(row,state);
   const type=row.event?.event_type,wk=row.event?.details?.week_key;
   const offset=agaiNotificationWeekOffset(wk);
   if(['dispo_reminder','week_validation_reminder','piquet_validation_reminder'].includes(type)
