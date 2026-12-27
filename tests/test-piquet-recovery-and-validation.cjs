@@ -112,6 +112,7 @@ test('la confirmation avertit du départ non garanti avant transmission',async()
   const state={confirmation:'',callback:null,sent:null,toasts:[]};
   const context={
     astrPiquetWeek:0,PIQUETS:{week:piquets},PERSONNEL_ONLINE_GATE:true,
+    _pqPlanningValidationPermit:{},pqPlanningValidateCurrent:async()=>true,
     getMondayOfWeek:()=>new Date('2026-11-16'),weekKey:()=> 'week',weekLabel:()=> '16/11',
     confirmModal:(message,callback)=>{state.confirmation=message;state.callback=callback;},
     hasRight:()=>false,isAdminModeActive:()=>false,_rcValidateTeamPiquetWeek:async(week,expected)=>{state.sent={week,expected};},
@@ -119,7 +120,7 @@ test('la confirmation avertit du départ non garanti avant transmission',async()
     rAstrPiquets:()=>{}
   };
   vm.createContext(context);vm.runInContext(moduleSource.slice(start,end),context);
-  context.validerPiquets();
+  context.validerPiquets(context._pqPlanningValidationPermit);
   assert.match(state.confirmation,/1 piquet\(s\) restent à compléter : départ non garanti/);
   await state.callback();
   assert.equal(state.sent.week,'week');

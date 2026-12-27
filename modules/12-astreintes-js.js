@@ -631,8 +631,9 @@ function rAstrPlanning(){
             html+=`<td${currentCellClass} style="padding:0;border-bottom:0.5px solid #f0f0f0;border-right:0.5px solid #e5e7eb;background:#22C55E;"></td>`;
           }
         } else if(hasPiquet){
-          // En piquet sans dispo renseignée : fond blanc + croix couleur équipe (ne compte pas dans y)
-          html+=`<td${currentCellClass} style="padding:0;border-bottom:0.5px solid #f0f0f0;border-right:0.5px solid #e5e7eb;text-align:center;background:#fff;"><span style="font-size:11px;font-weight:700;color:${eqColor};">X</span></td>`;
+          const declared=DISPOS[wk]?.[login]?.[dispoKey];
+          const conflictLabel=declared===false?'Piquet sur une indisponibilité déclarée — affectation à vérifier':'Piquet sans disponibilité déclarée — affectation à vérifier';
+          html+=`<td class="astr-piquet-conflict${s===currentSlotIndex?' astr-current-slot':''}" title="${escHtml(conflictLabel)}" aria-label="${escHtml(conflictLabel)}" style="padding:0;border-bottom:0.5px solid #f0f0f0;border-right:0.5px solid #e5e7eb;text-align:center;background:${declared===false?'#FEE2E2':'#FEF3C7'};"><span style="font-size:11px;font-weight:700;color:#991B1B;">X!</span></td>`;
         } else if(!lifecycleAllowed||DISPOS[wk]?.[login]?.[dispoDay+'_'+dispoIdx]===false){
           // Indisponible : rouge
           html+=`<td${currentCellClass} style="padding:0;border-bottom:0.5px solid #f0f0f0;border-right:0.5px solid #e5e7eb;background:#EF4444;"></td>`;
@@ -722,6 +723,7 @@ function rAstrPlanning(){
   document.getElementById('astr-legende').innerHTML=
     '<div style="display:flex;align-items:center;gap:5px;font-size:11px;"><div style="width:20px;height:12px;border-radius:2px;background:#22C55E;border:1px solid #16A34A;"></div>Disponible</div>'
     +'<div style="display:flex;align-items:center;gap:5px;font-size:11px;"><div style="width:20px;height:12px;border-radius:2px;background:#DCFCE7;border:1px solid #16A34A;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:10px;color:#166534;">X</div>Dispo + piquet</div>'
+    +'<div style="display:flex;align-items:center;gap:5px;font-size:11px;"><div style="padding:0 3px;border-radius:2px;background:#FEE2E2;color:#991B1B;font-weight:700;">X!</div>Affectation à vérifier : indisponible ou non renseigné</div>'
     +'<div style="display:flex;align-items:center;gap:5px;font-size:11px;"><div style="width:20px;height:12px;border-radius:2px;background:#EF4444;border:1px solid #DC2626;"></div>Indisponible</div>'
     +'<div style="display:flex;align-items:center;gap:5px;font-size:11px;"><div style="width:20px;height:12px;border-radius:2px;background:#fff;border:1px solid #e5e7eb;"></div>Non renseign\u00e9</div>'
     +'<div style="display:flex;align-items:center;gap:5px;font-size:11px;"><div style="width:20px;height:12px;border-radius:2px;background:#DBEAFE;border:2px solid #2563EB;box-sizing:border-box;"></div>Cr\u00e9neau actuel</div>'
@@ -2400,6 +2402,7 @@ function rAstrPiquets(){
   html+='<div style="background:#EFF6FF;border:1px solid #BFDBFE;border-radius:8px;padding:8px 10px;margin-bottom:10px;font-size:11px;color:#1D4ED8;">Les rangs « 1er départ », « 2e départ » désignent les équipages du piquet. Le camion réellement utilisé est choisi au premier départ de la tournée.</div>';
   if(canAction&&(ASTR_CONFIG.engins||[]).some(function(e){return /^VTU\b/i.test(String(e));})){
     html+='<button type="button" class="btn sm" style="margin-bottom:10px;background:#059669;color:#fff;border-color:#059669;" onclick="openPiquetWeekly(\''+wk+'\')">💡 Préparer la semaine VTU</button>';
+    if((PIQUETS[wk]||[]).length)html+='<button type="button" class="btn sm" style="margin:0 0 10px 8px;" onclick="openPiquetWeeklyReview(\''+wk+'\')">Nouvelle proposition sans modifier la feuille</button>';
   }
 
   // Afficher avertissement si deadline piquet passee
@@ -2870,11 +2873,15 @@ function clearPiquetsSemaine(){
   });
 }
 let _agaiPiquetValidationRunning=false;
-function validerPiquets(){
+function validerPiquets(verified){
   if(typeof _agaiPiquetValidationRunning!=='undefined'&&_agaiPiquetValidationRunning)return;
   if(astrPiquetWeek<0){showToast('Impossible de modifier une semaine passée','warn');return;}
   const mon=getMondayOfWeek(astrPiquetWeek);
   const wk=weekKey(mon);
+  if(PERSONNEL_ONLINE_GATE&&verified!==(typeof _pqPlanningValidationPermit==='undefined'?null:_pqPlanningValidationPermit)){
+    if(typeof pqPlanningValidateBefore!=='function'){showToast('Vérification des disponibilités indisponible. Aucun piquet validé.','warn');return;}
+    return pqPlanningValidateBefore(wk);
+  }
   if(!(PIQUETS[wk]||[]).length){showToast('Aucun piquet à valider pour cette semaine.','warn');return;}
   const validationSnapshot=JSON.stringify(PIQUETS[wk]);
   const incomplete=(PIQUETS[wk]||[]).filter(function(p){return !p.chefAgres||!p.conducteur;}).length;
@@ -2885,6 +2892,7 @@ function validerPiquets(){
       +(partialHours?partialHours+' piquet(s) gardent des heures sans binôme : vérifiez les horaires individuels. ':'')
       +'Après validation, seuls les administrateurs pourront compléter ou corriger ces piquets.',
     async function(){
+      if(PERSONNEL_ONLINE_GATE&&!await pqPlanningValidateCurrent(wk,validationSnapshot))return;
       if(JSON.stringify(PIQUETS[wk]||[])!==validationSnapshot){
         showToast('Les piquets ont changé pendant la confirmation. Vérifiez la semaine avant de valider.','warn');return;
       }

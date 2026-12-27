@@ -57,7 +57,7 @@ test('le superadmin actif valide sans passer par le RPC réservé au responsable
   const context={
     astrPiquetWeek:0,PIQUETS:{week:[{chefAgres:'chef',conducteur:''}]},
     PIQUETS_VALIDATED:data.piquetsValidated,DISPOS_VALIDATED:data.disposValidated,
-    PERSONNEL_ONLINE_GATE:true,
+    PERSONNEL_ONLINE_GATE:true,_pqPlanningValidationPermit:{},pqPlanningValidateCurrent:async()=>true,
     getMondayOfWeek:()=>new Date(),weekKey:()=> 'week',weekLabel:()=> 'semaine',
     confirmModal:(_message,action)=>{callback=action;},
     isAdminModeActive:()=>true,
@@ -65,7 +65,7 @@ test('le superadmin actif valide sans passer par le RPC réservé au responsable
     CD:()=>data,saveData:()=>{saved++;},showToast:()=>{},rAstrPiquets:()=>{}
   };
   vm.createContext(context);vm.runInContext(source.slice(start,end),context);
-  context.validerPiquets();
+  context.validerPiquets(context._pqPlanningValidationPermit);
   await callback();
   assert.equal(remoteCalls,0);
   assert.equal(saved,1);

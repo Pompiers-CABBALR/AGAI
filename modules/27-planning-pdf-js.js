@@ -165,7 +165,7 @@ async function exportAstrPlanningPDF(){
         }
         top+=height;
       });
-      drawLabel('Vert : disponible   |   Vert clair + X : piquet   |   Rouge : indisponible   |   Gris : absence   |   FOR : formation',
+      drawLabel('Vert : disponible | Vert clair + X : piquet | X! : affectation à vérifier | Rouge : indisponible | Gris : absence | FOR : formation',
         margin+2,pageH-margin-20,contentW-4,10,6.5,regular,muted,false);
       drawLabel('Page '+(index+1)+' / 7 - Vue affichée au moment de l\'export',
         margin+contentW*0.60,pageH-margin-10,contentW*0.40-2,9,6.5,regular,muted,true);
