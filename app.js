@@ -6299,24 +6299,44 @@ function ouvrirAccueilRappelRapport(button){
     fmpaVoirDetail(id);
   }
 }
-function rAccueilRapports(){
+let _accueilRapportsPanel=null;
+function accueilRapportsPanelState(){
+  if(!CU){_accueilRapportsPanel=null;return null;}
+  if(!_accueilRapportsPanel||_accueilRapportsPanel.owner!==CU
+    ||_accueilRapportsPanel.login!==CU.l||_accueilRapportsPanel.station!==CURRENT_CASERNE_ID)
+    _accueilRapportsPanel={owner:CU,login:CU.l,station:CURRENT_CASERNE_ID,expanded:false,rendered:false};
+  return _accueilRapportsPanel;
+}
+function accueilRapportsToggle(){
+  const state=accueilRapportsPanelState();if(!state)return;
+  if(!state.rendered)rAccueilRapports(true);
+  state.expanded=!state.expanded;
+  const panel=document.getElementById('acc-rapports'),button=document.getElementById('acc-rapports-toggle');
+  if(panel)panel.hidden=!state.expanded;
+  if(button){button.setAttribute('aria-expanded',String(state.expanded));button.focus();}
+}
+function rAccueilRapports(renderOnly){
   const el=document.getElementById('acc-rapports');
-  if(!el||!CU)return;
+  const state=accueilRapportsPanelState();
+  if(!el||!state)return;
   const start=rapportsEditionDebut();
   const items=collectAccueilReportReminders(CU.l,start);
+  const total=items.finaliser.length+items.editer.length;
+  const badge=document.getElementById('acc-rapports-count'),toggle=document.getElementById('acc-rapports-toggle');
+  if(badge)badge.textContent=String(total);
+  if(toggle){toggle.setAttribute('aria-expanded',String(state.expanded));toggle.setAttribute('aria-label','Mes rapports : '+total+' à faire');}
+  state.rendered=true;el.hidden=!state.expanded;
   const line=function(item){
     return '<button type="button" class="btn" data-kind="'+escHtml(item.kind)+'" data-stage="'+escHtml(item.stage)+'" data-id="'+escHtml(item.id)+'" onclick="ouvrirAccueilRappelRapport(this)" '
       +'style="display:block;width:100%;text-align:left;margin-top:6px;white-space:normal;overflow-wrap:anywhere;">'
       +escHtml(item.label)+'</button>';
   };
   el.innerHTML='<section style="background:#fff;border:1px solid var(--brd);border-radius:12px;padding:14px;">'
-    +'<div style="font-size:15px;font-weight:700;margin-bottom:4px;">📋 Mes rapports</div>'
-    +'<details'+(items.finaliser.length?' open':'')+'><summary style="cursor:pointer;font-weight:600;padding:7px 0;">À finaliser · '+items.finaliser.length+'</summary>'
-    +(items.finaliser.length?items.finaliser.map(line).join(''):'<div style="font-size:12px;color:var(--t2);">Aucun rapport à finaliser.</div>')+'</details>'
-    +(RAPPORT_EDITION_SUIVI_SECURISÉ&&start?'<details><summary style="cursor:pointer;font-weight:600;padding:7px 0;">À éditer · '+items.editer.length+'</summary>'
-      +(items.editer.length?items.editer.map(line).join(''):'<div style="font-size:12px;color:var(--t2);">Aucun rapport à éditer.</div>')+'</details>':'')
+    +(items.finaliser.length?'<h3 style="font-size:13px;font-weight:700;margin:0 0 7px;">À finaliser · '+items.finaliser.length+'</h3>'+items.finaliser.map(line).join(''):'')
+    +(RAPPORT_EDITION_SUIVI_SECURISÉ&&start?items.editer.length?'<h3 style="font-size:13px;font-weight:700;margin:12px 0 7px;">À éditer · '+items.editer.length+'</h3>'+items.editer.map(line).join(''):'':'')
+    +(!total?'<p style="margin:0;font-size:12px;color:var(--t2);">Aucun rapport à faire.</p>':'')
     +'</section>';
-  if(typeof reportEditionScheduleHomeStatus==='function')reportEditionScheduleHomeStatus();
+  if(!renderOnly&&typeof reportEditionScheduleHomeStatus==='function')reportEditionScheduleHomeStatus();
 }
 
 // ────────────────── MESSAGES ASTREINTE ACCUEIL ──────────────────
@@ -22279,7 +22299,7 @@ function exportAdminMonthlyExcel(){
 //   2. Si oui → un bandeau invite l'utilisateur à recharger (il garde la main).
 //   3. Le rechargement reste toujours manuel afin de ne jamais interrompre
 //      un départ, une intervention ou une consultation opérationnelle.
-const APP_VERSION='V202612_0052';
+const APP_VERSION='V202612_0053';
 const _VER_CHECK_MS=2*60*1000;      // contrôle toutes les 2 minutes
 let _verNouvelle=null;              // version détectée en ligne
 let _verReloading=false;
@@ -36254,7 +36274,7 @@ function agaiStationOptionsOverview(){
   if(!isSuperAdmin())return '';
   const stations=typeof sortedCasernesForDisplay==='function'?sortedCasernesForDisplay(CASERNES):CASERNES;
   return '<div class="panel"><div class="panel-title">Options et astreintes par caserne</div>'
-    +'<p style="font-size:12px;color:#64748b">Les horaires, rotations et délais restent propres à chaque caserne. Les nouvelles options sont désactivées tant que vous ne les activez pas. Le code de boîte à clés se définit ensuite dans le profil d’un administrateur de la caserne.</p>'
+    +'<p style="font-size:12px;color:#64748b">Les horaires, rotations et délais restent propres à chaque caserne. Les nouvelles options sont désactivées tant que vous ne les activez pas. Le code de boîte à clés se définit dans le profil d’un administrateur ou du superadmin de la caserne, avec son mode d’administration activé.</p>'
     +stations.filter(station=>/^CIS[0-9]{2,}$/.test(station.id)).map(station=>{
       const option=agaiStationOption(station.id)||{};
       return '<div style="border:1px solid #e2e8f0;border-radius:10px;padding:12px;margin:9px 0">'
@@ -36305,16 +36325,25 @@ function agaiKeyboxHomeRender(){
   panel.hidden=!enabled;
   if(!enabled)agaiKeyboxHide();
 }
+let AGAI_KEYBOX_EDITOR_OWNER='';
+let AGAI_KEYBOX_SAVING=false;
+function agaiKeyboxCanSet(){
+  return !!(CU&&typeof isAdminModeActive==='function'&&isAdminModeActive()
+    &&['administrateur_caserne','superadmin'].includes(CU.appRole)
+    &&agaiStationOptionEnabled(CU.caserneId,'keybox'));
+}
 function agaiKeyboxProfileRender(){
   const panel=document.getElementById('agai-keybox-profile');
   if(!panel||!CU)return;
   const station=CU.caserneId;
   const enabled=agaiStationOptionEnabled(station,'keybox');
   panel.hidden=!enabled;
+  const canSet=enabled&&agaiKeyboxCanSet(),owner=station+'|'+CU.l,input=document.getElementById('agai-keybox-new');
+  if(input&&(!canSet||AGAI_KEYBOX_EDITOR_OWNER!==owner))input.value='';
+  AGAI_KEYBOX_EDITOR_OWNER=canSet?owner:'';
   if(!enabled){agaiKeyboxHide();return;}
   const editor=document.getElementById('agai-keybox-editor');
-  if(editor)editor.hidden=!(typeof isAdminModeActive==='function'&&isAdminModeActive()
-    &&CU.appRole==='administrateur_caserne');
+  if(editor)editor.hidden=!canSet;
   const label=document.getElementById('agai-keybox-station');
   if(label)label.textContent=CASERNES.find(item=>item.id===station)?.nom||station;
 }
@@ -36368,19 +36397,19 @@ async function agaiKeyboxRead(source,requestId){
 async function agaiKeyboxSet(){
   const input=document.getElementById('agai-keybox-new');
   const button=document.getElementById('agai-keybox-save');
-  if(!CU||!input||!button||typeof isAdminModeActive!=='function'
-    ||!isAdminModeActive()||CU.appRole!=='administrateur_caserne')return;
-  const code=input.value;
+  if(!input||!button||AGAI_KEYBOX_SAVING||!agaiKeyboxCanSet())return;
+  const code=input.value,owner=CU,station=CU.caserneId,login=CU.l;
   if(code.length<4||code.length>32||code!==code.trim()){
     showToast('Le code doit contenir de 4 à 32 caractères sans espace autour.','warn');return;
   }
-  button.disabled=true;
+  AGAI_KEYBOX_SAVING=true;button.disabled=true;
   try{
-    await fmpaPlanRequest('rpc/agai_station_keybox_set',{p_station:CU.caserneId,p_code:code});
-    input.value='';agaiKeyboxHide();
+    await fmpaPlanRequest('rpc/agai_station_keybox_set',{p_station:station,p_code:code});
+    if(CU!==owner||CU?.l!==login||CU?.caserneId!==station)return;
+    if(input.value===code)input.value='';agaiKeyboxHide();
     showToast('Code de la caserne remplacé sur le serveur.','success');
-  }catch(error){showToast('Code non enregistré par le serveur.','warn');}
-  finally{button.disabled=false;}
+  }catch(error){if(CU===owner&&CU?.caserneId===station)showToast('Code non enregistré par le serveur.','warn');}
+  finally{AGAI_KEYBOX_SAVING=false;button.disabled=false;}
 }
 if(typeof document!=='undefined'&&typeof document.addEventListener==='function')
   document.addEventListener('visibilitychange',function(){if(document.hidden)agaiKeyboxHide();});
@@ -36650,7 +36679,7 @@ let AGAI_NOTIFICATION_SW=null;
 function agaiNotificationWorker(){
   if(AGAI_NOTIFICATION_SW)return AGAI_NOTIFICATION_SW;
   if(typeof navigator==='undefined'||!('serviceWorker' in navigator))return Promise.resolve(null);
-  AGAI_NOTIFICATION_SW=navigator.serviceWorker.register('agai-push-sw.js?v=V202612_0052',{scope:'/AGAI/'})
+  AGAI_NOTIFICATION_SW=navigator.serviceWorker.register('agai-push-sw.js?v=V202612_0053',{scope:'/AGAI/'})
     .catch(function(){return null;});
   return AGAI_NOTIFICATION_SW;
 }
@@ -37126,6 +37155,9 @@ function agaiNotificationsSessionReset(){
   AGAI_NOTIFICATION_INBOX=null;
   const badge=document.getElementById('agai-notifications-count');
   if(badge){badge.textContent='0';badge.hidden=true;}
+  const homeBadge=document.getElementById('acc-notifications-button-count'),toggle=document.getElementById('acc-notifications-toggle');
+  if(homeBadge)homeBadge.textContent='0';
+  if(toggle)toggle.setAttribute('aria-expanded','false');
   for(const id of ['acc-notifications','agai-notifications-inbox']){
     const target=document.getElementById(id);if(target){target.innerHTML='';if(id==='acc-notifications')target.hidden=true;}
   }
@@ -37167,27 +37199,30 @@ function agaiNotificationRowHtml(row,state){
 function agaiNotificationsRender(){
   const state=agaiNotificationsState();if(!state)return;
   const rows=agaiNotificationRows(state),unreadRows=rows.filter(function(row){return !row.read_at;}),unread=unreadRows.length;
+  if(state.loaded&&!unread&&!state.error&&state.previousHomeUnread>0)state.homeExpanded=false;
+  state.previousHomeUnread=unread;
   const badge=document.getElementById('agai-notifications-count');
   if(badge){badge.textContent=String(unread);badge.hidden=!unread;}
+  const homeBadge=document.getElementById('acc-notifications-button-count'),toggle=document.getElementById('acc-notifications-toggle');
+  if(homeBadge)homeBadge.textContent=String(unread);
+  if(toggle){
+    toggle.setAttribute('aria-expanded',String(state.homeExpanded));
+    toggle.setAttribute('aria-label','Notifications : '+unread+' non lue'+(unread>1?'s':''));
+    toggle.setAttribute('data-state',state.error?'unavailable':state.loaded?'ready':'loading');
+  }
   const status=state.error?'Actualisation indisponible. Réessayez dans quelques instants.'
     :!state.loaded?'Chargement des notifications…':!rows.length?'Aucune notification reçue.':'';
   const home=document.getElementById('acc-notifications');
   if(home){
-    if(state.loaded&&!unread&&!state.error)state.homeExpanded=false;
-    home.hidden=false;
-    home.innerHTML='<div class="acc-notifications-heading"><h2 id="acc-notifications-title">'
-      +'<button type="button" id="acc-notifications-toggle" class="acc-notifications-toggle" aria-controls="acc-notifications-list"'
-      +' aria-expanded="'+state.homeExpanded+'" '+(state.loaded&&!unread&&!state.error?'disabled ':'')
-      +'onclick="agaiNotificationsToggleHome()"><span>🔔 Notifications</span>'
-      +'<span class="acc-notifications-unread'+(!unread?' acc-notifications-empty':'')+'" aria-label="'+unread+' notification'+(unread>1?'s':'')+' non lue'+(unread>1?'s':'')+'">'+unread+'</span>'
-      +'<span class="acc-notifications-chevron" aria-hidden="true">⌄</span></button></h2>'
+    const activation=agaiNotificationsActivationHtml(state);
+    home.hidden=!state.homeExpanded&&!activation;
+    home.innerHTML='<div id="acc-notifications-list"'+(state.homeExpanded?'':' hidden')+'>'
+      +'<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;"><strong>Notifications non lues · '+unread+'</strong>'
       +'<button type="button" class="btn sm" onclick="agaiNotificationsOpen()">Historique</button></div>'
-      +'<div id="acc-notifications-list"'+(state.homeExpanded?'':' hidden')+'>'
-      +unreadRows.slice(0,3).map(function(row){return agaiNotificationRowHtml(row,state);}).join('')
-      +(unread>3?'<p class="agai-notification-status">3 affichées sur '+unread+' non lues. Retrouvez les autres dans l’historique.</p>':'')+'</div>'
+      +unreadRows.map(function(row){return agaiNotificationRowHtml(row,state);}).join('')
       +'<p class="agai-notification-status" role="status">'+escHtml(state.error||!state.loaded?status:!unread?'Aucune notification non lue.':'')+'</p>'
-      +agaiNotificationsActivationHtml(state)
-      +(state.error?'<button type="button" class="btn sm" onclick="agaiNotificationsInboxLoad()">Réessayer</button>':'');
+      +(state.error?'<button type="button" class="btn sm" onclick="agaiNotificationsInboxLoad()">Réessayer</button>':'')+'</div>'
+      +activation;
   }
   const target=document.getElementById('agai-notifications-inbox');
   if(target)target.innerHTML=(unread?'<button type="button" class="btn sm" '+(state.marking.has('all')?'disabled ':'')

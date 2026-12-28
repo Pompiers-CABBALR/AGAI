@@ -12,8 +12,8 @@ const escape=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&
 function fixture(id,type='dispo_reminder',read=false){return {event_id:id,read_at:read?'2026-12-25T18:01:00Z':null,
   created_at:'2026-12-25T18:'+String(id).padStart(2,'0')+':00Z',event:{event_type:type,caserne_id:'CIS05',details:{week_key:'20261228'}}};}
 function harness(options={}){
-  const elements=Object.fromEntries(['acc-notifications','acc-notifications-toggle','agai-notifications-inbox','agai-notifications-count','mo','nav-home','nav-params',
-    'nav-astreintes','astr-btn-piquets','astr-btn-dispo'].map(id=>[id,{id,innerHTML:'',textContent:'',hidden:false,style:{display:id==='mo'?'none':''},focus(){this.focused=true;},scrollIntoView(){this.scrolled=true;}}]));
+  const elements=Object.fromEntries(['acc-notifications','acc-notifications-toggle','acc-notifications-button-count','agai-notifications-inbox','agai-notifications-count','mo','nav-home','nav-params',
+    'nav-astreintes','astr-btn-piquets','astr-btn-dispo'].map(id=>[id,{id,innerHTML:'',textContent:'',hidden:false,style:{display:id==='mo'?'none':''},setAttribute(name,value){this[name]=value;},focus(){this.focused=true;},scrollIntoView(){this.scrolled=true;}}]));
   let active={id:'tab-home',querySelectorAll:()=>[]};
   const listeners={},calls=[],messages=[],intervals=[];
   const context={CU:{l:'agent.test'},CURRENT_CASERNE_ID:'CIS05',CASERNES:[{id:'CIS05',nom:'Caserne test'}],
@@ -40,19 +40,19 @@ test('l’accueil replie les seules notifications non lues au-dessus des rapport
   const h=harness({rows:[fixture(5,'dispo_reminder',true),fixture(1),fixture(3),fixture(2)]});
   await h.c.agaiNotificationsInboxLoad();
   const home=h.e['acc-notifications'].innerHTML;
-  assert.match(home,/3 notifications non lues/);assert.match(home,/Historique/);
-  assert.match(home,/aria-expanded="false"/);assert.match(home,/id="acc-notifications-list" hidden/);
+  assert.equal(h.e['acc-notifications-button-count'].textContent,'3');assert.match(home,/Historique/);
+  assert.equal(h.e['acc-notifications-toggle']['aria-expanded'],'false');assert.match(home,/id="acc-notifications-list" hidden/);
   assert.deepEqual([...home.matchAll(/agaiNotificationConsult\((\d+)\)/g)].map(m=>Number(m[1])),[3,2,1]);
   assert.match(h.e['agai-notifications-inbox'].innerHTML,/agaiNotificationConsult\(5\)/);
   assert.equal(h.e['agai-notifications-count'].textContent,'3');
   assert.equal(h.calls.filter(c=>c[0]==='mark_read').length,0);
   h.c.agaiNotificationsToggleHome();
-  assert.match(h.e['acc-notifications'].innerHTML,/aria-expanded="true"/);
+  assert.equal(h.e['acc-notifications-toggle']['aria-expanded'],'true');
   assert.equal(h.e['acc-notifications-toggle'].focused,true);
   for(let i=0;i<20;i++)h.c.agaiNotificationsHomeLoad();
-  assert.match(h.e['acc-notifications'].innerHTML,/aria-expanded="true"/);
+  assert.equal(h.e['acc-notifications-toggle']['aria-expanded'],'true');
   h.c.agaiNotificationsToggleHome();
-  assert.match(h.e['acc-notifications'].innerHTML,/aria-expanded="false"/);
+  assert.equal(h.e['acc-notifications-toggle']['aria-expanded'],'false');
   assert.equal(h.calls.filter(c=>c[0]==='inbox').length,1);
   assert.equal(h.intervals.length,1);assert.equal(h.intervals[0].delay,120000);
 });
@@ -128,7 +128,7 @@ test('la dernière lecture replie l’accueil, remet le compteur à zéro et con
   const h=harness({rows:[fixture(1),fixture(2,'dispo_reminder',true)]});await h.c.agaiNotificationsInboxLoad();
   h.c.agaiNotificationsToggleHome();await h.c.agaiNotificationsMarkRead(1);
   const home=h.e['acc-notifications'].innerHTML;
-  assert.match(home,/aria-expanded="false"/);assert.match(home,/Aucune notification non lue/);
+  assert.equal(h.e['acc-notifications-toggle']['aria-expanded'],'false');assert.match(home,/Aucune notification non lue/);
   assert.doesNotMatch(home,/<article/);assert.equal(h.e['agai-notifications-count'].textContent,'0');
   assert.match(h.e['agai-notifications-inbox'].innerHTML,/agaiNotificationConsult\(1\)/);
   assert.match(h.e['agai-notifications-inbox'].innerHTML,/agaiNotificationConsult\(2\)/);
@@ -181,4 +181,29 @@ test('le clic sur un bandeau attend la connexion puis ouvre le bloc sans effacer
   const before=h.calls.filter(c=>c[0]==='tab').length;
   h.listeners['sw:message']({data:{type:'AGAI_NOTIFICATION_OPEN'}});
   assert.equal(h.calls.filter(c=>c[0]==='tab').length,before);
+});
+
+test('le bouton affiche le nombre non lu et déplie toutes les lignes déjà chargées sans requête supplémentaire',async()=>{
+  const h=harness({rows:[fixture(1),fixture(2),fixture(3),fixture(4),fixture(5),fixture(6,'dispo_reminder',true)]});
+  await h.c.agaiNotificationsInboxLoad();
+  assert.equal(h.e['acc-notifications-button-count'].textContent,'5');
+  assert.doesNotMatch(h.e['acc-notifications'].innerHTML,/id="acc-notifications-toggle"/);
+  h.c.agaiNotificationsToggleHome();
+  assert.equal((h.e['acc-notifications'].innerHTML.match(/<article/g)||[]).length,5);
+  assert.equal(h.e['acc-notifications-toggle']['aria-expanded'],'true');
+  h.c.agaiNotificationsToggleHome();
+  assert.equal(h.e['acc-notifications-toggle']['aria-expanded'],'false');
+  assert.equal(h.calls.filter(c=>c[0]==='inbox').length,1);
+  assert.equal(h.calls.filter(c=>c[0]==='mark_read').length,0);
+});
+
+test('zéro non-lue reste ouvrable et repliable sans masquer la proposition d’activation',async()=>{
+  const h=harness();const state=h.c.agaiNotificationsState();
+  Object.assign(state.device,{checked:true,status:'active',justActivated:false});await h.c.agaiNotificationsInboxLoad();
+  assert.equal(h.e['acc-notifications'].hidden,true);assert.equal(h.e['acc-notifications-button-count'].textContent,'0');
+  h.c.agaiNotificationsToggleHome();assert.equal(h.e['acc-notifications'].hidden,false);
+  assert.equal(h.e['acc-notifications-toggle']['aria-expanded'],'true');
+  h.c.agaiNotificationsToggleHome();assert.equal(h.e['acc-notifications'].hidden,true);
+  Object.assign(state.device,{status:'inactive'});h.c.agaiNotificationsRender();
+  assert.equal(h.e['acc-notifications'].hidden,false);assert.match(h.e['acc-notifications'].innerHTML,/Activer les notifications/);
 });

@@ -55,7 +55,7 @@ function agaiStationOptionsOverview(){
   if(!isSuperAdmin())return '';
   const stations=typeof sortedCasernesForDisplay==='function'?sortedCasernesForDisplay(CASERNES):CASERNES;
   return '<div class="panel"><div class="panel-title">Options et astreintes par caserne</div>'
-    +'<p style="font-size:12px;color:#64748b">Les horaires, rotations et délais restent propres à chaque caserne. Les nouvelles options sont désactivées tant que vous ne les activez pas. Le code de boîte à clés se définit ensuite dans le profil d’un administrateur de la caserne.</p>'
+    +'<p style="font-size:12px;color:#64748b">Les horaires, rotations et délais restent propres à chaque caserne. Les nouvelles options sont désactivées tant que vous ne les activez pas. Le code de boîte à clés se définit dans le profil d’un administrateur ou du superadmin de la caserne, avec son mode d’administration activé.</p>'
     +stations.filter(station=>/^CIS[0-9]{2,}$/.test(station.id)).map(station=>{
       const option=agaiStationOption(station.id)||{};
       return '<div style="border:1px solid #e2e8f0;border-radius:10px;padding:12px;margin:9px 0">'
@@ -106,16 +106,25 @@ function agaiKeyboxHomeRender(){
   panel.hidden=!enabled;
   if(!enabled)agaiKeyboxHide();
 }
+let AGAI_KEYBOX_EDITOR_OWNER='';
+let AGAI_KEYBOX_SAVING=false;
+function agaiKeyboxCanSet(){
+  return !!(CU&&typeof isAdminModeActive==='function'&&isAdminModeActive()
+    &&['administrateur_caserne','superadmin'].includes(CU.appRole)
+    &&agaiStationOptionEnabled(CU.caserneId,'keybox'));
+}
 function agaiKeyboxProfileRender(){
   const panel=document.getElementById('agai-keybox-profile');
   if(!panel||!CU)return;
   const station=CU.caserneId;
   const enabled=agaiStationOptionEnabled(station,'keybox');
   panel.hidden=!enabled;
+  const canSet=enabled&&agaiKeyboxCanSet(),owner=station+'|'+CU.l,input=document.getElementById('agai-keybox-new');
+  if(input&&(!canSet||AGAI_KEYBOX_EDITOR_OWNER!==owner))input.value='';
+  AGAI_KEYBOX_EDITOR_OWNER=canSet?owner:'';
   if(!enabled){agaiKeyboxHide();return;}
   const editor=document.getElementById('agai-keybox-editor');
-  if(editor)editor.hidden=!(typeof isAdminModeActive==='function'&&isAdminModeActive()
-    &&CU.appRole==='administrateur_caserne');
+  if(editor)editor.hidden=!canSet;
   const label=document.getElementById('agai-keybox-station');
   if(label)label.textContent=CASERNES.find(item=>item.id===station)?.nom||station;
 }
@@ -169,19 +178,19 @@ async function agaiKeyboxRead(source,requestId){
 async function agaiKeyboxSet(){
   const input=document.getElementById('agai-keybox-new');
   const button=document.getElementById('agai-keybox-save');
-  if(!CU||!input||!button||typeof isAdminModeActive!=='function'
-    ||!isAdminModeActive()||CU.appRole!=='administrateur_caserne')return;
-  const code=input.value;
+  if(!input||!button||AGAI_KEYBOX_SAVING||!agaiKeyboxCanSet())return;
+  const code=input.value,owner=CU,station=CU.caserneId,login=CU.l;
   if(code.length<4||code.length>32||code!==code.trim()){
     showToast('Le code doit contenir de 4 à 32 caractères sans espace autour.','warn');return;
   }
-  button.disabled=true;
+  AGAI_KEYBOX_SAVING=true;button.disabled=true;
   try{
-    await fmpaPlanRequest('rpc/agai_station_keybox_set',{p_station:CU.caserneId,p_code:code});
-    input.value='';agaiKeyboxHide();
+    await fmpaPlanRequest('rpc/agai_station_keybox_set',{p_station:station,p_code:code});
+    if(CU!==owner||CU?.l!==login||CU?.caserneId!==station)return;
+    if(input.value===code)input.value='';agaiKeyboxHide();
     showToast('Code de la caserne remplacé sur le serveur.','success');
-  }catch(error){showToast('Code non enregistré par le serveur.','warn');}
-  finally{button.disabled=false;}
+  }catch(error){if(CU===owner&&CU?.caserneId===station)showToast('Code non enregistré par le serveur.','warn');}
+  finally{AGAI_KEYBOX_SAVING=false;button.disabled=false;}
 }
 if(typeof document!=='undefined'&&typeof document.addEventListener==='function')
   document.addEventListener('visibilitychange',function(){if(document.hidden)agaiKeyboxHide();});
