@@ -1752,18 +1752,19 @@ function oM(id){
    const bm={'en-attente':['br','En attente'],'selectionne':['bsel','Sélectionné'],'en-cours':['ba','En cours'],'terminee':['bg2','Terminée'],'annulee':['bgr','Annulée'],'avis-passage':['bp','Avis de passage'],'avis-rappel':['bp','Rappel de l’avis'],'avis-classe':['bp','Avis classé'],'avis-restaure':['binfo','Avis remis en attente'],'avis-annule':['binfo','Avis annulé par un administrateur'],'modif':['bgr','Modification'],'modif-adresse':['bgr','Adresse corrigée'],'modif-heure':['binfo','Horaire corrigé'],'modif-equipier':['binfo','Équipage corrigé'],'modif-engin':['binfo','Véhicule corrigé'],'reclasse':['bgr','Reclasé'],'releve':['binfo','Relève'],'info-compl':['binfo','ℹ️ Complément d\u2019info']};
   const[bc,bt]=iv.s==='annulee'&&iv._transfertVers?['binfo','Transférée']:bm[iv.s]||['bgr','—'];
   const sdots={'en-attente':'#E24B4A','selectionne':'var(--sel)','en-cours':'var(--amb)','terminee':'var(--grn)','avis-passage':'var(--pur)','avis-rappel':'var(--pur)','avis-classe':'#6B21A8','avis-restaure':'#2563EB','avis-annule':'#C2410C','modif':'#888','modif-adresse':'#888','modif-heure':'#C2410C','modif-equipier':'#2563EB','modif-engin':'#0F766E','reclasse':'#888','releve':'#0369A1','info-compl':'#0369A1'};
-  const tlHtml=hasAdministrativeAccount()?(iv.tl||[]).map(t=>`<div class="tl-item"><div class="tl-dot" style="background:${sdots[t.s]||'#aaa'};"></div><div class="tl-info"><span class="tl-status">${bm[t.s]?bm[t.s][1]:t.s}${t.note?` — ${t.note}`:''}</span> <span class="tl-horo">&#x1F4C5; ${t.h}</span><div class="tl-who">${t.who}</div></div></div>`).join(''):'';
+  const tlHtml=hasAdministrativeAccount()?(iv.tl||[]).map(t=>`<div class="tl-item"><div class="tl-dot" style="background:${sdots[t.s]||'#aaa'};"></div><div class="tl-info"><span class="tl-status">${bm[t.s]?bm[t.s][1]:t.s}${t.note?` — ${escHtml(t.note)}`:''}</span> <span class="tl-horo">&#x1F4C5; ${t.h}</span><div class="tl-who">${t.who}</div></div></div>`).join(''):'';
   const appelDetailEntries=iv._appelDetails&&typeof iv._appelDetails==='object'
     ?Object.entries(iv._appelDetails).filter(([key])=>(key!=='Nids à traiter'||!Array.isArray(iv._nidsAppel)||iv._nidsAppel.length!==1)&&key!=='Disponibilité du requérant')
     :[];
-  const canReclassClosed=iv.s==='terminee'&&!pilpScope&&!pilpReadOnly&&isAdminModeActive();
-  const canReclassCurrent=canStart&&iv.s==='en-cours'&&(iv.agr===CU.l||iv._agr2===CU.l||isAdminModeActive());
+  const canReclassClosed=!iv._pilpSurPlace&&iv.s==='terminee'&&!pilpScope&&!pilpReadOnly&&isAdminModeActive();
+  const canReclassCurrent=!iv._pilpSurPlace&&canStart&&iv.s==='en-cours'&&(iv.agr===CU.l||iv._agr2===CU.l||isAdminModeActive());
   const reclassHtml=(canReclassClosed||canReclassCurrent)?`<div class="reclass-box">
     <div class="reclass-title">${canReclassClosed?'Corriger la nature après clôture':'Reclasser la nature'}</div>
     ${canReclassClosed?'<div style="font-size:11px;color:var(--t2);margin-bottom:8px;">Cette correction sera ajoutée à l’historique sans rouvrir l’intervention.</div>':''}
     <select class="fi" id="reclass-sel" style="margin-bottom:8px;">${NAT.map(n=>`<option value="${n.l}"${n.l===iv.n?' selected':''}>${n.l}</option>`).join('')}</select>
     <button class="btn sm" onclick="reclasser('${iv.id}')">✏️ Appliquer</button>
   </div>`:'';
+  const onsitePilpHtml=canReclassifyPilpOnsite(iv)?'<div class="reclass-box"><div class="reclass-title">🎯 PILP avec l’équipage sur place</div><button class="btn pilp-btn sm" style="white-space:normal;width:100%;text-align:left;" onclick="showPilpOnsiteReclassification(\''+escHtml(iv.id)+'\')">Reclasser en nid de frelons asiatiques — PILP</button></div>':iv._pilpSurPlace?'<div style="font-size:12px;color:var(--pilp);margin:8px 0;">🎯 PILP sur place · tireur enregistré : '+escHtml(interventionTeammateName(iv._pilpTireur))+'</div>':'';
   const linkedPilp=linkedPilpForSource(iv);
   const requalPilpHtml=iv.s==='en-attente'&&!pilpScope&&!iv._isRenfort&&!iv._sdis&&!iv._lienPilp&&!iv._pilpId&&!iv._isPilip
     &&iv.n==='Nid de frelons asiatiques'&&isAdminModeActive()
@@ -2081,7 +2082,7 @@ function oM(id){
       </summary>
       <div style="padding:0 12px 10px 12px;">${tlHtml||'<div style="font-size:12px;color:var(--t2);">Aucun historique.</div>'}</div>
     </details>`:''}
-    ${pendingSdisClassificationHtml}${requalPilpHtml}${retroPilpHtml}${reclassHtml}${operationalScheduleWarningHTML(iv)}${actions}`;
+    ${pendingSdisClassificationHtml}${requalPilpHtml}${retroPilpHtml}${onsitePilpHtml}${reclassHtml}${operationalScheduleWarningHTML(iv)}${actions}`;
   document.getElementById('mo').style.display='flex';
 }
 function setAgr2(ivId,login){
@@ -2972,8 +2973,68 @@ function clotAvis(id){
   if(typeof _jbEditLock!=='undefined')_jbEditLock=Date.now();
   saveData(true);cM();rI();
 }
+function pilpOnsiteCrewLogins(iv){
+  if(!iv)return [];
+  const rows=[].concat(Array.isArray(iv._equipage1)?iv._equipage1:[],Array.isArray(iv._equipage2)?iv._equipage2:[]);
+  return [...new Set([iv.agr,iv._agr2].concat(rows.filter(function(m){return m&&!m.hRetour&&!m.hFin;}).map(function(m){return m.login;})).filter(Boolean))];
+}
+function pilpOnsiteShooters(iv){
+  const members=new Set(pilpOnsiteCrewLogins(iv));
+  return (USERS||[]).filter(function(user){return user&&members.has(user.l)&&Array.isArray(user.rights)&&user.rights.includes('Tireur PILP')
+    &&(typeof personnelCanOperate!=='function'||personnelCanOperate(user));});
+}
+function canReclassifyPilpOnsite(iv){
+  return !!(iv&&CU&&CU.caserneId===CURRENT_CASERNE_ID&&iv.s==='en-cours'&&!iv._crValide&&!isPilpIntervention(iv)&&!iv._isPilip&&!iv._isRenfort&&!iv._sdis
+    &&!iv._lienPilp&&!iv._pilpId&&!iv._lienPilpSourceId&&!iv._pilpSurPlace&&canCurrentUserManageOperationalOptions(iv)&&pilpOnsiteShooters(iv).length);
+}
+function showPilpOnsiteReclassification(id){
+  const iv=interventionById(id);if(!canReclassifyPilpOnsite(iv))return;
+  const people=pilpOnsiteShooters(iv);
+  document.getElementById('mt').textContent='Reclasser en PILP sur place';
+  document.getElementById('mi').textContent=interventionDisplayCallNumber(iv);
+  document.getElementById('mb').innerHTML='<p>L’intervention reste en cours avec le même équipage, le même véhicule et les mêmes horaires.</p>'
+    +'<label class="fgl" for="pilp-onsite-shooter">Tireur PILP de l’équipage</label><select class="fi" id="pilp-onsite-shooter">'
+    +people.map(function(user){return '<option value="'+escHtml(user.l)+'">'+escHtml(fullName(user))+'</option>';}).join('')+'</select>'
+    +'<p style="font-size:12px;color:var(--t2);">Confirmez que le matériel PILP est disponible pour cette intervention. Ce reclassement enregistre la nature de l’intervention ; il ne valide pas automatiquement une reconnaissance ou un contrôle opérationnel.</p>'
+    +'<label style="display:flex;gap:8px;align-items:center;margin:12px 0;"><input type="checkbox" id="pilp-onsite-equipment"> Matériel PILP disponible avec l’équipage</label>'
+    +'<div class="brow"><button class="btn pilp-btn sm" id="pilp-onsite-confirm" onclick="confirmPilpOnsiteReclassification(\''+escHtml(id)+'\')">Confirmer le reclassement</button><button class="btn sm" onclick="cM()">Annuler</button></div>';
+}
+const _pilpOnsiteInFlight=new Set();
+async function confirmPilpOnsiteReclassification(id){
+  if(_pilpOnsiteInFlight.has(id))return;
+  const iv=interventionById(id),shooter=document.getElementById('pilp-onsite-shooter')?.value;
+  if(!canReclassifyPilpOnsite(iv)||!pilpOnsiteShooters(iv).some(function(u){return u.l===shooter;})){
+    showToast('Le reclassement exige un tireur PILP habilité dans l’équipage engagé.','warn');return;
+  }
+  if(!document.getElementById('pilp-onsite-equipment')?.checked){showToast('Confirmez la présence du matériel PILP avec l’équipage.','warn');return;}
+  if(typeof USE_RECORDS==='undefined'||!USE_RECORDS||!_agaiAuthAccessToken()||navigator.onLine===false){showToast('Connexion requise pour vérifier et enregistrer le reclassement.','warn');return;}
+  if(typeof _rcPendingCountInScope==='function'&&_rcPendingCountInScope()>0){showToast('Attendez « Sync OK » avant de reclasser cette intervention.','warn');return;}
+  const button=document.getElementById('pilp-onsite-confirm'),station=CURRENT_CASERNE_ID,owner=CU,login=CU.l;
+  if(button)button.disabled=true;_pilpOnsiteInFlight.add(id);
+  try{
+    const response=await _agaiAuthFetchWithTimeout(SB_URL+'/rest/v1/rpc/agai_reclassify_pilp_onsite',{
+      method:'POST',headers:{apikey:SB_KEY,Authorization:'Bearer '+_agaiAuthAccessToken(),'Content-Type':'application/json'},
+      body:JSON.stringify({p_record_id:_rcId(station,'iv',id),p_shooter:shooter,p_equipment_available:true,
+        p_expected_revision:Number(iv._serverRevision)||0,p_action_key:aplCreationActionKey('pilp-onsite',id)})},15000);
+    if(!response.ok){
+      let code='';try{code=(await response.json()).message||'';}catch(_error){}
+      const messages={AGAI_PILP_ONSITE_CHANGED:'La fiche a changé. Actualisez avant de réessayer.',AGAI_PILP_ONSITE_SHOOTER_REQUIRED:'Le serveur ne confirme plus ce tireur dans l’équipage actif.',AGAI_PILP_ONSITE_FORBIDDEN:'Reclassement réservé au chef d’agrès affecté ou à l’administration active.',AGAI_PILP_ONSITE_STATE:'Cette intervention ne peut plus être reclassée en cours.'};
+      throw Error(messages[code]||'Reclassement non confirmé. Actualisez la fiche avant de réessayer.');
+    }
+    const result=await response.json();if(!result||result.ok!==true||result.id!==_rcId(station,'iv',id))throw Error('Réponse incomplète. Vérifiez la fiche avant de réessayer.');
+    clearAplCreationActionKey('pilp-onsite',id);
+    if(CU!==owner||CU?.l!==login||CURRENT_CASERNE_ID!==station)return;
+    const refreshed=await _rcPull(true,false,true);
+    if(CU!==owner||CU?.l!==login||CURRENT_CASERNE_ID!==station)return;
+    if(!refreshed){showToast('Reclassement enregistré. Actualisez la fiche après la synchronisation.','warn');return;}
+    cM();refreshOperationalInterventionViews();rAccueil();oM(id);showToast('Intervention reclassée en PILP sur place.','success');
+  }catch(error){if(CU===owner&&CURRENT_CASERNE_ID===station)showToast(error.message||'Reclassement non confirmé.','warn');}
+  finally{_pilpOnsiteInFlight.delete(id);if(button)button.disabled=false;}
+}
+
 function reclasser(id){
   const iv=interventionById(id);if(!iv)return;
+  if(iv._pilpSurPlace){showToast('La nature PILP sur place est enregistrée par le serveur.','warn');return;}
   const correctionApresCloture=iv.s==='terminee';
   if(correctionApresCloture){
     if(!isAdminModeActive()){showToast('Activez les pouvoirs administrateur pour corriger la nature après clôture.','warn');return;}

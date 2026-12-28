@@ -37,7 +37,7 @@ function statsAppelsEnregistres(interventions){
 function getStIvs(){
   const annStr=String(stAnnee);
   const prefix=stMois>0?annStr+String(stMois).padStart(2,'0'):annStr;
-  return IVS.filter(function(iv){return !iv._isPilip&&isInterventionComptabilisee(iv)&&statsInterventionInPeriod(iv,prefix);});
+  return statsCountableInterventions(IVS,PILP_IVS).filter(function(iv){return statsInterventionInPeriod(iv,prefix);});
 }
 
 function canViewDetailedStatistics(){
@@ -591,6 +591,7 @@ function rStatsContent(){
   }
   const ivs=getStIvs();
   const total=ivs.length;
+  const natures=statsInterventionNatures(),pilpTotal=ivs.filter(function(iv){return iv.n===PILP_STAT_NATURE;}).length;
   const periodeLabel=stMois>0?ST_MOIS[stMois-1]+' '+stAnnee:String(stAnnee);
 
   // ── Carte totale (style chef de corps) ──
@@ -603,7 +604,7 @@ function rStatsContent(){
 
   if(stVue==='annuel'){
     // Top natures
-    const topNats=NAT.map(function(n){return {l:n.l,i:n.i,nb:ivs.filter(function(iv){return iv.n===n.l;}).length};}).filter(function(n){return n.nb>0;}).sort(function(a,b){return b.nb-a.nb;}).slice(0,6);
+    const topNats=natures.map(function(n){return {l:n.l,i:n.i,nb:ivs.filter(function(iv){return iv.n===n.l;}).length};}).filter(function(n){return n.nb>0;}).sort(function(a,b){return b.nb-a.nb;}).slice(0,6);
     const topHtml=topNats.length?'<div style="display:flex;flex-wrap:wrap;gap:5px;margin-bottom:10px;">'+topNats.map(function(n){return '<span style="background:#FEF0E7;color:#C0392B;border-radius:8px;padding:3px 9px;font-size:11px;">'+n.i+' '+n.l+' <strong>'+n.nb+'</strong></span>';}).join('')+'</div>':'';
     let rows='';
     ST_MOIS.forEach(function(nom,mi){
@@ -634,7 +635,7 @@ function rStatsContent(){
     const moisActifs=stMois>0?[stMois]:Array.from({length:12},function(_,i){return i+1;});
     const thMois=moisActifs.map(function(mi){return '<th style="padding:4px 5px;text-align:center;font-size:10px;min-width:28px;">'+ST_MOIS[mi-1].slice(0,3)+'</th>';}).join('');
     let rowsNM='';
-    NAT.forEach(function(n){
+    natures.forEach(function(n){
       let cols='';
       moisActifs.forEach(function(mi){
         const mStr=String(stAnnee)+String(mi).padStart(2,'0');
@@ -674,11 +675,11 @@ function rStatsContent(){
   } else if(stVue==='nat-com'){
     // Communes en lignes, natures en colonnes
     const allComs=statsCommunesIntervenuesEnPremier(ivs);
-    const thNat=NAT.map(function(n){return '<th style="padding:3px 4px;text-align:center;font-size:9px;writing-mode:vertical-lr;transform:rotate(180deg);height:64px;max-width:20px;white-space:nowrap;">'+n.i+' '+n.l+'</th>';}).join('');
+    const thNat=natures.map(function(n){return '<th style="padding:3px 4px;text-align:center;font-size:9px;writing-mode:vertical-lr;transform:rotate(180deg);height:64px;max-width:20px;white-space:nowrap;">'+n.i+' '+n.l+'</th>';}).join('');
     let rowsCN='';
     allComs.forEach(function(com){
       const tot=ivs.filter(function(iv){return iv.com===com;}).length;
-      const cols=NAT.map(function(n){
+      const cols=natures.map(function(n){
         const nb=ivs.filter(function(iv){return iv.com===com&&iv.n===n.l;}).length;
         return '<td style="padding:3px 4px;text-align:center;font-size:11px;'+(nb?'font-weight:700;background:#EAF3DE;':'')+'">'+(nb||'\u2014')+'</td>';
       }).join('');
@@ -700,7 +701,7 @@ function rStatsContent(){
     body.innerHTML=rStatsPersonnel(stVue);
     return;
   }
-  body.innerHTML=carteTotal+'<div style="background:#fff;border-radius:12px;padding:12px;">'+html+'</div>';
+  body.innerHTML=carteTotal+'<p class="pilp-stats-total" style="color:var(--pilp);font-weight:600;">🎯 Dont nids de frelons asiatiques — PILP : '+pilpTotal+'</p>'+'<div style="background:#fff;border-radius:12px;padding:12px;">'+html+'</div>';
 }
 
 // ────────────────── STATS HEADER ──────────────────

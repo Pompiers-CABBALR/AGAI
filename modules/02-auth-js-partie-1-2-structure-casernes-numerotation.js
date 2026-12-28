@@ -171,6 +171,24 @@ function isInterventionPersonnelComptabilisee(iv){
   return !!(iv&&iv.s==='terminee'&&!iv._refugeAnimalier
     &&(iv._isSdisPersonnelRenfort!==true||iv._crValide===true));
 }
+const PILP_STAT_NATURE='Nid de frelons asiatiques — PILP';
+function statsInterventionNatures(){
+  return NAT.filter(function(n){return n.l!==PILP_STAT_NATURE;}).concat([{l:PILP_STAT_NATURE,i:'🎯'}]);
+}
+function statsCountableInterventions(standard,pilp){
+  const result=[],seen=new Set(),pilpRows=Array.isArray(pilp)?pilp:[];
+  pilpRows.concat(Array.isArray(standard)?standard:[]).forEach(function(iv){
+    const dedicated=pilpRows.includes(iv);
+    if(!iv||!isInterventionComptabilisee(iv)||!dedicated&&(iv._isPilip||iv._lienPilpSourceId))return;
+    // Les copies techniques partagent un id. Deux passages réels liés au
+    // même appel gardent leurs propres ids et restent deux interventions.
+    if(iv.id&&seen.has(iv.id))return;
+    if(iv.id)seen.add(iv.id);
+    const isPilp=dedicated||iv._pilpSurPlace===true||/[—–-]\s*PILP\s*$/i.test(String(iv.n||''));
+    result.push(isPilp?Object.assign({},iv,{n:PILP_STAT_NATURE}):iv);
+  });
+  return result;
+}
 function statsCommunesIntervenuesEnPremier(interventions){
   const actives=new Set((interventions||[]).map(function(iv){return String(iv&&iv.com||'').trim();}).filter(Boolean));
   return COM.map(function(commune){return typeof commune==='string'?commune:commune.nom;}).sort(function(a,b){
