@@ -145,8 +145,10 @@ test('les cinq compteurs occupent deux lignes sur téléphone et une sur ordinat
   assert.match(styles,/\.accueil-stats\{display:grid;grid-template-columns:repeat\(6,minmax\(0,1fr\)\);gap:10px;\}/);
   assert.match(styles,/\.accueil-stats \.acc-stat-status\{grid-column:span 3;\}/);
   assert.match(styles,/\.accueil-stats \.acc-stat-summary\{grid-column:span 2;\}/);
-  assert.match(styles,/@media\(min-width:768px\)\{\s*\.accueil-stats\{grid-template-columns:repeat\(5,minmax\(0,1fr\)\);\}/);
-  assert.match(styles,/\.acc-stat\.pilp\{grid-column:1\/-1;\}/);
+  assert.match(styles,/@media\(min-width:768px\)\{\s*\.accueil-stats\{grid-template-columns:repeat\(10,minmax\(0,1fr\)\);\}/);
+  assert.match(styles,/\.acc-stat\.pilp\{grid-column:span 3;\}/);
+  assert.match(styles,/\.accueil-stats \.acc-stat-status,\.accueil-stats \.acc-stat-summary\{grid-column:span 2;\}/);
+  assert.match(styles,/\.accueil-stats \.acc-stat\.pilp\{grid-column:span 5;\}/);
   assert.equal((styles.match(/\.accueil-stats\{grid-template-columns:/g)||[]).length,1,'aucune règle ultérieure ne doit rétablir quatre colonnes');
   assert.match(styles,/@media\(max-width:767px\)\{\s*\.accueil-stats\{gap:6px;\}/);
   assert.match(styles,/\.accueil-stats \.acc-stat:not\(\.pilp\)\{padding:8px 5px;/);
