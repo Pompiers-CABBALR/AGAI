@@ -25,13 +25,13 @@ function classes(){
 }
 function contextForNavigation(access=true){
   const stdPending={classList:classes()},stdOngoing={classList:classes()};
-  const pilpPending={classList:classes()};
+  const pilpPending={classList:classes()},pilpOngoing={classList:classes()};
   const elements={
     'fb-en-attente':stdPending,'fb-en-cours':stdOngoing,
-    'pilp-fb-en-attente':pilpPending,
+    'pilp-fb-en-attente':pilpPending,'pilp-fb-en-cours':pilpOngoing,
     'subtab-btn-std':{},'subtab-btn-pilp':{},'nav-interv':{},
     'intervention-filter-row':{querySelectorAll:()=>[stdPending,stdOngoing]},
-    'pilp-filter-row':{querySelectorAll:()=>[pilpPending]}
+    'pilp-filter-row':{querySelectorAll:()=>[pilpPending,pilpOngoing]}
   };
   const calls=[];
   const context={CU:{l:'agent'},flt:'all',fltPilp:'all',
@@ -78,6 +78,24 @@ test('une carte reste en lecture seule si le menu Interventions est interdit',()
   assert.equal(calls.length,0);
 });
 
+test('la carte En cours PILP ouvre le filtre PILP en cours et respecte les droits',()=>{
+  const {context,calls,elements}=contextForNavigation();
+  assert.match(context.accueilInterventionStatCard(2,'En cours PILP','pilp','en-cours'),
+    /openAccueilInterventionFilter\('pilp','en-cours'\)/);
+  elements['pilp-fb-en-attente'].classList.add('active');
+  context.openAccueilInterventionFilter('pilp','en-cours');
+  assert.equal(context.fltPilp,'en-cours');
+  assert.equal(context.flt,'all');
+  assert.equal(elements['pilp-fb-en-cours'].classList.contains('active'),true);
+  assert.equal(elements['pilp-fb-en-attente'].classList.contains('active'),false);
+  assert.equal(calls[0][1],'pilp');
+  assert.equal(calls[1][1],'interv');
+  calls.length=0;context.canSeePILP=()=>false;
+  assert.doesNotMatch(context.accueilInterventionStatCard(2,'En cours PILP','pilp','en-cours'),/<button/);
+  context.openAccueilInterventionFilter('pilp','en-cours');
+  assert.equal(calls.length,0);
+});
+
 test('l’accueil compte les statuts actifs, même commencés avant aujourd’hui',()=>{
   const {context}=contextForNavigation();
   const nodes={'acc-bonjour':{},'acc-date':{},'acc-stats':{}};
@@ -85,15 +103,27 @@ test('l’accueil compte les statuts actifs, même commencés avant aujourd’hu
   context.N=()=>new Date(2026,10,2,12,0);
   context.IVS=[{s:'en-attente',h:'20261031_1000'},
     {s:'en-cours',h:'20261031_1100'},{s:'en-cours',_isPilip:true}];
-  context.PILP_IVS=[{s:'en-attente',h:'20261031_1200'}];
+  context.PILP_IVS=[{s:'en-attente',h:'20261031_1200'},
+    {s:'en-cours',h:'20261031_1300'},{s:'en-cours',h:'20261101_1400'},
+    {s:'selectionne'},{s:'terminee'},{s:'annulee'}];
   context.isInterventionComptabilisee=()=>true;
   context.statsInterventionInPeriod=()=>false;
   context.rStatsHeader=()=>{};
   vm.runInContext(sourceOf(moduleSource,'rAccueil'),context);
   context.rAccueil();
+  const before=JSON.stringify([context.IVS,context.PILP_IVS]);
   assert.match(nodes['acc-stats'].innerHTML,/<div class="acc-stat-val">1<\/div><div class="acc-stat-lbl">En attente<\/div>/);
   assert.match(nodes['acc-stats'].innerHTML,/<div class="acc-stat-val">1<\/div><div class="acc-stat-lbl">En cours<\/div>/);
   assert.match(nodes['acc-stats'].innerHTML,/Interventions PILP en attente/);
+  assert.match(nodes['acc-stats'].innerHTML,/acc-stat-val">2<\/div><div class="acc-stat-lbl">En cours PILP/);
+  context.PILP_IVS[1].s='terminee';context.rAccueil();
+  assert.match(nodes['acc-stats'].innerHTML,/acc-stat-val">1<\/div><div class="acc-stat-lbl">En cours PILP/);
+  context.PILP_IVS[2].s='terminee';context.rAccueil();
+  assert.match(nodes['acc-stats'].innerHTML,/acc-stat-val">0<\/div><div class="acc-stat-lbl">En cours PILP/);
+  context.PILP_IVS[1].s='en-cours';context.PILP_IVS[2].s='en-cours';
+  assert.equal(JSON.stringify([context.IVS,context.PILP_IVS]),before);
+  context.canSeePILP=()=>false;context.rAccueil();
+  assert.doesNotMatch(nodes['acc-stats'].innerHTML,/En cours PILP|Interventions PILP en attente/);
 });
 
 test('les cinq compteurs occupent deux lignes sur téléphone et une sur ordinateur',()=>{
@@ -110,7 +140,8 @@ test('les cinq compteurs occupent deux lignes sur téléphone et une sur ordinat
   const html=nodes['acc-stats'].innerHTML;
   assert.equal((html.match(/acc-stat-status/g)||[]).length,2);
   assert.equal((html.match(/acc-stat-summary/g)||[]).length,3);
-  assert.match(html,/acc-stat pilp/);
+  assert.equal((html.match(/class="acc-stat pilp/g)||[]).length,2);
+  assert.match(html,/acc-stat-val">0<\/div><div class="acc-stat-lbl">En cours PILP/);
   assert.match(styles,/\.accueil-stats\{display:grid;grid-template-columns:repeat\(6,minmax\(0,1fr\)\);gap:10px;\}/);
   assert.match(styles,/\.accueil-stats \.acc-stat-status\{grid-column:span 3;\}/);
   assert.match(styles,/\.accueil-stats \.acc-stat-summary\{grid-column:span 2;\}/);
@@ -141,8 +172,10 @@ test('les fonctions du module et du bundle restent identiques',()=>{
     assert.equal(sourceOf(moduleSource,name),sourceOf(bundle,name),name);
   for(const fragment of [
     "const nbEnCours=IVS.filter(iv=>!iv._isPilip&&iv.s==='en-cours').length;",
-    "accueilInterventionStatCard(nbPilpAtt,'Interventions PILP en attente','pilp','en-attente')"
+    "accueilInterventionStatCard(nbPilpAtt,'Interventions PILP en attente','pilp','en-attente')",
+    "const nbPilpEnCours=PILP_IVS.filter(iv=>iv.s==='en-cours').length;",
+    "accueilInterventionStatCard(nbPilpEnCours,'En cours PILP','pilp','en-cours')"
   ])assert.ok(sourceOf(bundle,'rAccueil').includes(fragment));
-  for(const id of ['fb-en-attente','fb-en-cours','pilp-fb-en-attente'])
+  for(const id of ['fb-en-attente','fb-en-cours','pilp-fb-en-attente','pilp-fb-en-cours'])
     assert.match(markup,new RegExp('id="'+id+'"'));
 });
