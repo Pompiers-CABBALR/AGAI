@@ -29,7 +29,8 @@ for(const file of ['modules/05-admin-js-partie-1-2-vues-globales-superadmin.js',
     assert.equal(calls,1);
     assert.match(body.innerHTML,/>3<\/div>/);
     assert.match(body.innerHTML,/UT Exemple/);
-    assert.match(body.innerHTML,/Dont nids de frelons asiatiques — PILP : 0/);
+    assert.doesNotMatch(body.innerHTML,/Dont nids de frelons|pilp-stats-total/);
+    ctx.ccVue='nat-mois';ctx.renderChefCorpsBody();assert.match(body.innerHTML,/Frelon asiatique - PILP/);ctx.ccVue='annuel';
     assert.doesNotMatch(refresh+render,/CASERNE_DATA\[c\.id\]/);
     ctx.etatMajorReadRpc=async()=>{throw new Error('offline');};
     await ctx.refreshChefCorpsStats(true);

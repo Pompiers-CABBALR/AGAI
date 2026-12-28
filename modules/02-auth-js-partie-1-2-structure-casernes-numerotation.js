@@ -173,7 +173,7 @@ function isInterventionPersonnelComptabilisee(iv){
 }
 const PILP_STAT_NATURE='Nid de frelons asiatiques — PILP';
 function statsInterventionNatures(){
-  return NAT.filter(function(n){return n.l!==PILP_STAT_NATURE;}).concat([{l:PILP_STAT_NATURE,i:'🎯'}]);
+  return NAT.filter(function(n){return n.l!==PILP_STAT_NATURE;}).concat([{l:PILP_STAT_NATURE,i:'🎯',label:'Frelon asiatique - PILP'}]);
 }
 function statsCountableInterventions(standard,pilp){
   const result=[],seen=new Set(),pilpRows=Array.isArray(pilp)?pilp:[];

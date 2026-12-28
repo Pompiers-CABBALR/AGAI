@@ -332,7 +332,7 @@ function isInterventionPersonnelComptabilisee(iv){
 }
 const PILP_STAT_NATURE='Nid de frelons asiatiques — PILP';
 function statsInterventionNatures(){
-  return NAT.filter(function(n){return n.l!==PILP_STAT_NATURE;}).concat([{l:PILP_STAT_NATURE,i:'🎯'}]);
+  return NAT.filter(function(n){return n.l!==PILP_STAT_NATURE;}).concat([{l:PILP_STAT_NATURE,i:'🎯',label:'Frelon asiatique - PILP'}]);
 }
 function statsCountableInterventions(standard,pilp){
   const result=[],seen=new Set(),pilpRows=Array.isArray(pilp)?pilp:[];
@@ -4586,7 +4586,7 @@ function renderChefCorpsBody(){
   }
   const ivs=getIvsForCC();
   const total=ccStatCount(ivs);
-  const natures=statsInterventionNatures(),pilpTotal=ccStatCount(ivs.filter(function(iv){return iv.n===PILP_STAT_NATURE;}));
+  const natures=statsInterventionNatures();
   const cas=ccCaserne==='all'?OP_CASERNES():OP_CASERNES().filter(function(c){return c.id===ccCaserne;});
   const periodeLabel=ccMois>0?MOIS_NOMS[ccMois-1]+' '+ccAnnee:String(ccAnnee);
 
@@ -4595,7 +4595,6 @@ function renderChefCorpsBody(){
     +'<div style="font-size:12px;opacity:.8;">'+periodeLabel+'</div>'
     +'<div style="font-size:32px;font-weight:700;">'+total+'</div>'
     +'<div style="font-size:11px;opacity:.7;">intervention'+(total>1?'s':'')+'</div></div>';
-  cartes+='<p style="color:var(--pilp);font-weight:600;">🎯 Dont nids de frelons asiatiques — PILP : '+pilpTotal+'</p>';
   cartes+='<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px;margin-bottom:12px;">'
     +cas.map(function(c){const nb=ccStatCount(ivs.filter(function(iv){return iv._casId===c.id;}));
       return '<div style="background:#fff;border-radius:10px;padding:10px;text-align:center;border-left:4px solid '+c.couleur+';">'
@@ -4638,7 +4637,7 @@ function renderChefCorpsBody(){
       });
       const tot=ccStatCount(ivs.filter(function(iv){return iv.n===n.l;}));
       rowsNM+='<tr style="border-bottom:1px solid #f5f5f5;'+(tot===0?'opacity:.4;':'')+'">'
-        +'<td style="padding:5px 8px;font-size:11px;">'+n.i+' '+n.l+'</td>'+cols
+        +'<td style="padding:5px 8px;font-size:11px;">'+n.i+' '+(n.label||n.l)+'</td>'+cols
         +'<td style="padding:4px 6px;text-align:center;font-weight:700;background:#f9f9f9;">'+(tot||'—')+'</td></tr>';
     });
     html='<div style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;">'
@@ -4670,7 +4669,7 @@ function renderChefCorpsBody(){
   } else if(ccVue==='nat-com'){
     // Communes en lignes, natures en colonnes
     const allComsCC=statsCommunesIntervenuesEnPremier(ivs);
-    const thNatCC=natures.map(function(n){return '<th style="padding:3px 4px;text-align:center;font-size:9px;writing-mode:vertical-lr;transform:rotate(180deg);height:64px;max-width:20px;white-space:nowrap;">'+n.i+' '+n.l+'</th>';}).join('');
+    const thNatCC=natures.map(function(n){return '<th style="padding:3px 4px;text-align:center;font-size:9px;writing-mode:vertical-lr;transform:rotate(180deg);height:64px;max-width:20px;white-space:nowrap;">'+n.i+' '+(n.label||n.l)+'</th>';}).join('');
     let rowsCN='';
     allComsCC.forEach(function(com){
       const tot=ccStatCount(ivs.filter(function(iv){return iv.com===com;}));
@@ -20899,7 +20898,7 @@ function rStatsContent(){
   }
   const ivs=getStIvs();
   const total=ivs.length;
-  const natures=statsInterventionNatures(),pilpTotal=ivs.filter(function(iv){return iv.n===PILP_STAT_NATURE;}).length;
+  const natures=statsInterventionNatures();
   const periodeLabel=stMois>0?ST_MOIS[stMois-1]+' '+stAnnee:String(stAnnee);
 
   // ── Carte totale (style chef de corps) ──
@@ -20912,8 +20911,8 @@ function rStatsContent(){
 
   if(stVue==='annuel'){
     // Top natures
-    const topNats=natures.map(function(n){return {l:n.l,i:n.i,nb:ivs.filter(function(iv){return iv.n===n.l;}).length};}).filter(function(n){return n.nb>0;}).sort(function(a,b){return b.nb-a.nb;}).slice(0,6);
-    const topHtml=topNats.length?'<div style="display:flex;flex-wrap:wrap;gap:5px;margin-bottom:10px;">'+topNats.map(function(n){return '<span style="background:#FEF0E7;color:#C0392B;border-radius:8px;padding:3px 9px;font-size:11px;">'+n.i+' '+n.l+' <strong>'+n.nb+'</strong></span>';}).join('')+'</div>':'';
+    const topNats=natures.map(function(n){return {l:n.l,i:n.i,label:n.label||n.l,nb:ivs.filter(function(iv){return iv.n===n.l;}).length};}).filter(function(n){return n.nb>0;}).sort(function(a,b){return b.nb-a.nb;}).slice(0,6);
+    const topHtml=topNats.length?'<div style="display:flex;flex-wrap:wrap;gap:5px;margin-bottom:10px;">'+topNats.map(function(n){return '<span style="background:#FEF0E7;color:#C0392B;border-radius:8px;padding:3px 9px;font-size:11px;">'+n.i+' '+(n.label||n.l)+' <strong>'+n.nb+'</strong></span>';}).join('')+'</div>':'';
     let rows='';
     ST_MOIS.forEach(function(nom,mi){
       const mStr=String(stAnnee)+String(mi+1).padStart(2,'0');
@@ -20952,7 +20951,7 @@ function rStatsContent(){
       });
       const tot=ivs.filter(function(iv){return iv.n===n.l;}).length;
       rowsNM+='<tr style="border-bottom:1px solid #f5f5f5;'+(tot===0?'opacity:.4;':'')+'">'
-        +'<td style="padding:5px 8px;font-size:11px;">'+n.i+' '+n.l+'</td>'+cols
+        +'<td style="padding:5px 8px;font-size:11px;">'+n.i+' '+(n.label||n.l)+'</td>'+cols
         +'<td style="padding:4px 6px;text-align:center;font-weight:700;background:#f9f9f9;">'+(tot||'—')+'</td></tr>';
     });
     html='<div style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;">'
@@ -20983,7 +20982,7 @@ function rStatsContent(){
   } else if(stVue==='nat-com'){
     // Communes en lignes, natures en colonnes
     const allComs=statsCommunesIntervenuesEnPremier(ivs);
-    const thNat=natures.map(function(n){return '<th style="padding:3px 4px;text-align:center;font-size:9px;writing-mode:vertical-lr;transform:rotate(180deg);height:64px;max-width:20px;white-space:nowrap;">'+n.i+' '+n.l+'</th>';}).join('');
+    const thNat=natures.map(function(n){return '<th style="padding:3px 4px;text-align:center;font-size:9px;writing-mode:vertical-lr;transform:rotate(180deg);height:64px;max-width:20px;white-space:nowrap;">'+n.i+' '+(n.label||n.l)+'</th>';}).join('');
     let rowsCN='';
     allComs.forEach(function(com){
       const tot=ivs.filter(function(iv){return iv.com===com;}).length;
@@ -21009,7 +21008,7 @@ function rStatsContent(){
     body.innerHTML=rStatsPersonnel(stVue);
     return;
   }
-  body.innerHTML=carteTotal+'<p class="pilp-stats-total" style="color:var(--pilp);font-weight:600;">🎯 Dont nids de frelons asiatiques — PILP : '+pilpTotal+'</p>'+'<div style="background:#fff;border-radius:12px;padding:12px;">'+html+'</div>';
+  body.innerHTML=carteTotal+'<div style="background:#fff;border-radius:12px;padding:12px;">'+html+'</div>';
 }
 
 // ────────────────── STATS HEADER ──────────────────
@@ -22381,7 +22380,7 @@ function exportAdminMonthlyExcel(){
 //   2. Si oui → un bandeau invite l'utilisateur à recharger (il garde la main).
 //   3. Le rechargement reste toujours manuel afin de ne jamais interrompre
 //      un départ, une intervention ou une consultation opérationnelle.
-const APP_VERSION='V202612_0054';
+const APP_VERSION='V202612_0055';
 const _VER_CHECK_MS=2*60*1000;      // contrôle toutes les 2 minutes
 let _verNouvelle=null;              // version détectée en ligne
 let _verReloading=false;
@@ -36761,7 +36760,7 @@ let AGAI_NOTIFICATION_SW=null;
 function agaiNotificationWorker(){
   if(AGAI_NOTIFICATION_SW)return AGAI_NOTIFICATION_SW;
   if(typeof navigator==='undefined'||!('serviceWorker' in navigator))return Promise.resolve(null);
-  AGAI_NOTIFICATION_SW=navigator.serviceWorker.register('agai-push-sw.js?v=V202612_0054',{scope:'/AGAI/'})
+  AGAI_NOTIFICATION_SW=navigator.serviceWorker.register('agai-push-sw.js?v=V202612_0055',{scope:'/AGAI/'})
     .catch(function(){return null;});
   return AGAI_NOTIFICATION_SW;
 }
