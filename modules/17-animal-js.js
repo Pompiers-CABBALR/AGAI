@@ -1123,6 +1123,7 @@ function _jbSetStatus(state){
   const queuedElsewhere=typeof _rcPendingDirty!=='undefined'?Math.max(0,_rcPendingDirty.size-queued):0;
   const rejected=typeof _rcRejectedSummary==='function'?_rcRejectedSummary():{count:0,conflicts:0,types:[]};
   const conflictCount=Number(rejected.conflicts)||0;
+  const configCount=Number(rejected.configs)||0;
   // Une file différée de la caserne active reste non synchronisée. Une ligne
   // d'une autre caserne est signalée, mais ne bloque pas la session courante.
   if(state==='ok'&&queued)state='pending';
@@ -1144,6 +1145,7 @@ function _jbSetStatus(state){
   el.title=(conflictCount?'Conflit entre appareils : saisie locale conservée, sans écrasement du serveur. Contactez un administrateur ; ne videz pas les données de cet appareil.':rejected.count?'Action refusée par le serveur, conservée sur cet appareil ('+rejected.types.join(', ')+'). Touchez pour une nouvelle tentative ; si le refus persiste, contactez un administrateur.':state==='error'&&syncError?syncError:(state==='pending'?'Des actions de cette caserne restent à transmettre — cliquer pour les relancer maintenant':state==='ok'&&window._agaiLocalCacheLimited?'Supabase synchronisé — cache hors ligne limité sur cet appareil':'Dernière synchronisation réussie : '+(window._agaiSyncHealth.lastOkAt?new Date(window._agaiSyncHealth.lastOkAt).toLocaleString('fr-FR'):'—')+' — cliquer pour synchroniser maintenant'))+(queuedElsewhere?' Une action d’une autre caserne reste conservée sur cet appareil ; revenir à cette caserne pour la transmettre.':'');
   el.onclick=function(){
     if(legacyPending&&state==='ok'&&typeof agaiShowLegacyPending==='function'){agaiShowLegacyPending();return;}
+    if(configCount){agaiOpenStationConfigRecovery();return;}
     if(conflictCount&&typeof agaiShowLocalConflictResolution==='function'){
       agaiShowLocalConflictResolution();return;
     }
@@ -1152,6 +1154,7 @@ function _jbSetStatus(state){
     else if(state==='error'&&syncError)alert('Diagnostic de synchronisation\n\n'+syncError+'\n\nVersion : '+APP_VERSION);
     jbSyncNow();
   };
+  if(configCount)el.title='Configuration locale à vérifier. Touchez pour comparer avec le serveur et sauvegarder avant toute reprise. Les piquets du serveur restent protégés.';
 }
 
 function saveData(immediate){
@@ -2166,6 +2169,13 @@ async function _rcReconcileOutboxWithRemote(remoteRows,durableRows){
   (durableRows||[]).forEach(function(row){
     if(!row||!row.id)return;
     const remote=remoteById[row.id];
+    if(row.type==='config'&&remote&&remote.type==='config'&&remote.caserne===row.caserne
+      &&!remote.deleted&&!row.deleted
+      &&String((row.data&&row.data.piquets&&row.data.piquets._replacementRevision)??'0')
+        !==String((remote.data&&remote.data.piquets&&remote.data.piquets._replacementRevision)??'0')
+      &&_rcPendingIdInScope(row.id)){
+      _rcDeferFailedRow({row:row,status:400,detail:'AGAI_PIQUET_STALE_REPLACEMENT'});
+    }
     if(row.deleted){
       if(remote&&remote.deleted&&remote.caserne===row.caserne&&remote.type===row.type)acknowledged.push(row.id);
       return;
@@ -2176,7 +2186,7 @@ async function _rcReconcileOutboxWithRemote(remoteRows,durableRows){
   });
   if(acknowledged.length){
     acknowledged.forEach(function(id){_rcPendingDirty.delete(id);});
-    _rcClearDeferred(acknowledged);
+    _rcClearDeferred(acknowledged,true);
     await _rcOutboxDelete(acknowledged);
     _rcPersistPendingDirty();
     console.info('[AGAI][RC] File nettoyée après confirmation distante :',acknowledged.length);
@@ -2242,7 +2252,7 @@ async function _rcRecoverPendingQueue(knownRows){
 function _rcScheduleOutboxSnapshot(){
   // Pendant une réception authentifiée, la mémoire n'est pas encore hydratée.
   // Ne pas remplacer une saisie durable par les valeurs initiales de l'interface.
-  if(_rcPulling)return;
+  if(_rcPulling||(typeof _agaiLastDataSnapshot!=='undefined'&&_agaiLastDataSnapshot===null))return;
   if(_rcOutboxSnapshotTimer)clearTimeout(_rcOutboxSnapshotTimer);
   _rcOutboxSnapshotTimer=window.setTimeout(function(){
     _rcOutboxSnapshotTimer=null;
@@ -2356,11 +2366,42 @@ async function _rcSelectAuthenticatedQueue(profile){
 function _rcPersistDeferredDirty(){
   try{localStorage.setItem(RC_DEFERRED_DIRTY_KEY,JSON.stringify(_rcDeferredDirty));}catch(e){}
 }
+function _rcConfigRecoveryHeld(id){
+  const entry=_rcDeferredDirty[id];
+  return !!(entry&&entry.type==='config'&&(entry.kind==='config-conflict'
+    ||entry.kind==='server-refused'&&/AGAI_PIQUET_STALE_REPLACEMENT|AGAI_WRITE_FORBIDDEN/.test(String(entry.reason||''))));
+}
+async function _rcProtectStationConfigRows(rows){
+  const configs=(rows||[]).filter(function(row){return row&&row.type==='config';});
+  if(!configs.length)return rows;
+  let remoteRows=[];
+  try{remoteRows=await _rcFetchRemoteRowsForPending(configs);}
+  catch(error){
+    configs.forEach(function(row){_rcDeferFailedRow({row:row,status:503,detail:'Lecture de contrôle de la configuration indisponible'});});
+    return rows.filter(function(row){return row.type!=='config';});
+  }
+  const blocked=new Set();
+  configs.forEach(function(row){
+    if(_rcConfigRecoveryHeld(row.id)){blocked.add(row.id);return;}
+    const remote=remoteRows.find(function(item){return item.id===row.id;});
+    if(!remote||remote.deleted||remote.caserne!==row.caserne||remote.type!=='config'||!remote.data){
+      blocked.add(row.id);
+      _rcDeferFailedRow({row:row,status:503,detail:'Configuration serveur non vérifiable ; saisie conservée'});
+      return;
+    }
+    const revision=function(data){return String((data&&data.piquets&&data.piquets._replacementRevision)??'0');};
+    if(revision(row.data)!==revision(remote.data)){
+      blocked.add(row.id);
+      _rcDeferFailedRow({row:row,status:400,detail:'AGAI_PIQUET_STALE_REPLACEMENT'});
+    }
+  });
+  return rows.filter(function(row){return !blocked.has(row.id);});
+}
 function _rcIsDeferred(id){
   const entry=_rcDeferredDirty[id];
   // Un conflit soumis à arbitrage n'expire jamais au bout de 24 heures :
   // la reprise automatique ne doit pas rejouer le brouillon officiel.
-  if(entry&&entry.kind==='local-conflict')return true;
+  if(entry&&entry.kind==='local-conflict'||_rcConfigRecoveryHeld(id))return true;
   const until=Number(entry&&entry.until||0);
   if(!until)return false;
   if(until>Date.now())return true;
@@ -2374,19 +2415,20 @@ function _rcPendingCountInScope(){
   return Array.from(_rcPendingDirty).filter(_rcPendingIdInScope).length;
 }
 function _rcRejectedSummary(){
-  const types=new Set();let count=0,conflicts=0;
+  const types=new Set();let count=0,conflicts=0,configs=0;
   Array.from(_rcPendingDirty).filter(_rcPendingIdInScope).forEach(function(id){
     const entry=_rcDeferredDirty[id];
-    if(entry&&(entry.kind==='server-refused'||entry.kind==='local-conflict')&&_rcIsDeferred(id)){
+    if(entry&&(entry.kind==='server-refused'||entry.kind==='local-conflict'||_rcConfigRecoveryHeld(id))&&_rcIsDeferred(id)){
       count++;if(entry.kind==='local-conflict')conflicts++;
+      if(_rcConfigRecoveryHeld(id))configs++;
       types.add(String(entry.type||'action'));
     }
   });
-  return {count:count,conflicts:conflicts,types:Array.from(types).sort()};
+  return {count:count,conflicts:conflicts,configs:configs,types:Array.from(types).sort()};
 }
-function _rcClearDeferred(ids){
+function _rcClearDeferred(ids,confirmed){
   let changed=false;
-  (ids||[]).forEach(function(id){if(_rcDeferredDirty[id]){delete _rcDeferredDirty[id];changed=true;}});
+  (ids||[]).forEach(function(id){if(_rcDeferredDirty[id]&&(confirmed===true||!_rcConfigRecoveryHeld(id))){delete _rcDeferredDirty[id];changed=true;}});
   if(changed)_rcPersistDeferredDirty();
 }
 function _rcDeferFailedRow(failure){
@@ -2395,8 +2437,8 @@ function _rcDeferFailedRow(failure){
     &&row.type!=='iv'&&row.type!=='pilp'
     &&/AGAI_WRITE_FORBIDDEN|AGAI_PIQUET_STALE_REPLACEMENT/.test(String(failure.detail||''));
   _rcDeferredDirty[row.id]={
-    until:Date.now()+(serverRefused?24*60*60*1000:5*60*1000),
-    kind:serverRefused?'server-refused':'temporary',
+    until:serverRefused&&row.type==='config'?0:Date.now()+(serverRefused?24*60*60*1000:5*60*1000),
+    kind:serverRefused?(row.type==='config'?'config-conflict':'server-refused'):'temporary',
     type:String(row.type||'action'),
     reason:String(failure.detail||'Délai serveur dépassé').slice(0,300)
   };
@@ -2561,8 +2603,9 @@ function _rcScheduleRetry(delay){
   const circuitWait=typeof _agaiServerCircuitWaitMs==='function'?_agaiServerCircuitWaitMs():0;
   if(circuitWait>0)wait=Math.max(wait,circuitWait);
   if(!_rcHasActivePending()){
-    const future=Array.from(_rcPendingDirty).map(function(id){return Number(_rcDeferredDirty[id]&&_rcDeferredDirty[id].until||0);}).filter(function(until){return until>Date.now();});
-    wait=future.length?Math.max(1000,Math.min.apply(Math,future)-Date.now()):wait;
+    const future=Array.from(_rcPendingDirty).filter(function(id){return _rcPendingIdInScope(id)&&!_rcConfigRecoveryHeld(id)&&_rcDeferredDirty[id]?.kind!=='local-conflict';}).map(function(id){return Number(_rcDeferredDirty[id]&&_rcDeferredDirty[id].until||0);}).filter(function(until){return until>Date.now();});
+    if(!future.length){_rcRetryTimer=null;return;}
+    wait=Math.max(1000,Math.min.apply(Math,future)-Date.now());
   }
   _rcRetryTimer=window.setTimeout(function(){
     _rcRetryTimer=null;
@@ -2660,7 +2703,11 @@ function _rcOverlayPendingLocalRows(rows,durableRows){
   const scopedCaserne=_rcSyncScopeCaserne();
   const inScope=function(row){return row&&(!scopedCaserne||row.caserne===scopedCaserne||row.caserne==='_GLOBAL');};
   const durable=(durableRows||[]).filter(function(row){return inScope(row)&&_rcPendingDirty.has(row.id);});
-  const localRows=_rcSplitAll(_buildDataObject()).filter(function(row){return inScope(row)&&row.caserne!=='_GLOBAL'&&_rcPendingDirty.has(row.id);});
+  // La sélection Auth remet cette référence à null. Tant que la première
+  // réception ne l'a pas hydratée, les valeurs initiales de l'écran ne sont
+  // pas une nouvelle saisie et ne doivent pas remplacer la file durable.
+  const memoryReady=typeof _agaiLastDataSnapshot==='undefined'||_agaiLastDataSnapshot!==null;
+  const localRows=memoryReady?_rcSplitAll(_buildDataObject()).filter(function(row){return inScope(row)&&row.caserne!=='_GLOBAL'&&_rcPendingDirty.has(row.id);}):[];
   const indexes={};
   rows.forEach(function(row,index){if(row&&row.id)indexes[row.id]=index;});
   durable.concat(localRows).forEach(function(localRow){
@@ -3824,6 +3871,12 @@ async function _rcSendRowsWithIsolation(rows,currentUser){
 
 async function _rcPush(fullPush){
   if(PERSONNEL_ONLINE_GATE&&!_agaiAuthAccessToken())return;
+  // Après sélection Auth, attendre la réception initiale avant tout envoi.
+  // Le cache peut être absent (quota) alors que la file durable contient une
+  // vraie saisie : les valeurs d'initialisation ne doivent jamais la remplacer.
+  if(PERSONNEL_ONLINE_GATE&&typeof _agaiLastDataSnapshot!=='undefined'&&_agaiLastDataSnapshot===null){
+    _rcRequestRealtimePull(0);return;
+  }
   if(_rcSaving){ _rcScheduleRetry(800); return; }
   // Une file issue d'une ancienne version doit d'abord être comparée au serveur.
   // Cette barrière empêche notamment les centaines de lignes fantômes de partir
@@ -3859,7 +3912,7 @@ async function _rcPush(fullPush){
       return;
     }
     if(fullPush){
-      rows = candidate;
+      rows = candidate.filter(function(row){return !_rcConfigRecoveryHeld(row.id);});
     } else {
       // Ne pousser que la caserne active + les enregistrements marqués dirty
       // Si des ids dirty sont connus, envoyer uniquement ces lignes. Ajouter la
@@ -3892,6 +3945,7 @@ async function _rcPush(fullPush){
     if(!fullPush)rows=await _rcProtectOperationalStatusRows(rows);
     if(!fullPush)rows=await _rcProtectDispoRows(rows);
     if(!fullPush)rows=await _rcProtectPersonnelGradeRows(rows);
+    if(PERSONNEL_ONLINE_GATE&&rows.some(function(row){return row.type==='config';}))rows=await _rcProtectStationConfigRows(rows);
     if(!rows.length){_jbSetStatus(_rcHasActivePending()?'pending':'ok');if(_rcPendingDirty.size)_rcScheduleRetry();return;}
     // Reprise progressive : même en présence de plusieurs centaines d'actions,
     // ne jamais monopoliser le réseau ni bloquer les autres utilisateurs.
@@ -3954,7 +4008,7 @@ async function _rcPush(fullPush){
       }
     });
     await _rcOutboxDelete(acknowledgedIds);
-    _rcClearDeferred(acknowledgedIds);
+    _rcClearDeferred(acknowledgedIds,true);
     _rcPersistPendingDirty();
     if(pushedRows.some(function(row){return row.type==='equipe';})&&typeof loadTeamAudit==='function'){
       const panel=document.getElementById('astr-team-audit-panel');
@@ -4454,3 +4508,252 @@ async function _rcMigrate(){
 
 function saveAndRefresh(){saveData();}
 function _odSyncAfterSave(){if(typeof odScheduleSync==='function')odScheduleSync();}
+
+// === REPRISE LOCALE DE CONFIGURATION ===
+// Reprise exclusivement locale : aucune écriture réseau ni restauration de piquets.
+const RC_CONFIG_RECOVERY_DB='agai-config-recovery-v1';
+const RC_CONFIG_RECOVERY_STORE='snapshots';
+function _rcConfigRecoveryIdentity(){
+  if(!CU||!PERSONNEL_ONLINE_GATE||!_agaiAuthAccessToken()||!_rcQueueReady||_rcQueueSelecting)
+    throw new Error('Connexion authentifiée requise');
+  const owner=encodeURIComponent(String(CU.caserneId||'')+'__'+String(CU.l||'').trim().toLowerCase());
+  if(!CURRENT_CASERNE_ID||!CU.caserneId||owner!==_rcQueueOwner)
+    throw new Error('Le titulaire de la file a changé');
+  return {owner:owner,station:CURRENT_CASERNE_ID};
+}
+function _rcConfigRecoveryLocalRow(id){
+  return _rcSplitAll(_buildDataObject()).find(function(row){return row.id===id;});
+}
+function _rcConfigRecoveryAssert(stage){
+  const identity=_rcConfigRecoveryIdentity();
+  if(!stage||identity.owner!==stage.owner||identity.station!==stage.station
+    ||stage.id!==_rcId(identity.station,'config','main')||!_rcPendingIdInScope(stage.id)
+    ||!_rcPendingDirty.has(stage.id)||!_rcConfigRecoveryHeld(stage.id))
+    throw new Error('La configuration en attente a changé');
+  if(Date.now()-stage.createdAt>5*60*1000||Date.now()<stage.createdAt)
+    throw new Error('La comparaison a expiré ; recommencez');
+  const local=_rcConfigRecoveryLocalRow(stage.id);
+  if(!local||_rcSyncSignature(local)!==stage.memorySignature)
+    throw new Error('Une nouvelle saisie locale existe ; elle est conservée');
+  return local;
+}
+function _rcConfigRecoveryValidateRemote(remote,id,station){
+  if(!remote||remote.id!==id||remote.caserne!==station||remote.type!=='config'
+    ||remote.deleted||!remote.data||typeof remote.data!=='object'||Array.isArray(remote.data)
+    ||!remote.data.piquets||typeof remote.data.piquets!=='object'||Array.isArray(remote.data.piquets))
+    throw new Error('Configuration serveur absente ou incomplète');
+}
+async function _rcPrepareStationConfigRecovery(){
+  if(_rcSaving||_rcPulling)throw new Error('Synchronisation en cours ; réessayez ensuite');
+  const identity=_rcConfigRecoveryIdentity(),id=_rcId(identity.station,'config','main');
+  if(!_rcPendingDirty.has(id)||!_rcConfigRecoveryHeld(id))
+    throw new Error('Aucune configuration refusée pour cette caserne');
+  const durable=(await _rcOutboxGetRows()).find(function(row){return row.id===id;})||null;
+  const memory=_rcConfigRecoveryLocalRow(id);
+  if(!memory||memory.deleted)throw new Error('Copie locale indisponible ; aucune reprise effectuée');
+  const stage={id:id,owner:identity.owner,station:identity.station,createdAt:Date.now(),
+    memory:JSON.parse(JSON.stringify(memory)),memorySignature:_rcSyncSignature(memory),
+    durable:durable&&JSON.parse(JSON.stringify(durable)),durableSignature:durable?_rcSyncSignature(durable):null};
+  _rcConfigRecoveryAssert(stage);
+  const remote=(await _rcFetchRemoteRowsForPending([{id:id}])).find(function(row){return row.id===id;});
+  _rcConfigRecoveryValidateRemote(remote,id,stage.station);
+  _rcConfigRecoveryAssert(stage);
+  stage.remote=JSON.parse(JSON.stringify(remote));stage.remoteSignature=_rcSyncSignature(remote);
+  return stage;
+}
+function _rcConfigRecoveryOpenDb(){
+  return new Promise(function(resolve,reject){
+    if(!window.indexedDB){reject(new Error('Sauvegarde locale indisponible'));return;}
+    const request=indexedDB.open(RC_CONFIG_RECOVERY_DB,1);
+    request.onupgradeneeded=function(){
+      const db=request.result;
+      if(!db.objectStoreNames.contains(RC_CONFIG_RECOVERY_STORE))db.createObjectStore(RC_CONFIG_RECOVERY_STORE,{keyPath:'id'});
+    };
+    request.onsuccess=function(){resolve(request.result);};
+    request.onerror=function(){reject(request.error||new Error('Sauvegarde locale inaccessible'));};
+  });
+}
+async function _rcReadConfigRecoveryBackup(id){
+  const identity=_rcConfigRecoveryIdentity(),db=await _rcConfigRecoveryOpenDb();
+  try{
+    const result=await new Promise(function(resolve,reject){
+      const request=db.transaction(RC_CONFIG_RECOVERY_STORE,'readonly').objectStore(RC_CONFIG_RECOVERY_STORE).get(id);
+      request.onsuccess=function(){resolve(request.result);};request.onerror=function(){reject(request.error);};
+    });
+    if(!result||result.owner!==identity.owner||_rcConfigRecoveryIdentity().owner!==identity.owner)
+      throw new Error('Sauvegarde du titulaire introuvable');
+    return result;
+  }finally{db.close();}
+}
+async function _rcSaveConfigRecoveryBackup(stage){
+  _rcConfigRecoveryAssert(stage);
+  const backup={format:'AGAI_CONFIG_RECOVERY',version:1,
+    id:'config-'+crypto.randomUUID(),owner:stage.owner,station:stage.station,createdAt:Date.now(),
+    appVersion:APP_VERSION,memory:stage.memory,durable:stage.durable,
+    pendingSince:_rcPendingSince[stage.id]||null,deferred:_rcDeferredDirty[stage.id],
+    serverAtReview:stage.remote};
+  const db=await _rcConfigRecoveryOpenDb();
+  try{
+    await new Promise(function(resolve,reject){
+      const tx=db.transaction(RC_CONFIG_RECOVERY_STORE,'readwrite');
+      tx.oncomplete=function(){resolve();};
+      tx.onerror=tx.onabort=function(){reject(tx.error||new Error('Sauvegarde non confirmée'));};
+      tx.objectStore(RC_CONFIG_RECOVERY_STORE).add(JSON.parse(JSON.stringify(backup)));
+    });
+  }finally{db.close();}
+  const verified=await _rcReadConfigRecoveryBackup(backup.id);
+  if(JSON.stringify(_rcCanonicalSyncValue(verified))!==JSON.stringify(_rcCanonicalSyncValue(backup)))
+    throw new Error('La relecture de sauvegarde ne correspond pas');
+  return backup.id;
+}
+// La vérification et le retrait portent sur la même transaction IndexedDB.
+// Un nouvel instantané du même identifiant interdit l'acquittement ancien.
+async function _rcAcknowledgeConfigRecovery(stage,adopt){
+  const db=await _rcOpenOutboxDb();if(!db)throw new Error('File locale inaccessible');
+  return new Promise(function(resolve,reject){
+    let refused=null;
+    const tx=db.transaction(RC_OUTBOX_STORE,'readwrite'),store=tx.objectStore(RC_OUTBOX_STORE);
+    tx.onerror=tx.onabort=function(){reject(refused||tx.error||new Error('File locale inchangée : reprise interrompue'));};
+    const request=store.get(stage.id);
+    request.onsuccess=function(){
+      try{
+        _rcConfigRecoveryAssert(stage);
+        const row=request.result&&request.result.row;
+        if((row?_rcSyncSignature(row):null)!==stage.durableSignature)
+          throw new Error('Une nouvelle action durable existe ; elle est conservée');
+        store.delete(stage.id);
+      }catch(error){refused=error;tx.abort();}
+    };
+    tx.oncomplete=function(){
+      try{_rcConfigRecoveryAssert(stage);adopt();resolve();}
+      catch(error){reject(error);}
+    };
+  });
+}
+async function _rcApplyStationConfigRecovery(stage){
+  if(_rcSaving||_rcPulling)throw new Error('Synchronisation en cours ; aucune reprise effectuée');
+  _rcConfigRecoveryAssert(stage);
+  _rcSaving=true;
+  if(_rcOutboxSnapshotTimer){clearTimeout(_rcOutboxSnapshotTimer);_rcOutboxSnapshotTimer=null;}
+  try{
+    const backupId=await _rcSaveConfigRecoveryBackup(stage);
+    _rcConfigRecoveryAssert(stage);
+    const remote=(await _rcFetchRemoteRowsForPending([{id:stage.id}])).find(function(row){return row.id===stage.id;});
+    _rcConfigRecoveryValidateRemote(remote,stage.id,stage.station);
+    _rcConfigRecoveryAssert(stage);
+    if(_rcSyncSignature(remote)!==stage.remoteSignature)
+      throw new Error('La configuration serveur a changé ; recommencez la comparaison');
+    const projection=_rcAssembleCaserne([remote],stage.station);
+    const keys=Object.keys(_rcSplitCaserne(stage.station,{}).find(function(row){return row.type==='config';}).data);
+    await _rcAcknowledgeConfigRecovery(stage,function(){
+      // Reprendre uniquement les champs de configuration. Les tableaux de
+      // disponibilités, personnels, interventions et les autres casernes restent en place.
+      const current=CASERNE_DATA[stage.station];
+      keys.forEach(function(key){current[key]=projection[key]===undefined?undefined:JSON.parse(JSON.stringify(projection[key]));});
+      syncCaserneContext();
+      _rcPendingDirty.delete(stage.id);delete _rcDeferredDirty[stage.id];
+      _rcPersistDeferredDirty();_rcPersistPendingDirty();
+      _writeLocalCache(_buildDataObject());
+    });
+    _rcLastSyncError='';
+    _jbSetStatus(_rcPendingCountInScope()?'pending':'ok');
+    return {backupId:backupId,pending:_rcPendingCountInScope()};
+  }catch(error){
+    // Une édition apparue pendant la transaction ne doit jamais disparaître,
+    // même si le retrait ancien vient de finir. Sa copie fraîche reste en file.
+    if(_rcPendingDirty.has(stage.id)){
+      const current=_rcConfigRecoveryLocalRow(stage.id);
+      if(current&&_rcSyncSignature(current)!==stage.memorySignature){
+        if(!await _rcOutboxPutRows([current]))
+          showToast('Nouvelle saisie conservée en mémoire ; stockage local à vérifier avant de fermer AGAI.','error',10000);
+      }
+    }
+    throw error;
+  }finally{_rcSaving=false;}
+}
+async function agaiOpenStationConfigRecovery(){
+  let modal=document.getElementById('agai-config-recovery');
+  if(modal)return;
+  modal=document.createElement('div');modal.id='agai-config-recovery';
+  modal.style.cssText='position:fixed;inset:0;z-index:11000;background:rgba(15,23,42,.65);padding:12px;overflow:auto;';
+  modal.innerHTML='<section role="dialog" aria-modal="true" aria-labelledby="agai-config-recovery-title" style="max-width:640px;margin:5vh auto;background:white;border-radius:12px;padding:18px;">'
+    +'<h3 id="agai-config-recovery-title">Reprendre la configuration du serveur</h3>'
+    +'<p id="agai-config-recovery-state">Comparaison en cours…</p><p id="agai-config-recovery-diff" style="overflow-wrap:anywhere;"></p>'
+    +'<p>L’ancienne configuration sera sauvegardée et vérifiée sur cet appareil avant la reprise. Les piquets du serveur ne seront pas modifiés. Les autres saisies locales restent conservées.</p>'
+    +'<div style="display:flex;flex-wrap:wrap;gap:8px;"><button class="btn pr" id="agai-config-recovery-apply" disabled>Sauvegarder puis reprendre le serveur</button>'
+    +'<button class="btn" id="agai-config-recovery-history">Sauvegardes locales</button>'
+    +'<button class="btn" id="agai-config-recovery-close">Fermer</button></div></section>';
+  document.body.appendChild(modal);
+  const state=modal.querySelector('#agai-config-recovery-state'),diff=modal.querySelector('#agai-config-recovery-diff');
+  const apply=modal.querySelector('#agai-config-recovery-apply'),close=modal.querySelector('#agai-config-recovery-close');
+  modal.querySelector('#agai-config-recovery-history').addEventListener('click',agaiOpenConfigRecoveryBackups);
+  close.addEventListener('click',function(){modal.remove();});close.focus();
+  try{
+    const stage=await _rcPrepareStationConfigRecovery();
+    const labels={piquets:'Piquets',planningRotations:'Rotation des équipes',piquetsValidated:'Validations des piquets',disposValidated:'Validations des disponibilités',astrConfig:'Paramètres d’astreinte',astrTelData:'Astreinte téléphonique',astrTelParams:'Paramètres téléphoniques'};
+    const keys=Array.from(new Set(Object.keys(stage.memory.data).concat(Object.keys(stage.remote.data))));
+    const changed=keys.filter(function(key){return JSON.stringify(_rcCanonicalSyncValue(stage.memory.data[key]))!==JSON.stringify(_rcCanonicalSyncValue(stage.remote.data[key]));});
+    state.textContent='Configuration locale différente de celle du serveur. Vérifiez les rubriques concernées avant de choisir la copie serveur.';
+    diff.textContent='Rubriques différentes : '+(changed.map(function(key){return labels[key]||key;}).join(', ')||'aucune');
+    apply.disabled=false;
+    apply.addEventListener('click',async function(){
+      apply.disabled=true;close.disabled=true;state.textContent='Sauvegarde et vérification en cours…';
+      try{
+        const result=await _rcApplyStationConfigRecovery(stage);
+        state.textContent='Configuration serveur reçue sur cet appareil. Ancienne configuration sauvegardée : '+result.backupId+'. '+(result.pending?'D’autres actions locales restent à synchroniser.':'Aucune action en attente.');
+        apply.textContent='Télécharger la configuration sauvegardée';
+        apply.onclick=async function(){
+          try{
+            const backup=await _rcReadConfigRecoveryBackup(result.backupId);
+            const url=URL.createObjectURL(new Blob([JSON.stringify(backup,null,2)],{type:'application/json'}));
+            const link=document.createElement('a');link.href=url;link.download=result.backupId+'.json';link.click();
+            window.setTimeout(function(){URL.revokeObjectURL(url);},1000);
+          }catch(error){state.textContent='Export indisponible : '+error.message;}
+        };
+        apply.disabled=false;
+      }catch(error){state.textContent='Reprise interrompue : '+error.message+'. Fermez puis rouvrez la comparaison pour réessayer.';}
+      finally{close.disabled=false;}
+    },{once:true});
+  }catch(error){state.textContent='Comparaison indisponible : '+error.message+'. Aucune donnée remplacée.';}
+}
+
+async function _rcListConfigRecoveryBackups(){
+  const identity=_rcConfigRecoveryIdentity(),db=await _rcConfigRecoveryOpenDb();
+  try{
+    const records=await new Promise(function(resolve,reject){
+      const request=db.transaction(RC_CONFIG_RECOVERY_STORE,'readonly').objectStore(RC_CONFIG_RECOVERY_STORE).getAll();
+      request.onsuccess=function(){resolve(request.result||[]);};request.onerror=function(){reject(request.error);};
+    });
+    if(_rcConfigRecoveryIdentity().owner!==identity.owner)throw new Error('Le titulaire a changé');
+    return records.filter(function(record){return record.owner===identity.owner;}).sort(function(a,b){return b.createdAt-a.createdAt;});
+  }finally{db.close();}
+}
+async function agaiOpenConfigRecoveryBackups(){
+  if(document.getElementById('agai-config-recovery-backups'))return;
+  const modal=document.createElement('div');modal.id='agai-config-recovery-backups';
+  modal.style.cssText='position:fixed;inset:0;z-index:11010;background:rgba(15,23,42,.65);padding:12px;overflow:auto;';
+  modal.innerHTML='<section role="dialog" aria-modal="true" aria-labelledby="agai-config-backup-title" style="max-width:640px;margin:5vh auto;background:white;border-radius:12px;padding:18px;">'
+    +'<h3 id="agai-config-backup-title">Configurations sauvegardées sur cet appareil</h3>'
+    +'<p>Ces copies appartiennent au compte connecté. Leur téléchargement ne restaure aucune donnée sur le serveur.</p>'
+    +'<div id="agai-config-backup-list">Chargement…</div><button class="btn" id="agai-config-backup-close">Fermer</button></section>';
+  document.body.appendChild(modal);
+  const close=modal.querySelector('#agai-config-backup-close'),list=modal.querySelector('#agai-config-backup-list');
+  close.addEventListener('click',function(){modal.remove();});close.focus();
+  try{
+    const records=await _rcListConfigRecoveryBackups();list.textContent=records.length?'':'Aucune configuration sauvegardée pour ce compte.';
+    records.forEach(function(record){
+      const button=document.createElement('button');button.className='btn sm';button.style.cssText='display:block;margin:8px 0;max-width:100%;overflow-wrap:anywhere;white-space:normal;';
+      button.textContent='Télécharger · '+record.station+' · '+new Date(record.createdAt).toLocaleString('fr-FR');
+      button.addEventListener('click',async function(){
+        try{
+          const backup=await _rcReadConfigRecoveryBackup(record.id);
+          const url=URL.createObjectURL(new Blob([JSON.stringify(backup,null,2)],{type:'application/json'}));
+          const link=document.createElement('a');link.href=url;link.download=record.id+'.json';link.click();
+          window.setTimeout(function(){URL.revokeObjectURL(url);},1000);
+        }catch(error){list.textContent='Export indisponible : '+error.message;}
+      });list.appendChild(button);
+    });
+  }catch(error){list.textContent='Sauvegardes indisponibles : '+error.message;}
+}
+// === FIN REPRISE LOCALE DE CONFIGURATION ===
+
