@@ -112,10 +112,11 @@ test('le module sécurisé est chargé et le réglage reste réservé au superad
   assert.match(fs.readFileSync(path.join(root,'index.html'),'utf8'),/modules\/25-report-editions-js\.js/);
 });
 
-test('sur l’accueil, Mes rapports et le suivi admin précèdent les compteurs pour tous',()=>{
+test('sur l’accueil, les compteurs suivent les informations d’astreinte et précèdent les rapports',()=>{
   const html=fs.readFileSync(path.join(root,'index.html'),'utf8');
   const home=html.slice(html.indexOf('id="tab-home"'),html.indexOf('<!-- APPEL -->'));
-  assert.ok(home.indexOf('id="acc-rapports"')<home.indexOf('id="acc-stats"'));
-  assert.ok(home.indexOf('id="acc-admin-report-summary"')<home.indexOf('id="acc-stats"'));
+  assert.ok(home.indexOf('id="acc-astreinte-msg"')<home.indexOf('id="acc-stats"'));
+  assert.ok(home.indexOf('id="acc-stats"')<home.indexOf('id="acc-rapports"'));
+  assert.ok(home.indexOf('id="acc-stats"')<home.indexOf('id="acc-admin-report-summary"'));
   assert.doesNotMatch(html,/id="admin-report-monitor"|id="sa-report-monitor"/);
 });

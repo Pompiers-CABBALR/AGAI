@@ -22279,7 +22279,7 @@ function exportAdminMonthlyExcel(){
 //   2. Si oui → un bandeau invite l'utilisateur à recharger (il garde la main).
 //   3. Le rechargement reste toujours manuel afin de ne jamais interrompre
 //      un départ, une intervention ou une consultation opérationnelle.
-const APP_VERSION='V202612_0051';
+const APP_VERSION='V202612_0052';
 const _VER_CHECK_MS=2*60*1000;      // contrôle toutes les 2 minutes
 let _verNouvelle=null;              // version détectée en ligne
 let _verReloading=false;
@@ -36294,7 +36294,7 @@ function agaiKeyboxHide(){
   });
   ['agai-keybox-read','agai-keybox-home-read'].forEach(function(id){
     const button=document.getElementById(id);
-    if(button){button.textContent='Maintenir';button.setAttribute('aria-pressed','false');}
+    if(button){button.textContent=id==='agai-keybox-home-read'?'🔑 Boîte à clés':'Maintenir';button.setAttribute('aria-pressed','false');}
   });
 }
 function agaiKeyboxHomeRender(){
@@ -36362,7 +36362,7 @@ async function agaiKeyboxRead(source,requestId){
       showToast('Code indisponible ou accès refusé.','warn');
   }finally{
     if(button&&AGAI_KEYBOX_PRESS_ACTIVE&&requestId===AGAI_KEYBOX_PRESS_ID)
-      button.textContent='Maintenir';
+      button.textContent=home?'🔑 Boîte à clés':'Maintenir';
   }
 }
 async function agaiKeyboxSet(){
@@ -36650,7 +36650,7 @@ let AGAI_NOTIFICATION_SW=null;
 function agaiNotificationWorker(){
   if(AGAI_NOTIFICATION_SW)return AGAI_NOTIFICATION_SW;
   if(typeof navigator==='undefined'||!('serviceWorker' in navigator))return Promise.resolve(null);
-  AGAI_NOTIFICATION_SW=navigator.serviceWorker.register('agai-push-sw.js?v=V202612_0051',{scope:'/AGAI/'})
+  AGAI_NOTIFICATION_SW=navigator.serviceWorker.register('agai-push-sw.js?v=V202612_0052',{scope:'/AGAI/'})
     .catch(function(){return null;});
   return AGAI_NOTIFICATION_SW;
 }

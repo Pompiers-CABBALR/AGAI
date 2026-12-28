@@ -95,7 +95,7 @@ function agaiKeyboxHide(){
   });
   ['agai-keybox-read','agai-keybox-home-read'].forEach(function(id){
     const button=document.getElementById(id);
-    if(button){button.textContent='Maintenir';button.setAttribute('aria-pressed','false');}
+    if(button){button.textContent=id==='agai-keybox-home-read'?'🔑 Boîte à clés':'Maintenir';button.setAttribute('aria-pressed','false');}
   });
 }
 function agaiKeyboxHomeRender(){
@@ -163,7 +163,7 @@ async function agaiKeyboxRead(source,requestId){
       showToast('Code indisponible ou accès refusé.','warn');
   }finally{
     if(button&&AGAI_KEYBOX_PRESS_ACTIVE&&requestId===AGAI_KEYBOX_PRESS_ID)
-      button.textContent='Maintenir';
+      button.textContent=home?'🔑 Boîte à clés':'Maintenir';
   }
 }
 async function agaiKeyboxSet(){
