@@ -315,24 +315,44 @@ function ouvrirAccueilRappelRapport(button){
     fmpaVoirDetail(id);
   }
 }
-function rAccueilRapports(){
+let _accueilRapportsPanel=null;
+function accueilRapportsPanelState(){
+  if(!CU){_accueilRapportsPanel=null;return null;}
+  if(!_accueilRapportsPanel||_accueilRapportsPanel.owner!==CU
+    ||_accueilRapportsPanel.login!==CU.l||_accueilRapportsPanel.station!==CURRENT_CASERNE_ID)
+    _accueilRapportsPanel={owner:CU,login:CU.l,station:CURRENT_CASERNE_ID,expanded:false,rendered:false};
+  return _accueilRapportsPanel;
+}
+function accueilRapportsToggle(){
+  const state=accueilRapportsPanelState();if(!state)return;
+  if(!state.rendered)rAccueilRapports(true);
+  state.expanded=!state.expanded;
+  const panel=document.getElementById('acc-rapports'),button=document.getElementById('acc-rapports-toggle');
+  if(panel)panel.hidden=!state.expanded;
+  if(button){button.setAttribute('aria-expanded',String(state.expanded));button.focus();}
+}
+function rAccueilRapports(renderOnly){
   const el=document.getElementById('acc-rapports');
-  if(!el||!CU)return;
+  const state=accueilRapportsPanelState();
+  if(!el||!state)return;
   const start=rapportsEditionDebut();
   const items=collectAccueilReportReminders(CU.l,start);
+  const total=items.finaliser.length+items.editer.length;
+  const badge=document.getElementById('acc-rapports-count'),toggle=document.getElementById('acc-rapports-toggle');
+  if(badge)badge.textContent=String(total);
+  if(toggle){toggle.setAttribute('aria-expanded',String(state.expanded));toggle.setAttribute('aria-label','Mes rapports : '+total+' à faire');}
+  state.rendered=true;el.hidden=!state.expanded;
   const line=function(item){
     return '<button type="button" class="btn" data-kind="'+escHtml(item.kind)+'" data-stage="'+escHtml(item.stage)+'" data-id="'+escHtml(item.id)+'" onclick="ouvrirAccueilRappelRapport(this)" '
       +'style="display:block;width:100%;text-align:left;margin-top:6px;white-space:normal;overflow-wrap:anywhere;">'
       +escHtml(item.label)+'</button>';
   };
   el.innerHTML='<section style="background:#fff;border:1px solid var(--brd);border-radius:12px;padding:14px;">'
-    +'<div style="font-size:15px;font-weight:700;margin-bottom:4px;">📋 Mes rapports</div>'
-    +'<details'+(items.finaliser.length?' open':'')+'><summary style="cursor:pointer;font-weight:600;padding:7px 0;">À finaliser · '+items.finaliser.length+'</summary>'
-    +(items.finaliser.length?items.finaliser.map(line).join(''):'<div style="font-size:12px;color:var(--t2);">Aucun rapport à finaliser.</div>')+'</details>'
-    +(RAPPORT_EDITION_SUIVI_SECURISÉ&&start?'<details><summary style="cursor:pointer;font-weight:600;padding:7px 0;">À éditer · '+items.editer.length+'</summary>'
-      +(items.editer.length?items.editer.map(line).join(''):'<div style="font-size:12px;color:var(--t2);">Aucun rapport à éditer.</div>')+'</details>':'')
+    +(items.finaliser.length?'<h3 style="font-size:13px;font-weight:700;margin:0 0 7px;">À finaliser · '+items.finaliser.length+'</h3>'+items.finaliser.map(line).join(''):'')
+    +(RAPPORT_EDITION_SUIVI_SECURISÉ&&start?items.editer.length?'<h3 style="font-size:13px;font-weight:700;margin:12px 0 7px;">À éditer · '+items.editer.length+'</h3>'+items.editer.map(line).join(''):'':'')
+    +(!total?'<p style="margin:0;font-size:12px;color:var(--t2);">Aucun rapport à faire.</p>':'')
     +'</section>';
-  if(typeof reportEditionScheduleHomeStatus==='function')reportEditionScheduleHomeStatus();
+  if(!renderOnly&&typeof reportEditionScheduleHomeStatus==='function')reportEditionScheduleHomeStatus();
 }
 
 // ────────────────── MESSAGES ASTREINTE ACCUEIL ──────────────────

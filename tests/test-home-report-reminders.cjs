@@ -120,3 +120,29 @@ test('sur l’accueil, les compteurs suivent les informations d’astreinte et p
   assert.ok(home.indexOf('id="acc-stats"')<home.indexOf('id="acc-admin-report-summary"'));
   assert.doesNotMatch(html,/id="admin-report-monitor"|id="sa-report-monitor"/);
 });
+
+function reportPanelHarness(){
+  let scheduled=0;const nodes=Object.fromEntries(['acc-rapports','acc-rapports-toggle','acc-rapports-count'].map(id=>[id,{innerHTML:'',textContent:'',hidden:true,setAttribute(k,v){this[k]=v;},focus(){this.focused=true;}}]));
+  const ctx=setup({CU:{l:'alice'},escHtml:v=>String(v),document:{getElementById:id=>nodes[id]||null},reportEditionScheduleHomeStatus:()=>scheduled++,
+    _agaiReportEditionState:{enabled:true,startDate:'2026-10-15',items:{'CIS05|iv|done':{count:0}}},
+    IVS:[{id:'one',h:'20261228',s:'terminee',agr:'alice'},{id:'two',h:'20261228',s:'terminee',agr:'alice'},{id:'done',h:'20261228',s:'terminee',agr:'alice',_crValide:true}]});
+  return {ctx,nodes,scheduled:()=>scheduled};
+}
+test('Mes rapports affiche le total à finaliser et à éditer sur le bouton et se replie sans nouveau chargement',()=>{
+  const h=reportPanelHarness();h.ctx.rAccueilRapports();
+  assert.equal(h.nodes['acc-rapports-count'].textContent,'3');assert.equal(h.nodes['acc-rapports'].hidden,true);
+  h.ctx.accueilRapportsToggle();assert.equal(h.nodes['acc-rapports'].hidden,false);assert.equal(h.nodes['acc-rapports-toggle']['aria-expanded'],'true');
+  assert.match(h.nodes['acc-rapports'].innerHTML,/À finaliser · 2/);assert.match(h.nodes['acc-rapports'].innerHTML,/À éditer · 1/);
+  h.ctx.accueilRapportsToggle();assert.equal(h.nodes['acc-rapports'].hidden,true);assert.equal(h.scheduled(),1);
+});
+test('un rafraîchissement conserve le volet des rapports ouvert et actualise son compteur',()=>{
+  const h=reportPanelHarness();h.ctx.rAccueilRapports();h.ctx.accueilRapportsToggle();
+  h.ctx.IVS.push({id:'new',h:'20261228',s:'terminee',agr:'alice'});h.ctx.rAccueilRapports();
+  assert.equal(h.nodes['acc-rapports-count'].textContent,'4');assert.equal(h.nodes['acc-rapports'].hidden,false);
+});
+test('un changement de compte ou de caserne replie les rapports et ne conserve pas le compteur précédent',()=>{
+  const h=reportPanelHarness();h.ctx.rAccueilRapports();h.ctx.accueilRapportsToggle();h.ctx.CU={l:'bob'};h.ctx.rAccueilRapports();
+  assert.equal(h.nodes['acc-rapports-count'].textContent,'0');assert.equal(h.nodes['acc-rapports'].hidden,true);assert.doesNotMatch(h.nodes['acc-rapports'].innerHTML,/data-id="one"/);
+  h.ctx.accueilRapportsToggle();assert.equal(h.nodes['acc-rapports'].hidden,false);assert.match(h.nodes['acc-rapports'].innerHTML,/Aucun rapport à faire/);
+  h.ctx.CURRENT_CASERNE_ID='CIS06';h.ctx.IVS=[];h.ctx.rAccueilRapports();assert.equal(h.nodes['acc-rapports'].hidden,true);
+});

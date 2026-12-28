@@ -7,7 +7,7 @@ const root=path.join(__dirname,'..');
 const source=fs.readFileSync(path.join(root,'modules/32-station-options-js.js'),'utf8');
 const optionsSql=fs.readFileSync(path.join(root,'supabase/migrations/20261221100442_station_options_secure.sql'),'utf8');
 const keyboxSql=fs.readFileSync(path.join(root,'supabase/migrations/20261221100603_station_keybox_vault.sql'),'utf8');
-const stationAdminSql=fs.readFileSync(path.join(root,'supabase/migrations/20261221114000_keybox_station_admin_only.sql'),'utf8');
+const stationAdminSql=fs.readFileSync(path.join(root,'supabase/migrations/20261228120650_home_shortcuts_keybox_superadmin.sql'),'utf8');
 const html=fs.readFileSync(path.join(root,'index.html'),'utf8');
 
 function context(){
@@ -118,11 +118,11 @@ test('seul un admin avec pouvoir actif voit la saisie du code',()=>{
   c.agaiKeyboxHomeRender();
   assert.equal(home.hidden,true);
 });
-test('seul un administrateur de cette caserne peut modifier le code sur le serveur',()=>{
-  assert.match(stationAdminSql,/actor\.app_role<>'administrateur_caserne'/);
+test('seuls un administrateur ou superadmin actifs de cette caserne peuvent modifier le code',()=>{
+  assert.match(stationAdminSql,/actor\.app_role not in \('administrateur_caserne','superadmin'\)/);
   assert.match(stationAdminSql,/actor\.caserne_id is distinct from p_station/);
   assert.match(stationAdminSql,/link\.caserne_id=p_station/);
-  assert.match(source,/CU\.appRole==='administrateur_caserne'/);
+  assert.match(source,/\['administrateur_caserne','superadmin'\]\.includes\(CU\.appRole\)/);
   assert.doesNotMatch(source,/isSuperAdmin\(\)\|\|CU\.appRole==='administrateur_caserne'/);
 });
 test('options et seuils sont désactivés par défaut et contrôlés côté serveur',()=>{
@@ -133,5 +133,27 @@ test('options et seuils sont désactivés par défaut et contrôlés côté serv
   assert.match(optionsSql,/actor\.app_role='administrateur_caserne'/);
   assert.match(optionsSql,/guard_dispo_error_strong_week/);
   assert.match(optionsSql,/o\.strong_weak_terms_enabled/);
+});
+
+test('le superadmin actif dispose du même éditeur protégé pour sa caserne',()=>{
+  const c=context(),panel={hidden:true},editor={hidden:true},input={value:''},label={textContent:''};
+  c.CU={l:'super.test',caserneId:'CIS05',appRole:'superadmin'};vm.runInContext('AGAI_STATION_OPTIONS.CIS05={keybox_enabled:true}',c);
+  c.document.getElementById=id=>({'agai-keybox-profile':panel,'agai-keybox-editor':editor,'agai-keybox-new':input,'agai-keybox-station':label})[id]||null;
+  c.isAdminModeActive=()=>false;c.agaiKeyboxProfileRender();assert.equal(editor.hidden,true);
+  c.isAdminModeActive=()=>true;c.agaiKeyboxProfileRender();assert.equal(editor.hidden,false);input.value='fictif';c.agaiKeyboxProfileRender();assert.equal(input.value,'fictif');
+  c.isAdminModeActive=()=>false;c.agaiKeyboxProfileRender();assert.equal(editor.hidden,true);assert.equal(input.value,'');
+});
+test('une réponse tardive de sauvegarde ne supprime pas une nouvelle saisie ni celle d’un autre compte',async()=>{
+  for(const switchOwner of [false,true]){
+    const c=context(),input={value:'LOCAL-OLD-1234'},button={disabled:false};let finish,calls=0;
+    c.CU={l:'super.test',caserneId:'CIS05',appRole:'superadmin'};c.isAdminModeActive=()=>true;
+    vm.runInContext('AGAI_STATION_OPTIONS.CIS05={keybox_enabled:true}',c);
+    c.document.getElementById=id=>({'agai-keybox-new':input,'agai-keybox-save':button})[id]||null;
+    c.fmpaPlanRequest=()=>{calls++;return new Promise(resolve=>{finish=resolve;});};
+    const pending=c.agaiKeyboxSet();c.agaiKeyboxSet();assert.equal(calls,1);
+    if(switchOwner)c.CU={l:'other.test',caserneId:'CIS05',appRole:'superadmin'};
+    input.value='LOCAL-NEW-5678';finish({configured:true});await pending;
+    assert.equal(input.value,'LOCAL-NEW-5678');assert.equal(button.disabled,false);
+  }
 });
 

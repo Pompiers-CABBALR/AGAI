@@ -125,8 +125,13 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
 .sec.active{display:block;}
 #tab-stats.active{display:flex!important;}
 /* ACCUEIL */
-.acc-keybox:not([hidden]){display:flex;align-items:center;flex-wrap:wrap;gap:10px;}
-.acc-keybox-button{min-height:44px;min-width:132px;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;}
+.acc-home-shortcuts{display:flex;align-items:flex-start;gap:8px;margin-top:14px;}
+.acc-home-shortcuts>button,.acc-home-shortcuts>.acc-keybox{flex:1;min-width:0;}
+.acc-home-button{display:flex;align-items:center;justify-content:center;gap:4px;min-width:0;width:100%;min-height:48px;padding:8px 5px;font-size:clamp(10px,2.7vw,12px);line-height:1.2;white-space:normal;}
+.acc-home-button[aria-expanded="true"]{background:#EFF6FF;border-color:var(--blu);color:#1D4ED8;}
+.acc-home-count{display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 4px;box-sizing:border-box;border-radius:999px;background:#1D4ED8;color:#fff;font-size:10px;font-weight:700;flex-shrink:0;}
+.acc-keybox:not([hidden]){display:flex;flex-direction:column;align-items:stretch;gap:8px;}
+.acc-keybox-button{min-height:48px;min-width:0;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;}
 .acc-keybox-button:focus-visible{outline:3px solid var(--blu);outline-offset:2px;}
 .acc-keybox-code{max-width:100%;font-size:19px;font-weight:700;letter-spacing:1px;overflow-wrap:anywhere;}
 .accueil-header{background:#fff;border-radius:16px;padding:20px;margin-bottom:14px;border:1px solid var(--brd);}
