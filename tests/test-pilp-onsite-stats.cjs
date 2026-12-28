@@ -9,7 +9,7 @@ test('les PILP dédiées et sur place ont une catégorie distincte, sans copies 
  const normal={...base,id:'normal'},onsite={...base,id:'onsite',_pilpSurPlace:true,n:'Nid de frelons asiatiques — PILP'},dedicated={...base,id:'dedicated'};
  c.IVS=[normal,onsite,{...base,id:'archive',_isPilip:true},{...base,id:'alias',_lienPilpSourceId:'dedicated'},dedicated,{...base,id:'renfort',_isRenfort:true}];c.PILP_IVS=[dedicated,{...base,id:'pending',s:'en-cours'}];
  const before=JSON.stringify([c.IVS,c.PILP_IVS]),rows=c.getStIvs();assert.equal(rows.length,3);assert.equal(rows.filter(x=>x.n==='Nid de frelons asiatiques — PILP').length,2);assert.equal(JSON.stringify([c.IVS,c.PILP_IVS]),before);
- assert.deepEqual(Array.from(c.statsInterventionNatures(),x=>x.l),['Nid de frelons asiatiques','Sauvetage','Nid de frelons asiatiques — PILP']);assert.equal(c.NAT.length,2);
+ assert.deepEqual(Array.from(c.statsInterventionNatures(),x=>x.l),['Nid de frelons asiatiques','Sauvetage','Nid de frelons asiatiques — PILP']);assert.equal(c.NAT.length,2);assert.equal(c.statsInterventionNatures().at(-1).label,'Frelon asiatique - PILP');
 });
 test('la date et le mois restent filtrés, avec deux passages réels conservés pour un même appel',()=>{
  const c=statsContext(),base={s:'terminee',n:'Nid de frelons asiatiques',_numApl:'APL_2026_000777'};

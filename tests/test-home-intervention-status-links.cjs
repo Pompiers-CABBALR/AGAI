@@ -122,6 +122,20 @@ test('les cinq compteurs occupent deux lignes sur téléphone et une sur ordinat
   assert.match(styles,/\.accueil-stats \.acc-stat-summary \.acc-stat-val\{font-size:clamp\(20px,6\.5vw,26px\);\}/);
 });
 
+test('les compteurs jour, mois et année incluent les PILP terminées et excluent leurs copies techniques',()=>{
+  const {context}=contextForNavigation(),nodes={'acc-bonjour':{},'acc-date':{},'acc-stats':{}};
+  context.document.getElementById=id=>nodes[id]||null;context.N=()=>new Date(2026,10,2,12,0);
+  context.IVS=[{s:'terminee',h:'20261102_0900'},{s:'terminee',h:'20261102_0900',_lienPilpSourceId:'pilp-1'},{s:'terminee',h:'20261102_0900',_isPilip:true}];
+  context.PILP_IVS=[{s:'terminee',h:'20261102_0900'},{s:'terminee',h:'20261101_0900'},{s:'terminee',h:'20261010_0900'},{s:'terminee',h:'20251102_0900'},{s:'en-attente',h:'20261102_0900'},{s:'annulee',h:'20261102_0900'}];
+  const auth=fs.readFileSync(path.join(root,'modules/02-auth-js-partie-1-2-structure-casernes-numerotation.js'),'utf8');vm.runInContext(sourceOf(auth,'isInterventionComptabilisee'),context);
+  context.statsInterventionInPeriod=(iv,prefix)=>iv.h.startsWith(prefix);context.rStatsHeader=()=>{};vm.runInContext(sourceOf(moduleSource,'rAccueil'),context);context.rAccueil();
+  const html=nodes['acc-stats'].innerHTML;
+  assert.match(html,/acc-stat-val[^>]*>2<\/div><div class="acc-stat-lbl">Interventions aujourd'hui/);
+  assert.match(html,/acc-stat-val[^>]*>3<\/div><div class="acc-stat-lbl">Ce mois de novembre/);
+  assert.match(html,/acc-stat-val[^>]*>4<\/div><div class="acc-stat-lbl">Depuis le début de l'année 2026/);
+  assert.match(html,/acc-stat-val[^>]*>1<\/div><div class="acc-stat-lbl">Interventions PILP en attente/);
+});
+
 test('les fonctions du module et du bundle restent identiques',()=>{
   for(const name of ['accueilInterventionStatCard','openAccueilInterventionFilter'])
     assert.equal(sourceOf(moduleSource,name),sourceOf(bundle,name),name);
