@@ -62,6 +62,7 @@ function rAccueil(){
   const nbAttente=IVS.filter(iv=>!iv._isPilip&&iv.s==='en-attente').length;
   const nbEnCours=IVS.filter(iv=>!iv._isPilip&&iv.s==='en-cours').length;
   const nbPilpAtt=PILP_IVS.filter(iv=>iv.s==='en-attente').length;
+  const nbPilpEnCours=PILP_IVS.filter(iv=>iv.s==='en-cours').length;
   let statsHtml=`
     ${accueilInterventionStatCard(nbAttente,'En attente','std','en-attente')}
     ${accueilInterventionStatCard(nbEnCours,'En cours','std','en-cours')}
@@ -70,6 +71,7 @@ function rAccueil(){
     <div class="acc-stat acc-stat-summary"><div class="acc-stat-val">${nbAnnee}</div><div class="acc-stat-lbl">Depuis le début de l'année ${annee}</div></div>`;
   if(canSeePILP()){
     statsHtml+=accueilInterventionStatCard(nbPilpAtt,'Interventions PILP en attente','pilp','en-attente');
+    statsHtml+=accueilInterventionStatCard(nbPilpEnCours,'En cours PILP','pilp','en-cours');
   }
   document.getElementById('acc-stats').innerHTML=statsHtml;
   // ── Messages astreinte ──
