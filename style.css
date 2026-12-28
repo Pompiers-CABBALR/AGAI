@@ -125,6 +125,10 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
 .sec.active{display:block;}
 #tab-stats.active{display:flex!important;}
 /* ACCUEIL */
+.acc-keybox:not([hidden]){display:flex;align-items:center;flex-wrap:wrap;gap:10px;}
+.acc-keybox-button{min-height:44px;min-width:132px;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;}
+.acc-keybox-button:focus-visible{outline:3px solid var(--blu);outline-offset:2px;}
+.acc-keybox-code{max-width:100%;font-size:19px;font-weight:700;letter-spacing:1px;overflow-wrap:anywhere;}
 .accueil-header{background:#fff;border-radius:16px;padding:20px;margin-bottom:14px;border:1px solid var(--brd);}
 .accueil-bonjour{font-size:22px;font-weight:700;color:var(--t);margin-bottom:4px;}
 .accueil-date{font-size:14px;color:var(--t2);margin-bottom:16px;}
