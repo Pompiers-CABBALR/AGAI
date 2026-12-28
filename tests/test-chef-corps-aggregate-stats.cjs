@@ -23,11 +23,13 @@ for(const file of ['modules/05-admin-js-partie-1-2-vues-globales-superadmin.js',
       statsCommunesIntervenuesEnPremier:()=>['Exempleville'],
       etatMajorReadRpc:async(name,params)=>{calls++;assert.equal(name,'agai_chef_corps_aggregate_stats');
         assert.equal(params.p_year,2026);return [{caserne_id:'CIS05',month:12,nature:'Sauvetage',commune:'Exempleville',total:3}];}};
-    vm.runInNewContext(refresh+render,ctx);
+    const helpers=fs.readFileSync('modules/02-auth-js-partie-1-2-structure-casernes-numerotation.js','utf8');
+    vm.runInNewContext(helpers.slice(helpers.indexOf('const PILP_STAT_NATURE='),helpers.indexOf('function statsCommunesIntervenuesEnPremier('))+refresh+render,ctx);
     await ctx.refreshChefCorpsStats(true);
     assert.equal(calls,1);
     assert.match(body.innerHTML,/>3<\/div>/);
     assert.match(body.innerHTML,/UT Exemple/);
+    assert.match(body.innerHTML,/Dont nids de frelons asiatiques — PILP : 0/);
     assert.doesNotMatch(refresh+render,/CASERNE_DATA\[c\.id\]/);
     ctx.etatMajorReadRpc=async()=>{throw new Error('offline');};
     await ctx.refreshChefCorpsStats(true);

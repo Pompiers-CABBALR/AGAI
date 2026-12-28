@@ -1465,7 +1465,7 @@ function renderGlobalStats(){
   const globalCasernes=sortedCasernesForDisplay(CASERNES);
   const rows=globalCasernes.map(c=>{
     const d=CASERNE_DATA[c.id]||{ivs:[]};
-    const ivs=(d.ivs||[]).filter(iv=>!iv._isPilip&&isInterventionComptabilisee(iv));
+    const ivs=statsCountableInterventions(d.ivs,d.pilpIvs);
     const nbAnn=ivs.filter(iv=>statsInterventionInPeriod(iv,String(annee))).length;
     const nbMois=ivs.filter(iv=>statsInterventionInPeriod(iv,moisStr.replace('-',''))).length;
     const nbJour=ivs.filter(iv=>statsInterventionInPeriod(iv,String(annee)+String(mois).padStart(2,'0')+String(new Date().getDate()).padStart(2,'0'))).length;
@@ -1476,9 +1476,9 @@ function renderGlobalStats(){
       <td style="padding:8px;text-align:center;font-weight:700;">${nbAnn}</td>
     </tr>`;
   }).join('');
-  const totD=globalCasernes.reduce((s,c)=>{const d=CASERNE_DATA[c.id]||{ivs:[]};return s+(d.ivs||[]).filter(iv=>!iv._isPilip&&isInterventionComptabilisee(iv)&&statsInterventionInPeriod(iv,String(annee)+String(mois).padStart(2,'0')+String(new Date().getDate()).padStart(2,'0'))).length;},0);
-  const totM=globalCasernes.reduce((s,c)=>{const d=CASERNE_DATA[c.id]||{ivs:[]};return s+(d.ivs||[]).filter(iv=>!iv._isPilip&&isInterventionComptabilisee(iv)&&statsInterventionInPeriod(iv,moisStr.replace('-',''))).length;},0);
-  const totA=globalCasernes.reduce((s,c)=>{const d=CASERNE_DATA[c.id]||{ivs:[]};return s+(d.ivs||[]).filter(iv=>!iv._isPilip&&isInterventionComptabilisee(iv)&&statsInterventionInPeriod(iv,String(annee))).length;},0);
+  const totD=globalCasernes.reduce((s,c)=>{const d=CASERNE_DATA[c.id]||{ivs:[]};return s+statsCountableInterventions(d.ivs,d.pilpIvs).filter(iv=>statsInterventionInPeriod(iv,String(annee)+String(mois).padStart(2,'0')+String(new Date().getDate()).padStart(2,'0'))).length;},0);
+  const totM=globalCasernes.reduce((s,c)=>{const d=CASERNE_DATA[c.id]||{ivs:[]};return s+statsCountableInterventions(d.ivs,d.pilpIvs).filter(iv=>statsInterventionInPeriod(iv,moisStr.replace('-',''))).length;},0);
+  const totA=globalCasernes.reduce((s,c)=>{const d=CASERNE_DATA[c.id]||{ivs:[]};return s+statsCountableInterventions(d.ivs,d.pilpIvs).filter(iv=>statsInterventionInPeriod(iv,String(annee))).length;},0);
   return `<table style="width:100%;border-collapse:collapse;font-size:12px;">
     <thead><tr style="background:#f5f5f5;">
       <th style="padding:8px;text-align:left;">Caserne</th>
@@ -1629,6 +1629,7 @@ function renderChefCorpsBody(){
   }
   const ivs=getIvsForCC();
   const total=ccStatCount(ivs);
+  const natures=statsInterventionNatures(),pilpTotal=ccStatCount(ivs.filter(function(iv){return iv.n===PILP_STAT_NATURE;}));
   const cas=ccCaserne==='all'?OP_CASERNES():OP_CASERNES().filter(function(c){return c.id===ccCaserne;});
   const periodeLabel=ccMois>0?MOIS_NOMS[ccMois-1]+' '+ccAnnee:String(ccAnnee);
 
@@ -1637,6 +1638,7 @@ function renderChefCorpsBody(){
     +'<div style="font-size:12px;opacity:.8;">'+periodeLabel+'</div>'
     +'<div style="font-size:32px;font-weight:700;">'+total+'</div>'
     +'<div style="font-size:11px;opacity:.7;">intervention'+(total>1?'s':'')+'</div></div>';
+  cartes+='<p style="color:var(--pilp);font-weight:600;">🎯 Dont nids de frelons asiatiques — PILP : '+pilpTotal+'</p>';
   cartes+='<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px;margin-bottom:12px;">'
     +cas.map(function(c){const nb=ccStatCount(ivs.filter(function(iv){return iv._casId===c.id;}));
       return '<div style="background:#fff;border-radius:10px;padding:10px;text-align:center;border-left:4px solid '+c.couleur+';">'
@@ -1670,7 +1672,7 @@ function renderChefCorpsBody(){
     const moisActifs=ccMois>0?[ccMois]:Array.from({length:12},function(_,i){return i+1;});
     const thMois=moisActifs.map(function(mi){return '<th style="padding:4px 5px;text-align:center;font-size:10px;min-width:28px;">'+MOIS_NOMS[mi-1].slice(0,3)+'</th>';}).join('');
     let rowsNM='';
-    NAT.forEach(function(n){
+    natures.forEach(function(n){
       let cols='';
       moisActifs.forEach(function(mi){
         const mStr=String(ccAnnee)+String(mi).padStart(2,'0');
@@ -1711,11 +1713,11 @@ function renderChefCorpsBody(){
   } else if(ccVue==='nat-com'){
     // Communes en lignes, natures en colonnes
     const allComsCC=statsCommunesIntervenuesEnPremier(ivs);
-    const thNatCC=NAT.map(function(n){return '<th style="padding:3px 4px;text-align:center;font-size:9px;writing-mode:vertical-lr;transform:rotate(180deg);height:64px;max-width:20px;white-space:nowrap;">'+n.i+' '+n.l+'</th>';}).join('');
+    const thNatCC=natures.map(function(n){return '<th style="padding:3px 4px;text-align:center;font-size:9px;writing-mode:vertical-lr;transform:rotate(180deg);height:64px;max-width:20px;white-space:nowrap;">'+n.i+' '+n.l+'</th>';}).join('');
     let rowsCN='';
     allComsCC.forEach(function(com){
       const tot=ccStatCount(ivs.filter(function(iv){return iv.com===com;}));
-      const cols=NAT.map(function(n){
+      const cols=natures.map(function(n){
         const nb=ccStatCount(ivs.filter(function(iv){return iv.com===com&&iv.n===n.l;}));
         return '<td style="padding:3px 4px;text-align:center;font-size:11px;'+(nb?'font-weight:700;background:#EAF3DE;':'')+'">'+(nb||'—')+'</td>';
       }).join('');

@@ -37,7 +37,8 @@ for (const file of ['modules/05-admin-js-partie-1-2-vues-globales-superadmin.js'
       isInterventionComptabilisee: () => true,
       statsInterventionInPeriod: () => true,
     };
-    vm.runInNewContext(source.slice(start, end), context);
+    const helpers=fs.readFileSync(path.join(root,'modules/02-auth-js-partie-1-2-structure-casernes-numerotation.js'),'utf8');
+    vm.runInNewContext(helpers.slice(helpers.indexOf('const PILP_STAT_NATURE='),helpers.indexOf('function statsCommunesIntervenuesEnPremier('))+source.slice(start,end),context);
     const html = context.renderGlobalStats();
     const names = ['État-Major', 'UT Cuinchy', 'UT Isbergues', 'UT Lapugnoy'];
     const positions = names.map(name => html.indexOf(name));
