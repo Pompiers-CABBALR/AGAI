@@ -3,20 +3,22 @@
 // PERSISTANCE localStorage
 // ══════════════════════════════════════════════════════
 // ══════════════════════════════════════════════════════
-// CONTRÔLE DE VERSION — bandeau sans rechargement automatique
+// CONTRÔLE DE VERSION — mise à jour sûre à l'ouverture
 // ══════════════════════════════════════════════════════
 // À INCRÉMENTER À CHAQUE DÉPLOIEMENT D'UNE NOUVELLE VERSION.
 // Fonctionnement :
 //   1. L'app vérifie périodiquement si une version plus récente est en ligne.
-//   2. Si oui → un bandeau invite l'utilisateur à recharger (il garde la main).
-//   3. Le rechargement reste toujours manuel afin de ne jamais interrompre
-//      un départ, une intervention ou une consultation opérationnelle.
-const APP_VERSION='V202612_0059';
+//   2. À l'ouverture ou au retour au premier plan, recharger seulement au repos.
+//   3. Une saisie, une opération ou une file en attente conserve le bandeau manuel.
+const APP_VERSION='V202612_0060';
 const _VER_CHECK_MS=2*60*1000;      // contrôle toutes les 2 minutes
 let _verNouvelle=null;              // version détectée en ligne
 let _verReloading=false;
 let _loginVersionGateState='checking';
 let _loginVersionCheckPromise=null;
+let _verRemoteCheckPromise=null,_verAutoOpeningPromise=null;
+let _verActivitySequence=0,_verChecksStarted=false;
+const _VER_AUTO_ATTEMPT_KEY='agai_auto_update_attempt_v1';
 
 function _renderAppVersionLabels(){
   const loginLabel=document.getElementById('login-app-version');
@@ -41,25 +43,152 @@ function _saisieEnCours(){
   if(ae&&(ae.tagName==='INPUT'||ae.tagName==='TEXTAREA')&&ae.value&&ae.value.trim())return true;
   // Une étape de prise d'appel est-elle engagée ?
   if(typeof selNat!=='undefined'&&selNat)return true;
+  if(ae&&(ae.isContentEditable||['INPUT','TEXTAREA','SELECT'].includes(ae.tagName)))return true;
+  // Une valeur reste une saisie après la perte du focus. Les contrôles cachés
+  // et les filtres initialisés avec leur valeur par défaut ne la déclenchent pas.
+  for(const field of document.querySelectorAll('input,textarea,select,[contenteditable="true"]')){
+    if(field.disabled||field.readOnly||!field.getClientRects().length)continue;
+    if(field.isContentEditable)return true;
+    const type=String(field.type||'').toLowerCase();
+    if(['hidden','button','submit','reset','image'].includes(type))continue;
+    if(type==='file'){if(field.files&&field.files.length)return true;continue;}
+    if(type==='checkbox'||type==='radio'){if(field.checked!==field.defaultChecked)return true;continue;}
+    if(field.tagName==='SELECT'){
+      const options=Array.from(field.options),explicit=options.some(function(option){return option.defaultSelected;});
+      if(options.some(function(option,index){return option.selected!==(explicit?option.defaultSelected:!field.multiple&&index===0);}))return true;
+    }else if(field.value!==field.defaultValue)return true;
+  }
   return false;
 }
 
-async function _verReload(force){
-  if(_verReloading)return;
-  if(!force&&_saisieEnCours()&&!window.confirm('Une saisie est en cours. Actualiser quand même pour charger la dernière version ?'))return;
+function _verSyncBusyOrPending(){
+  const states=[
+    typeof _rcSaving!=='undefined'&&_rcSaving,typeof _rcPulling!=='undefined'&&_rcPulling,
+    typeof _rcRecoveryPromise!=='undefined'&&_rcRecoveryPromise,typeof _rcQueueSelecting!=='undefined'&&_rcQueueSelecting,
+    typeof _rcOutboxSnapshotTimer!=='undefined'&&_rcOutboxSnapshotTimer,typeof _jbSaveTimer!=='undefined'&&_jbSaveTimer,
+    typeof _jbSaving!=='undefined'&&_jbSaving,typeof _sbSaving!=='undefined'&&_sbSaving,
+    typeof _agaiSessionRestorePromise!=='undefined'&&_agaiSessionRestorePromise,
+    typeof _agaiAuthRefreshInFlight!=='undefined'&&_agaiAuthRefreshInFlight,
+    typeof _agaiOnlineAccessInFlight!=='undefined'&&_agaiOnlineAccessInFlight,
+    typeof _appelEnrInFlight!=='undefined'&&_appelEnrInFlight,
+    typeof _pendingSdisClassificationInFlight!=='undefined'&&_pendingSdisClassificationInFlight,
+    typeof _followupAplInFlight!=='undefined'&&_followupAplInFlight,
+    typeof _pilpOnsiteInFlight!=='undefined'&&_pilpOnsiteInFlight,
+    typeof _pendingPilpRequalificationInFlight!=='undefined'&&_pendingPilpRequalificationInFlight,
+    typeof _sdisPersonnelRenfortSaving!=='undefined'&&_sdisPersonnelRenfortSaving,
+    typeof _sdisPersonnelRenfortFinalizing!=='undefined'&&_sdisPersonnelRenfortFinalizing,
+    typeof _secureTransferInFlight!=='undefined'&&_secureTransferInFlight,
+    typeof _reportEditionBusy!=='undefined'&&_reportEditionBusy,
+    typeof _offsiteReviewSaving!=='undefined'&&_offsiteReviewSaving,
+    typeof _secondaryAplInFlight!=='undefined'&&_secondaryAplInFlight,
+    typeof WEEKEND_FORECAST_BUSY!=='undefined'&&WEEKEND_FORECAST_BUSY,
+    typeof _agaiPiquetCorrectionRunning!=='undefined'&&_agaiPiquetCorrectionRunning,
+    typeof _agaiPiquetValidationRunning!=='undefined'&&_agaiPiquetValidationRunning,
+    typeof _historicalSdisCreationInFlight!=='undefined'&&_historicalSdisCreationInFlight,
+    typeof _pqPlanningChecking!=='undefined'&&_pqPlanningChecking,
+    typeof _pqPlanningValidationBusy!=='undefined'&&_pqPlanningValidationBusy,
+    typeof _agaiPinPromptBusy!=='undefined'&&_agaiPinPromptBusy,
+    typeof _agaiPinEnrollmentPromise!=='undefined'&&_agaiPinEnrollmentPromise,
+    typeof _agaiSuperAdminToggleBusy!=='undefined'&&_agaiSuperAdminToggleBusy,
+    typeof _agaiAdminToggleBusy!=='undefined'&&_agaiAdminToggleBusy,
+    typeof _agaiLoginRepairBusy!=='undefined'&&_agaiLoginRepairBusy,
+    typeof AGAI_PASSWORD_ISSUE_OPEN!=='undefined'&&AGAI_PASSWORD_ISSUE_OPEN,
+    typeof AGAI_PASSWORD_RECOVERY!=='undefined'&&AGAI_PASSWORD_RECOVERY
+  ];
+  if(states.some(function(value){return value&&(typeof value.size==='number'?value.size>0:true);}))return true;
+  if(typeof _rcPendingDirty!=='undefined'&&_rcPendingDirty.size)return true;
+  if(typeof _rcHasLegacyPending==='function'&&_rcHasLegacyPending())return true;
+  if(typeof _pqWeeklyDraft!=='undefined'&&_pqWeeklyDraft.length)return true;
+  if(typeof _pqWeeklyRepriseDraft!=='undefined'&&_pqWeeklyRepriseDraft.length)return true;
+  if(typeof CU!=='undefined'&&CU&&typeof PERSONNEL_ONLINE_GATE!=='undefined'&&PERSONNEL_ONLINE_GATE
+    &&(typeof _rcQueueReady==='undefined'||!_rcQueueReady||typeof _agaiLastDataSnapshot==='undefined'||_agaiLastDataSnapshot===null))return true;
+  return false;
+}
+function _verAutoContextSafe(context){
+  try{
+    return !!context&&document.readyState==='complete'&&!document.hidden
+      &&navigator.onLine!==false&&_remoteVersionIsNewer(context.version)
+      &&_verActivitySequence===context.activity&&!_saisieEnCours()&&!_verSyncBusyOrPending()
+      &&(context.owner===undefined||context.owner===(typeof _rcQueueOwner==='undefined'?'':_rcQueueOwner))
+      &&(context.generation===undefined||context.generation===(typeof _rcDirtyGeneration==='undefined'?0:_rcDirtyGeneration));
+  }catch(error){return false;}
+}
+function _verOutboxEmptyForUpdate(){
+  // Lecture seule : un échec ou une transaction avortée ne vaut jamais « vide ».
+  return new Promise(function(resolve){
+    let done=false;const timer=window.setTimeout(function(){finish(false);},1800);
+    function finish(ok){if(done)return;done=true;clearTimeout(timer);resolve(ok);}
+    if(typeof USE_RECORDS==='undefined'||!USE_RECORDS||typeof _rcOpenOutboxDb!=='function'){finish(false);return;}
+    Promise.resolve().then(_rcOpenOutboxDb).then(function(db){
+      if(done)return;if(!db){finish(false);return;}
+      let tx,count=-1;
+      try{
+        tx=db.transaction(RC_OUTBOX_STORE,'readonly');
+        const request=tx.objectStore(RC_OUTBOX_STORE).count();
+        request.onsuccess=function(){count=request.result;};
+        request.onerror=function(){finish(false);};
+        tx.oncomplete=function(){finish(count===0);};
+        tx.onerror=function(){finish(false);};tx.onabort=function(){finish(false);};
+      }catch(error){finish(false);}
+    }).catch(function(){finish(false);});
+  });
+}
+function _verAutoAttemptAllowed(version){
+  try{
+    const previous=JSON.parse(sessionStorage.getItem(_VER_AUTO_ATTEMPT_KEY)||'null');
+    return !previous||previous.from!==APP_VERSION||previous.to!==version;
+  }catch(error){return false;}
+}
+async function _verTryAutomaticUpdate(openingActivity){
+  if(_verReloading)return false;
+  if(_verAutoOpeningPromise)return _verAutoOpeningPromise;
+  const context={version:_verNouvelle,activity:openingActivity===undefined?_verActivitySequence:openingActivity};
+  _verAutoOpeningPromise=(async function(){
+    if(!_verAutoAttemptAllowed(context.version))return false;
+    // Laisser finir la reprise de session et une synchronisation déjà engagée.
+    // Toute interaction annule cette tentative ; aucun envoi n'est déclenché ici.
+    for(const delay of [0,350,650,1000,1500,2000]){
+      if(delay)await new Promise(function(resolve){window.setTimeout(resolve,delay);});
+      if(document.hidden||navigator.onLine===false||context.activity!==_verActivitySequence)return false;
+      try{if(_saisieEnCours())return false;}catch(error){return false;}
+      if(!_verAutoContextSafe(context))continue;
+      context.owner=typeof _rcQueueOwner==='undefined'?'':_rcQueueOwner;
+      context.generation=typeof _rcDirtyGeneration==='undefined'?0:_rcDirtyGeneration;
+      if(!await _verOutboxEmptyForUpdate()||!_verAutoContextSafe(context))return false;
+      return _verReload(false,context);
+    }
+    return false;
+  })().catch(function(){return false;}).finally(function(){_verAutoOpeningPromise=null;});
+  return _verAutoOpeningPromise;
+}
+function _verReadRemoteVersion(){
+  if(!_verRemoteCheckPromise)_verRemoteCheckPromise=_fetchRemoteVersion().finally(function(){_verRemoteCheckPromise=null;});
+  return _verRemoteCheckPromise;
+}
+
+async function _verReload(force,automatic){
+  if(_verReloading)return false;
+  if(automatic&&!_verAutoContextSafe(automatic))return false;
+  if(!automatic&&!force&&_saisieEnCours()&&!window.confirm('Une saisie est en cours. Actualiser quand même pour charger la dernière version ?'))return;
   _verReloading=true;
   const button=document.getElementById('ver-reload-button');
   if(button){button.disabled=true;button.textContent='Actualisation…';}
   try{
-    if('serviceWorker' in navigator){
-      const registration=await navigator.serviceWorker.getRegistration();
-      if(registration)await registration.update();
-    }
+    const update=(async function(){if('serviceWorker' in navigator){const registration=await navigator.serviceWorker.getRegistration();if(registration)await registration.update();}})();
+    if(automatic){
+      let timer;try{await Promise.race([update,new Promise(function(resolve){timer=window.setTimeout(resolve,1500);})]);}finally{clearTimeout(timer);}
+    }else await update;
   }catch(e){/* la mise à jour continue même sans service worker */}
+  if(automatic){
+    let allowed=_verAutoContextSafe(automatic)&&_verAutoAttemptAllowed(automatic.version);
+    if(allowed)try{const marker=JSON.stringify({from:APP_VERSION,to:automatic.version});sessionStorage.setItem(_VER_AUTO_ATTEMPT_KEY,marker);allowed=sessionStorage.getItem(_VER_AUTO_ATTEMPT_KEY)===marker;}catch(error){allowed=false;}
+    if(!allowed){_verReloading=false;if(button){button.disabled=false;button.textContent='Actualiser maintenant';}return false;}
+  }
   const url=new URL(window.location.href);
-  url.searchParams.set('appVersion',_verNouvelle||APP_VERSION);
+  url.searchParams.set('appVersion',automatic?automatic.version:(_verNouvelle||APP_VERSION));
   url.searchParams.set('_refresh',Date.now());
-  window.location.replace(url.toString());
+  try{window.location.replace(url.toString());return true;}
+  catch(error){_verReloading=false;if(button){button.disabled=false;button.textContent='Actualiser maintenant';}return false;}
 }
 
 function _showVersionBanner(){
@@ -166,15 +295,19 @@ function _renderLoginVersionGate(state,remote){
 }
 async function _checkVersionBeforeLogin(){
   if(_loginVersionCheckPromise)return _loginVersionCheckPromise;
+  const activity=_verActivitySequence;
   _renderLoginVersionGate('checking');
   _loginVersionCheckPromise=(async function(){
     try{
       const remote=await Promise.race([
-        _fetchRemoteVersion(),
+        _verReadRemoteVersion(),
         new Promise(function(resolve){setTimeout(function(){resolve(null);},8000);})
       ]);
       if(remote&&_remoteVersionIsNewer(remote)){
-        _verNouvelle=remote;_renderLoginVersionGate('blocked',remote);return false;
+        _verNouvelle=remote;
+        if(await _verTryAutomaticUpdate(activity))return false;
+        if(CU)_showVersionBanner();else _renderLoginVersionGate('blocked',remote);
+        return false;
       }
       _renderLoginVersionGate(remote?'ready':'offline',remote);return true;
     }catch(error){_renderLoginVersionGate('offline');return true;}
@@ -190,12 +323,14 @@ async function _ensureLoginVersionReady(){
   return _checkVersionBeforeLogin();
 }
 
-async function _checkVersion(){
+async function _checkVersion(automatic){
   if(_verReloading)return;
+  const activity=_verActivitySequence;
   try{
-    const distante=await _fetchRemoteVersion();
+    const distante=await _verReadRemoteVersion();
     if(distante&&_remoteVersionIsNewer(distante)){
       _verNouvelle=distante;
+      if(automatic===true&&await _verTryAutomaticUpdate(activity))return;
       if(!CU&&document.getElementById('lw')&&document.getElementById('lw').style.display!=='none'){
         _renderLoginVersionGate('blocked',distante);
         return;
@@ -206,12 +341,19 @@ async function _checkVersion(){
 }
 
 function _startVersionCheck(){
+  if(_verChecksStarted)return;
+  _verChecksStarted=true;
+  ['pointerdown','touchstart','keydown','beforeinput','input','change','submit'].forEach(function(name){
+    document.addEventListener(name,function(){_verActivitySequence++;},true);
+  });
   setInterval(_checkVersion,_VER_CHECK_MS);
   document.addEventListener('visibilitychange',function(){
-    if(document.visibilityState==='visible')_checkVersion();
+    if(document.visibilityState==='visible')_checkVersion(true);
   });
-  window.addEventListener('online',_checkVersion);
-  _checkVersionBeforeLogin();
+  window.addEventListener('pageshow',function(){_checkVersion(true);});
+  window.addEventListener('load',function(){_checkVersion(true);});
+  window.addEventListener('online',function(){_checkVersion(true);});
+  return _checkVersionBeforeLogin();
 }
 
 
