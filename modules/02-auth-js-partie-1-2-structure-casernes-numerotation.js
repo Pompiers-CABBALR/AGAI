@@ -173,7 +173,12 @@ function isInterventionPersonnelComptabilisee(iv){
 }
 const PILP_STAT_NATURE='Nid de frelons asiatiques — PILP';
 function statsInterventionNatures(){
-  return NAT.filter(function(n){return n.l!==PILP_STAT_NATURE;}).concat([{l:PILP_STAT_NATURE,i:'🎯',label:'Frelon asiatique - PILP'}]);
+  const natures=NAT.filter(function(n){return n.l!==PILP_STAT_NATURE;});
+  const frelons=natures.findIndex(function(n){return n.l==='Nid de frelons asiatiques';});
+  const abeilles=natures.findIndex(function(n){return n.l==="Essaim d'abeilles"||n.l==='Essaim d’abeilles';});
+  const position=frelons>=0?frelons+1:abeilles>=0?abeilles:natures.length;
+  natures.splice(position,0,{l:PILP_STAT_NATURE,i:'🎯',label:'Nid de frelons asiatiques - PILP'});
+  return natures;
 }
 function statsCountableInterventions(standard,pilp){
   const result=[],seen=new Set(),pilpRows=Array.isArray(pilp)?pilp:[];

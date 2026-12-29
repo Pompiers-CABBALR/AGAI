@@ -3,13 +3,14 @@ const root=path.join(__dirname,'..'),read=p=>fs.readFileSync(path.join(root,p),'
 const auth=read(process.env.AGAI_TEST_BUNDLE?'app.js':'modules/02-auth-js-partie-1-2-structure-casernes-numerotation.js');
 const helpers=auth.slice(auth.indexOf('function isInterventionComptabilisee('),auth.indexOf('function statsCommunesIntervenuesEnPremier('));
 const stats=read(process.env.AGAI_TEST_BUNDLE?'app.js':'modules/14-stats-js.js');
-function statsContext(){const c={NAT:[{l:'Nid de frelons asiatiques',i:'🐝'},{l:'Sauvetage',i:'🚒'}],stAnnee:2026,stMois:0,IVS:[],PILP_IVS:[],statsInterventionInPeriod:(iv,prefix)=>iv.h.startsWith(prefix)};vm.createContext(c);vm.runInContext(helpers+stats.slice(stats.indexOf('function getStIvs(){'),stats.indexOf('function canViewDetailedStatistics(){')),c);return c;}
+function statsContext(){const c={NAT:[{l:'Nid de frelons asiatiques',i:'🐝'},{l:"Essaim d'abeilles",i:'🐝'},{l:'Sauvetage',i:'🚒'}],stAnnee:2026,stMois:0,IVS:[],PILP_IVS:[],statsInterventionInPeriod:(iv,prefix)=>iv.h.startsWith(prefix)};vm.createContext(c);vm.runInContext(helpers+stats.slice(stats.indexOf('function getStIvs(){'),stats.indexOf('function canViewDetailedStatistics(){')),c);return c;}
 test('les PILP dédiées et sur place ont une catégorie distincte, sans copies techniques ni renforts',()=>{
  const c=statsContext(),base={s:'terminee',h:'20261228',n:'Nid de frelons asiatiques'};
  const normal={...base,id:'normal'},onsite={...base,id:'onsite',_pilpSurPlace:true,n:'Nid de frelons asiatiques — PILP'},dedicated={...base,id:'dedicated'};
  c.IVS=[normal,onsite,{...base,id:'archive',_isPilip:true},{...base,id:'alias',_lienPilpSourceId:'dedicated'},dedicated,{...base,id:'renfort',_isRenfort:true}];c.PILP_IVS=[dedicated,{...base,id:'pending',s:'en-cours'}];
  const before=JSON.stringify([c.IVS,c.PILP_IVS]),rows=c.getStIvs();assert.equal(rows.length,3);assert.equal(rows.filter(x=>x.n==='Nid de frelons asiatiques — PILP').length,2);assert.equal(JSON.stringify([c.IVS,c.PILP_IVS]),before);
- assert.deepEqual(Array.from(c.statsInterventionNatures(),x=>x.l),['Nid de frelons asiatiques','Sauvetage','Nid de frelons asiatiques — PILP']);assert.equal(c.NAT.length,2);assert.equal(c.statsInterventionNatures().at(-1).label,'Frelon asiatique - PILP');
+ const originalNatures=JSON.stringify(c.NAT);
+ assert.deepEqual(Array.from(c.statsInterventionNatures(),x=>x.l),['Nid de frelons asiatiques','Nid de frelons asiatiques — PILP',"Essaim d'abeilles",'Sauvetage']);assert.equal(c.NAT.length,3);assert.equal(c.statsInterventionNatures()[1].label,'Nid de frelons asiatiques - PILP');assert.equal(JSON.stringify(c.NAT),originalNatures);
 });
 test('la date et le mois restent filtrés, avec deux passages réels conservés pour un même appel',()=>{
  const c=statsContext(),base={s:'terminee',n:'Nid de frelons asiatiques',_numApl:'APL_2026_000777'};

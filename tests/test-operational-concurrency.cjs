@@ -106,6 +106,7 @@ for (const file of ['modules/17-animal-js.js', 'app.js']) {
       agaiDeviceId: () => 'device-a', Date, Number, String, JSON
     };
     vm.runInNewContext('let _rcAtomicServerState="active",_rcAtomicServerCheckedAt=0;\n'
+      + source.slice(source.indexOf('function _rcReportValidationReceiptComplete('),source.indexOf('function _rcDeferOperationalConflict('))
       + source.slice(sendStart, rejectStart)
       + '\nglobalThis.send=_rcSendAtomicOperationalRow;', context);
     const row = { id, caserne: 'CIS05', type: 'iv', data: { ...local },

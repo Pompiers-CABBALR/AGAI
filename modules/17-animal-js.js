@@ -2860,6 +2860,30 @@ function _rcSameOperationalDataExceptServerRevision(left,right){
   delete a._serverRevision;delete b._serverRevision;
   return JSON.stringify(_rcCanonicalSyncValue(a))===JSON.stringify(_rcCanonicalSyncValue(b));
 }
+function _rcReportValidationReceiptComplete(data){
+  return !!data&&data._crValide===true
+    &&typeof data._crValideAt==='string'&&!!data._crValideAt.trim()
+    &&typeof data._crValidePar==='string'&&!!data._crValidePar.trim()
+    &&/^20\d{2}-\d{2}-\d{2} \d{2}:\d{2}$/.test(data._crDateValidation||'')
+    &&/^20\d{2}-\d{2}-\d{2}$/.test(data._crValidationDateLimite||'');
+}
+function _rcConfirmedReportValidationData(local,confirmed){
+  // Ces quatre champs sont attribués par le serveur pour UNE même demande de
+  // validation. Aucun texte, horaire opérationnel, auteur ou équipage n'est
+  // ignoré dans la comparaison qui suit.
+  if(!local||!confirmed||!local.id||local.id!==confirmed.id
+    ||local._crValide!==true||!_rcReportValidationReceiptComplete(confirmed)
+    ||typeof local._crClientValideAt!=='string'||!local._crClientValideAt.trim()
+    ||local._crClientValideAt!==confirmed._crClientValideAt)return null;
+  for(const key of ['_crValideAt','_crValidePar']){
+    if(local[key]!==undefined&&local[key]!==null&&local[key]!==''
+      &&local[key]!==confirmed[key])return null;
+  }
+  const adopted=Object.assign({},local);
+  for(const key of ['_crValideAt','_crValidePar','_crDateValidation','_crValidationDateLimite'])
+    adopted[key]=confirmed[key];
+  return adopted;
+}
 function _rcDeferOperationalConflict(row,serverRevision){
   const previous=_rcDeferredDirty[row.id];
   const signature=typeof _rcSyncSignature==='function'?_rcSyncSignature(row):'';
@@ -2909,7 +2933,9 @@ async function _rcProtectOperationalStatusRows(rows){
     const storedStatusRevision=Number(remote.data._statusRevision)||0;
     const storedRecordRevision=Number(remote.data._serverRevision)||0;
     if(storedRecordRevision>(Number(row.data&&row.data._serverRevision)||0)){
-      if(_rcSameOperationalDataExceptServerRevision(remote.data,row.data)){
+      const validatedCopy=_rcConfirmedReportValidationData(row.data,remote.data);
+      if(_rcSameOperationalDataExceptServerRevision(remote.data,row.data)
+        ||validatedCopy&&_rcSameOperationalDataExceptServerRevision(remote.data,validatedCopy)){
         // Réponse HTTP perdue : la même fiche existe déjà. Rejouer sur son
         // identifiant stable avec la révision courante, sans supprimer la file.
         // Le reçu n'est émis qu'après la réponse du RPC.
@@ -3576,10 +3602,12 @@ async function _rcProtectSensitiveGlobalRow(rows){
 async function _rcSendAtomicOperationalRow(row,currentUser){
   if(_rcAtomicServerState==='missing'&&Date.now()-_rcAtomicServerCheckedAt<5*60*1000)return {ok:false,fallback:true,status:404,detail:'Protection v238 non installée'};
   // Le RPC renvoie les données AVANT le déclencheur qui horodate la validation.
-  // Une fiche non-SDIS fraîchement validée doit relire son reçu serveur pour
-  // afficher immédiatement la fin après rapport, sans déduire l'heure du mobile.
-  const needsReportReceipt=row.type==='iv'&&row.data&&row.data._sdis!==true
-    &&row.data._crValide===true&&!!row.data._crClientValideAt&&!row.data._crValideAt;
+  // Chaque rapport fraîchement validé doit recevoir aussi sa date complète et
+  // son échéance. Un reçu partiel ne doit pas créer un faux conflit au prochain
+  // envoi, y compris pour un rapport SDIS ou PILP.
+  const needsReportReceipt=!row.deleted&&(row.type==='iv'||row.type==='pilp')&&row.data
+    &&row.data._crValide===true&&!!row.data._crClientValideAt
+    &&!_rcReportValidationReceiptComplete(row.data);
   const payload={
     p_id:row.id,p_caserne:row.caserne,p_type:row.type,p_data:row.data,
     p_deleted:!!row.deleted,p_updated_by:currentUser||'',
@@ -3606,18 +3634,22 @@ async function _rcSendAtomicOperationalRow(row,currentUser){
         // Une nouvelle saisie a eu lieu pendant le RPC. Conserver cette copie
         // et ne reprendre que les révisions attribuées à notre propre envoi.
         if(current.data){
-          const preserved=Object.assign({},current.data);
+          const preserved=_rcConfirmedReportValidationData(current.data,confirmed)||Object.assign({},current.data);
           if(Number(confirmed._serverRevision)>Number(preserved._serverRevision||0))preserved._serverRevision=confirmed._serverRevision;
           if(Number(confirmed._statusRevision)>Number(preserved._statusRevision||0))preserved._statusRevision=confirmed._statusRevision;
-          if(preserved._crValide===true&&preserved._crClientValideAt===confirmed._crClientValideAt){
-            if(confirmed._crValideAt)preserved._crValideAt=confirmed._crValideAt;
-            if(confirmed._crValidePar)preserved._crValidePar=confirmed._crValidePar;
-          }
           _rcReplaceLocalOperationalRecord(row.caserne,row.type,preserved);
         }
         return;
       }
-      _rcReplaceLocalOperationalRecord(row.caserne,row.type,confirmed);
+      const adopted=Object.assign({},confirmed);
+      // Les pièces jointes restent sur l'appareil et ne figurent pas dans le
+      // reçu allégé. Leur absence au serveur n'est pas une suppression locale.
+      for(const key of ['frelonPhotos','_pdfCache','_pdfAutorisation','_pdfAttestation','_pdfAutorisations','_pdfAttestations']){
+        if(current&&current.data&&Object.prototype.hasOwnProperty.call(current.data,key))adopted[key]=current.data[key];
+      }
+      if(current&&current.data&&current.data._frelonData&&current.data._frelonData.photo)
+        adopted._frelonData=Object.assign({},adopted._frelonData||{},{photo:current.data._frelonData.photo});
+      _rcReplaceLocalOperationalRecord(row.caserne,row.type,adopted);
     }
     let confirmedData=null;
     try{
@@ -3625,28 +3657,29 @@ async function _rcSendAtomicOperationalRow(row,currentUser){
       if(result&&result.data&&typeof result.data==='object'){
         confirmedData=result.data;
         row.data=result.data;
-        // Une suppression confirmée ne doit jamais recréer la fiche localement.
-        if(!row.deleted)applyReceiptWithoutErasingLaterEdit(result.data);
       }
     }catch(error){}
     if(needsReportReceipt){
-      if(!confirmedData||!confirmedData._crValideAt||!confirmedData._crValidePar){
+      if(!_rcReportValidationReceiptComplete(confirmedData)){
         try{
           const receipt=await _agaiFetchWithTimeout(RC_REST+'?id=eq.'+encodeURIComponent(row.id)+'&select=id,caserne,type,data,deleted&limit=1',{headers:_sbHeaders},8000);
           if(receipt.ok){
             const records=await receipt.json(),record=records&&records[0],data=record&&record.data;
             if(record&&record.id===row.id&&record.caserne===row.caserne&&record.type===row.type&&!record.deleted
               &&data&&data.id===row.data.id&&data._crValide===true
-              &&data._crClientValideAt===row.data._crClientValideAt&&data._crValideAt&&data._crValidePar){
+              &&data._crClientValideAt===row.data._crClientValideAt&&_rcReportValidationReceiptComplete(data)){
               confirmedData=data;row.data=data;
-              applyReceiptWithoutErasingLaterEdit(data);
             }
           }
         }catch(error){console.warn('[AGAI][RC] Reçu de validation du rapport indisponible :',error);}
       }
-      if(confirmedData&&confirmedData._crValideAt&&confirmedData._crValidePar)row._reportReceiptRefreshed=true;
+      if(_rcReportValidationReceiptComplete(confirmedData))row._reportReceiptRefreshed=true;
       else _rcRequestRealtimePull(0);
     }
+    // Appliquer UNE fois le reçu final : appliquer d'abord le RPC partiel
+    // faisait passer notre propre réception pour une nouvelle édition locale.
+    // Une suppression confirmée ne doit jamais recréer la fiche localement.
+    if(confirmedData&&!row.deleted)applyReceiptWithoutErasingLaterEdit(confirmedData);
     if(row.data&&row.data._numberingScheme==='dual-v1'&&row.data.s==='terminee'&&row.data._isRenfort!==true&&!row.data._lienPilpSourceId
        &&(!confirmedData||confirmedData._numberFinalized!==true)){
       // Si le SQL V0014 n'est pas encore installé, l'ancienne fonction peut
