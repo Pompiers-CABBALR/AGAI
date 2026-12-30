@@ -167,7 +167,7 @@ test('les dates passées restent consultables sans action de modification, même
   assert.equal(calls.length,0);
 });
 test('l’interface ne crée aucun piquet ni indemnité',()=>{
-  assert.match(html,/modules\/31-weekend-forecast-js\.js\?v=V202612_0061/);
+  assert.match(html,/modules\/31-weekend-forecast-js\.js\?v=V202612_0062/);
   assert.match(source,/Aucun piquet n’est créé automatiquement/);
   assert.doesNotMatch(source,/PIQUETS\[|saveData\(|INDEMNIT/);
 });
@@ -198,4 +198,117 @@ test('le serveur vérifie droits, échéance, chef qualifié et révise sans éc
   assert.match(source,/caserne_id=eq\./);
   assert.match(rlsScope,/actor\.caserne_id=agai_weekend_crews\.caserne_id/);
   assert.match(rlsScope,/actor\.caserne_id=agai_weekend_requests\.caserne_id/);
+});
+
+function refreshFixture(focused=true){
+  const c=context();freezeClock(c,'2026-12-30T12:00:00Z');
+  const message={textContent:''},rows=[],button={closest:()=>rows[0]},panel={contains:node=>node===button,scrollTop:137};
+  function day(date,chief,driver,station='CIS05'){
+    const a={value:chief,options:[{value:'',defaultSelected:true},{value:chief,defaultSelected:false}]};
+    const b={value:driver,options:[{value:'',defaultSelected:true},{value:driver,defaultSelected:false}]};
+    const summary={textContent:'À planifier'},info={textContent:'',hidden:true};
+    const row={dataset:{serviceDate:date,weekendStation:station,savedChief:'',savedDriver:'',weekendRevision:'0'},open:true,style:{display:''},chief:a,driver:b,summary,info,
+      querySelector:selector=>selector==='summary'?summary:selector==='[data-weekend-crew-info]'?info:selector.includes('weekend-chief-')?a:selector.includes('weekend-driver-')?b:null};
+    rows.push(row);return row;
+  }
+  day('2027-02-13','chef.test','cond.test');day('2027-02-14','chef.test','cond.test');
+  const originalGet=c.document.getElementById;
+  c.document.getElementById=id=>id==='weekend-forecast-panel'?panel:id==='weekend-forecast-message'?message:originalGet(id);
+  c.document.querySelectorAll=selector=>selector==='#weekend-forecast-panel'?[panel]:selector==='#weekend-forecast-panel .annual-weekend-day'?rows:[];
+  c.document.activeElement=focused?button:null;
+  let renders=0;Object.defineProperty(c.body,'innerHTML',{get:()=>'',set:()=>{renders++;}});
+  vm.runInContext("WEEKEND_FORECAST['CIS05:2027']={crews:[],requests:[],at:Date.now()}",c);
+  const crew={service_date:'2027-02-13',chief_login:'chef.test',driver_login:'cond.test',revision:1};
+  return {c,rows,button,panel,message,crew,renders:()=>renders};
+}
+
+test('la journée enregistrée quitte À planifier sans rechargement et sans perdre les choix des autres jours',async()=>{
+  for(const focused of [true,false]){
+    const h=refreshFixture(focused),calls=[];
+    h.c.fmpaPlanRequest=async(endpoint,payload)=>{calls.push({endpoint,payload});return endpoint.startsWith('rpc/')?{}:endpoint.startsWith('agai_weekend_crews')?[h.crew]:[];};
+    await h.c.weekendForecastSave('2027-02-13',h.button);
+    await new Promise(setImmediate);
+    assert.match(h.rows[0].summary.textContent,/Équipage prévu · disponibilité à confirmer/);
+    assert.doesNotMatch(h.rows[0].summary.textContent,/À planifier/);
+    assert.equal(h.rows[0].info.hidden,false);assert.match(h.rows[0].info.textContent,/Chef Test/);
+    assert.equal(h.rows[0].dataset.weekendRevision,'1');
+    assert.equal(h.rows[1].chief.value,'chef.test');assert.equal(h.rows[1].driver.value,'cond.test');
+    assert.equal(h.rows[1].open,true);assert.equal(h.panel.scrollTop,137);assert.equal(h.renders(),0);
+    assert.equal(h.rows[0].chief.options.find(x=>x.value==='chef.test').defaultSelected,true);
+    assert.equal(h.rows[1].chief.options[0].defaultSelected,true,'le brouillon voisin garde sa référence non enregistrée');
+    assert.equal(calls.filter(x=>x.endpoint.startsWith('rpc/')).length,1);
+    assert.equal(calls[0].payload.p_expected_revision,0);
+    assert.equal(h.message.textContent,'Enregistré.');
+  }
+});
+
+test('la lecture commencée avant une sauvegarde est suivie d’une lecture fraîche, sans nouvel envoi de l’écriture',async()=>{
+  const h=refreshFixture(),pending=[],writes=[];
+  h.c.fmpaPlanRequest=(endpoint,payload)=>{
+    if(endpoint.startsWith('rpc/')){writes.push(payload);return Promise.resolve({});}
+    return new Promise(resolve=>pending.push({endpoint,resolve}));
+  };
+  h.c.weekendForecastLoad(2027,true);
+  await h.c.weekendForecastSave('2027-02-13',h.button);
+  assert.equal(pending.length,2);
+  pending.slice(0,2).forEach(item=>item.resolve([]));
+  await new Promise(setImmediate);
+  assert.equal(pending.length,4,'la demande de lecture fraîche ne doit pas être ignorée');
+  pending.slice(2).forEach(item=>item.resolve(item.endpoint.startsWith('agai_weekend_crews')?[h.crew]:[]));
+  await new Promise(setImmediate);
+  assert.match(h.rows[0].summary.textContent,/Équipage prévu/);
+  assert.equal(writes.length,1);assert.equal(h.renders(),0);
+});
+
+test('une erreur de sauvegarde ou de lecture ne remplace ni le libellé existant ni les sélections',async()=>{
+  for(const failure of ['write','read']){
+    const h=refreshFixture(),calls=[];
+    h.c.fmpaPlanRequest=async endpoint=>{
+      calls.push(endpoint);
+      if(failure==='write'||!endpoint.startsWith('rpc/'))throw Error('Indisponible');
+      return {};
+    };
+    await h.c.weekendForecastSave('2027-02-13',h.button);await new Promise(setImmediate);
+    assert.equal(h.rows[0].summary.textContent,'À planifier');
+    assert.equal(h.rows[1].driver.value,'cond.test');assert.equal(h.renders(),0);
+    assert.equal(calls.filter(x=>x.startsWith('rpc/')).length,1);
+    if(failure==='write')assert.match(h.message.textContent,/Action non enregistrée/);
+  }
+});
+
+test('un formulaire resté sur une ancienne révision ne prend pas celle d’une modification distante',async()=>{
+  const h=refreshFixture(),payloads=[];
+  h.rows[0].dataset.weekendRevision='3';
+  vm.runInContext("WEEKEND_FORECAST['CIS05:2027'].crews=[{service_date:'2027-02-13',chief_login:'autre.chef',driver_login:'cond.test',revision:4}]",h.c);
+  h.c.weekendForecastRefreshViews(2027);
+  assert.equal(h.rows[0].dataset.weekendRevision,'3');
+  h.c.fmpaPlanRequest=async(endpoint,payload)=>{payloads.push(payload);throw Error('AGAI_WEEKEND_STALE');};
+  await h.c.weekendForecastSave('2027-02-13',h.button);
+  assert.equal(payloads[0].p_expected_revision,3);
+  assert.equal(h.rows[0].chief.value,'chef.test');
+  assert.match(h.message.textContent,/La fiche a changé/);
+});
+
+test('le rafraîchissement reste limité à la caserne et à l’année de la réponse',()=>{
+  const h=refreshFixture();
+  h.rows[1].dataset.serviceDate='2028-02-13';
+  h.rows.push({...h.rows[1],dataset:{...h.rows[1].dataset,serviceDate:'2027-02-13',weekendStation:'CIS06'},summary:{textContent:'Caserne voisine'}});
+  vm.runInContext("WEEKEND_FORECAST['CIS05:2027'].crews=[{service_date:'2027-02-13',chief_login:'chef.test',driver_login:null,revision:1}]",h.c);
+  h.c.weekendForecastRefreshViews(2027);
+  assert.match(h.rows[0].summary.textContent,/Équipage incomplet/);
+  assert.equal(h.rows[1].summary.textContent,'À planifier');
+  assert.equal(h.rows[2].summary.textContent,'Caserne voisine');
+});
+
+test('le badge du calendrier et son libellé accessible reflètent l’équipage enregistré',()=>{
+  const h=refreshFixture();
+  vm.runInContext("WEEKEND_FORECAST['CIS05:2027'].crews=[{service_date:'2027-02-13',chief_login:'chef.test',driver_login:'cond.test',revision:1}]",h.c);
+  const old='Week-end : À planifier',attrs={title:'Date · '+old,'aria-label':'Date · '+old};
+  const parent={getAttribute:key=>attrs[key],setAttribute:(key,value)=>{attrs[key]=value;}};
+  const badge={dataset:{weekendDate:'2027-02-13',weekendStation:'CIS05',weekendStrong:'1',weekendDetail:old},closest:()=>parent,outerHTML:''};
+  const original=h.c.document.querySelectorAll;
+  h.c.document.querySelectorAll=selector=>selector==='[data-weekend-date]'?[badge]:original(selector);
+  h.c.weekendForecastRefreshViews(2027);
+  assert.match(badge.outerHTML,/Équipage prévu/);assert.match(attrs['aria-label'],/Équipage prévu/);
+  assert.doesNotMatch(attrs.title,/À planifier/);
 });

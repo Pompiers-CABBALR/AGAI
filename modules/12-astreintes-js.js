@@ -1918,7 +1918,7 @@ function rAstrDispo(){
   if(dispoSubMode==='mes'){
     loginsList=[CU.l];
   } else if(dispoSubMode==='equipe'){
-    loginsList=myEq?myEq.membres.filter(l=>l!==CU.l):[];
+    loginsList=[CU.l,...(myEq?myEq.membres.filter(l=>l!==CU.l):[])];
   } else if(dispoSubMode==='autres'){
     // Rendu direct avec séparateurs : sans équipe puis autres équipes
     const myEqId=myEq?myEq.id:null;
@@ -1957,6 +1957,11 @@ function rAstrDispo(){
   const loginsKnown=loginsList.filter(l=>USERS.find(u=>u.l===l));
   const loginsUnknown=loginsList.filter(l=>!USERS.find(u=>u.l===l));
   const loginsListFinal=[...loginsUnknown,...sortByGradeThenName(loginsKnown.map(l=>USERS.find(u=>u.l===l))).map(u=>u.l)];
+  if(dispoSubMode==='equipe'){
+    const ownIndex=loginsListFinal.indexOf(CU.l);
+    if(ownIndex>=0)loginsListFinal.splice(ownIndex,1);
+    loginsListFinal.unshift(CU.l);
+  }
   const availabilityContext=personnelPlanningWeekContext(wk);
   let html='';
   loginsListFinal.forEach(function(login){
