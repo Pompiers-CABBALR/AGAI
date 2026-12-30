@@ -6,10 +6,15 @@ const field=(extra={})=>({tagName:'INPUT',type:'text',value:'',defaultValue:'',d
 for(const file of ['modules/15-storage-js.js','app.js']){
  const source=fs.readFileSync(path.join(__dirname,'..',file),'utf8');
  const code=source.slice(source.indexOf("const APP_VERSION="),source.indexOf("const STORAGE_KEY="));
+ const version=code.match(/const APP_VERSION='(V\d{6}_)(\d{4})'/);
+ assert.ok(version,'la version publiée est identifiable');
+ const currentVersion=version[1]+version[2];
+ const nextVersion=version[1]+String(Number(version[2])+1).padStart(4,'0');
+ const previousVersion=version[1]+String(Number(version[2])-1).padStart(4,'0');
  function harness(options={}){
   const jobs=new Map(),events={},nodes=new Map(),fields=[],requests=[],navigation=[],storage=new Map();
   const local=new Map([['brouillon','Saisie fictive conservée'],['file-historique','intacte']]);
-  let sequence=0,clock=10000,context,confirmations=0,reads=0,remote=options.remote||'V202612_0061';
+  let sequence=0,clock=10000,context,confirmations=0,reads=0,remote=options.remote||nextVersion;
   const add=(name,callback)=>{(events[name]||(events[name]=[])).push(callback);};
   const node=()=>({style:{},textContent:'',disabled:false,setAttribute(){}});
   for(const name of ['login-app-version','top-app-version','login-version-status','lbtn','lw'])nodes.set(name,node());
@@ -70,7 +75,7 @@ for(const file of ['modules/15-storage-js.js','app.js']){
 
  for(const userAgent of ['iPhone Safari','Android Chrome'])test(file+' : ouverture au repos sur '+userAgent,async()=>{
   const h=harness({userAgent});await h.settle(h.context.api.start());
-  assert.equal(h.navigation.length,1);assert.match(h.navigation[0],/appVersion=V202612_0061/);
+  assert.equal(h.navigation.length,1);assert.equal(new URL(h.navigation[0]).searchParams.get('appVersion'),nextVersion);
   assert.equal(h.reads(),1);assert.equal(h.confirmations(),0);
  });
  test(file+' : la page de connexion vide peut se mettre à jour avant authentification',async()=>{
@@ -143,15 +148,15 @@ for(const file of ['modules/15-storage-js.js','app.js']){
   const h=harness(options);await h.open();stayed(h);
  });
  test(file+' : la même version encore servie après un essai ne provoque aucune boucle',async()=>{
-  const h=harness();h.storage.set('agai_auto_update_attempt_v1',JSON.stringify({from:'V202612_0060',to:'V202612_0061'}));
+  const h=harness();h.storage.set('agai_auto_update_attempt_v1',JSON.stringify({from:currentVersion,to:nextVersion}));
   await h.open();stayed(h);assert.equal(h.reads(),0);
  });
  test(file+' : un essai ancien n’empêche pas une version ultérieure',async()=>{
-  const h=harness();h.storage.set('agai_auto_update_attempt_v1',JSON.stringify({from:'V202612_0059',to:'V202612_0060'}));
+  const h=harness();h.storage.set('agai_auto_update_attempt_v1',JSON.stringify({from:previousVersion,to:currentVersion}));
   await h.open();assert.equal(h.navigation.length,1);
  });
  test(file+' : version identique, version plus ancienne et panne réseau ne déclenchent pas de navigation',async()=>{
-  for(const options of [{remote:'V202612_0060'},{remote:'V202612_0059'},{fetchError:true}]){const h=harness(options);await h.open();stayed(h);}
+  for(const options of [{remote:currentVersion},{remote:previousVersion},{fetchError:true}]){const h=harness(options);await h.open();stayed(h);}
  });
  test(file+' : hors ligne et arrière-plan interdisent une actualisation automatique',async()=>{
   for(const setting of ['offline','hidden']){const h=harness();if(setting==='offline')h.context.navigator.onLine=false;else h.context.document.hidden=true;await h.open();stayed(h);}
@@ -161,12 +166,12 @@ for(const file of ['modules/15-storage-js.js','app.js']){
  });
  test(file+' : pageshow, retour visible et retour réseau utilisent le parcours d’ouverture',async()=>{
   for(const event of ['win:pageshow','doc:visibilitychange','win:online']){
-   const h=harness({remote:'V202612_0060'});await h.settle(h.context.api.start());h.remote('V202612_0061');
+   const h=harness({remote:currentVersion});await h.settle(h.context.api.start());h.remote(nextVersion);
    h.events[event][0]();await h.settle(h.context.api.check(true));assert.equal(h.navigation.length,1);
   }
  });
  test(file+' : une interaction pendant les contrôles met fin à la tentative sans la relancer périodiquement',async()=>{
-  const h=harness({remote:'V202612_0060'});await h.settle(h.context.api.start());h.remote('V202612_0061');
+  const h=harness({remote:currentVersion});await h.settle(h.context.api.start());h.remote(nextVersion);
   h.context.navigator.serviceWorker.getRegistration=async()=>{h.events['doc:input'][0]();return null;};
   await h.open();stayed(h);await h.settle(h.context.api.check());stayed(h);
  });

@@ -603,9 +603,6 @@ function rStatsContent(){
   let html='';
 
   if(stVue==='annuel'){
-    // Top natures
-    const topNats=natures.map(function(n){return {l:n.l,i:n.i,label:n.label||n.l,nb:ivs.filter(function(iv){return iv.n===n.l;}).length};}).filter(function(n){return n.nb>0;}).sort(function(a,b){return b.nb-a.nb;}).slice(0,6);
-    const topHtml=topNats.length?'<div style="display:flex;flex-wrap:wrap;gap:5px;margin-bottom:10px;">'+topNats.map(function(n){return '<span style="background:#FEF0E7;color:#C0392B;border-radius:8px;padding:3px 9px;font-size:11px;">'+n.i+' '+(n.label||n.l)+' <strong>'+n.nb+'</strong></span>';}).join('')+'</div>':'';
     let rows='';
     ST_MOIS.forEach(function(nom,mi){
       const mStr=String(stAnnee)+String(mi+1).padStart(2,'0');
@@ -617,8 +614,7 @@ function rStatsContent(){
         +'<td style="padding:6px 8px;text-align:center;font-size:11px;color:#666;">'+(nb?pct+'%':'')+'</td>'
         +'<td style="padding:6px 10px;min-width:80px;"><div style="background:#f0f0f0;border-radius:4px;height:7px;"><div style="width:'+pct+'%;background:#C0392B;height:100%;border-radius:4px;"></div></div></td></tr>';
     });
-    html=topHtml
-      +'<p style="font-size:11px;color:var(--t2);margin:0 0 8px;">Cliquez sur un mois pour le d\u00e9tail par nature.</p>'
+    html='<p style="font-size:11px;color:var(--t2);margin:0 0 8px;">Cliquez sur un mois pour le d\u00e9tail par nature.</p>'
       +'<div style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;font-size:12px;">'
       +'<thead><tr style="background:#f5f5f5;"><th style="padding:6px 10px;text-align:left;">Mois</th>'
       +'<th style="padding:6px 8px;text-align:center;">Nb</th>'
