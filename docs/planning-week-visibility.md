@@ -2,6 +2,8 @@
 
 Correctif préparé depuis la production V202701_0064, sans modification de données.
 
+La compatibilité des semaines déjà validées avant V65 est corrigée dans V66 : voir [Semaines déjà validées](planning-legacy-validated-weeks.md). Cette exception historique reste bornée au 28 décembre 2026 ; les semaines suivantes conservent la validation conjointe décrite ci-dessous.
+
 ## Règle demandée
 
 Pour une semaine non validée avec ses piquets, un agent voit uniquement ses propres disponibilités. Le planning complet et les piquets en préparation restent masqués. Un responsable d’équipe conserve l’accès aux saisies et à la préparation dans son mode normal. Les pouvoirs administrateur activés conservent leurs accès habituels.

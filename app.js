@@ -13679,7 +13679,17 @@ const ASTR_REPLACEMENT_ENABLED=true;
 // des piquets publie le planning au personnel. Les responsables gardent
 // l'accès aux brouillons dans leur mode habituel.
 function astrWeekIsPublished(wk){
-  return DISPOS_VALIDATED[wk]===true&&PIQUETS_VALIDATED[wk]===true;
+  return astrWeekIsPublishedFromData(wk,DISPOS_VALIDATED,PIQUETS_VALIDATED,PIQUETS);
+}
+function astrWeekIsPublishedFromData(wk,disposValidated,piquetsValidated,piquets){
+  if(!disposValidated||disposValidated[wk]!==true)return false;
+  if(piquetsValidated&&piquetsValidated[wk]===true)return true;
+  // Compatibilité des semaines déjà validées avant la confidentialité V65 :
+  // elles pouvaient ne pas avoir de marqueur séparé pour leurs piquets.
+  // La borne reste fixe : elle ne publie jamais une nouvelle semaine.
+  return /^\d{8}$/.test(wk)&&wk<='20261228'
+    &&!Object.prototype.hasOwnProperty.call(piquetsValidated||{},wk)
+    &&Array.isArray(piquets&&piquets[wk])&&piquets[wk].length>0;
 }
 function canReadAstrWeek(wk){
   return !!CU&&(isRespEquipe()||isAdminModeActive()||astrWeekIsPublished(wk));
@@ -14110,7 +14120,8 @@ function rAstrPlanning(){
     validBadge=`<span style="background:#F3F4F6;color:#6B7280;border-radius:8px;padding:2px 9px;font-size:11px;font-weight:600;margin-left:8px;">&#x1F512; Semaine pass\u00e9e \u2014 lecture seule</span>`;
     if(isSAPlanning)validBadge+=`<button class="btn sm" style="font-size:10px;margin-left:6px;color:#854F0B;" onclick="toggleDispoUnlock('${wk}')">&#x1F513; D\u00e9verrouiller (SA)</button>`;
   } else if(effectivelyValidated){
-    validBadge=`<span style="background:#EAF3DE;color:#3B6D11;border-radius:8px;padding:2px 9px;font-size:11px;font-weight:600;margin-left:8px;">&#x2705; Dispos valid\u00e9es</span>`;
+    const published=astrWeekIsPublished(wk);
+    validBadge=`<span style="background:${published?'#EAF3DE':'#FAEEDA'};color:${published?'#3B6D11':'#854F0B'};border-radius:8px;padding:2px 9px;font-size:11px;font-weight:600;margin-left:8px;">${published?'&#x2705; Semaine validée':'&#x23F3; Disponibilités validées · piquets à valider'}</span>`;
     if(canValid)validBadge+=`<button class="btn sm" style="font-size:10px;margin-left:6px;color:#E24B4A;" onclick="devaliderDispos('${wk}')">Annuler validation</button>`;
   } else if(dlPassed){
     validBadge=`<span style="background:#FAEEDA;color:#854F0B;border-radius:8px;padding:2px 9px;font-size:11px;font-weight:600;margin-left:8px;">&#x23F3; En attente de validation</span>`;
@@ -22427,7 +22438,7 @@ function exportAdminMonthlyExcel(){
 //   1. L'app vérifie périodiquement si une version plus récente est en ligne.
 //   2. À l'ouverture ou au retour au premier plan, recharger seulement au repos.
 //   3. Une saisie, une opération ou une file en attente conserve le bandeau manuel.
-const APP_VERSION='V202701_0065';
+const APP_VERSION='V202701_0066';
 const _VER_CHECK_MS=2*60*1000;      // contrôle toutes les 2 minutes
 let _verNouvelle=null;              // version détectée en ligne
 let _verReloading=false;
@@ -28818,7 +28829,7 @@ async function _rcFetchAllActiveRows(scopeFilter,parallelLogin){
 
 function _rcCanMergeCachedDispo(station,wk,login){
   if(!(station&&station._planningRead&&station._planningRead.restricted===true))return true;
-  return !!(CU&&login===CU.l)||(station.disposValidated[wk]===true&&station.piquetsValidated[wk]===true);
+  return !!(CU&&login===CU.l)||astrWeekIsPublishedFromData(wk,station.disposValidated,station.piquetsValidated,station.piquets);
 }
 
 function _rcRenderViewsAfterPull(deferViewsUntilLogin){
@@ -37363,7 +37374,7 @@ let AGAI_NOTIFICATION_SW=null;
 function agaiNotificationWorker(){
   if(AGAI_NOTIFICATION_SW)return AGAI_NOTIFICATION_SW;
   if(typeof navigator==='undefined'||!('serviceWorker' in navigator))return Promise.resolve(null);
-  AGAI_NOTIFICATION_SW=navigator.serviceWorker.register('agai-push-sw.js?v=V202701_0065',{scope:'/AGAI/'})
+  AGAI_NOTIFICATION_SW=navigator.serviceWorker.register('agai-push-sw.js?v=V202701_0066',{scope:'/AGAI/'})
     .catch(function(){return null;});
   return AGAI_NOTIFICATION_SW;
 }

@@ -12,8 +12,8 @@ function load(c,source,name){
   const next=source.indexOf('\nfunction ',start+1);
   vm.runInContext(source.slice(start,next<0?undefined:next),c);
 }
-function harness(role='agent'){
-  const wk='20270104',elements=new Map(),events=[];
+function harness(role='agent',wk='20270104'){
+  const elements=new Map(),events=[];
   const element=id=>{
     if(!elements.has(id))elements.set(id,{style:{},clientWidth:1000,innerHTML:'',
       classList:{add(){},remove(){}},querySelector(){return null;},querySelectorAll(){return [];}});
@@ -30,7 +30,7 @@ function harness(role='agent'){
     hasRight:()=>role==='admin',isSuperAdmin:()=>role==='admin',isDispoValidated:key=>c.DISPOS_VALIDATED[key]===true,
     astrPlanningWeek:1,astrPiquetWeek:1,astrPlanningNowTimer:null,astrPiquetNowTimer:null,
     astrPlanningFilter:new Set(['all']),TODAY:new Date('2027-01-01T18:00:00+01:00'),
-    N:()=>c.TODAY,weekKey:()=>wk,getMondayOfWeek:()=>new Date(2027,0,4),weekLabel:()=> '4 au 10 janvier 2027',
+    N:()=>c.TODAY,weekKey:()=>wk,getMondayOfWeek:()=>new Date(Number(wk.slice(0,4)),Number(wk.slice(4,6))-1,Number(wk.slice(6,8))),weekLabel:()=>wk==='20261228'?'28 décembre 2026 au 3 janvier 2027':'4 au 10 janvier 2027',
     getDeadlineDate:()=>new Date('2027-01-01T22:00:00+01:00'),
     getDS:date=>date.getFullYear()+String(date.getMonth()+1).padStart(2,'0')+String(date.getDate()).padStart(2,'0'),
     planningEquipeGroups:()=>[{eq,tone:'forte'}],getEquipeOfUser:()=>eq,getEquipeById:()=>eq,
@@ -45,7 +45,7 @@ function harness(role='agent'){
     document:{getElementById:element,querySelectorAll:()=>[]},window:{matchMedia:()=>({matches:false})},
     setTimeout:()=>1,clearTimeout(){},saveData:()=>events.push('save'),showToast:()=>events.push('toast')
   });
-  for(const name of ['astrWeekIsPublished','canReadAstrWeek','canReadAstrDispo','visiblePiquetsForWeek','rAstrPlanning','rAstrPiquets','renderDispoAgentBlock','exportPiquets','getPiquetActif'])load(c,planning,name);
+  for(const name of ['astrWeekIsPublishedFromData','astrWeekIsPublished','canReadAstrWeek','canReadAstrDispo','visiblePiquetsForWeek','rAstrPlanning','rAstrPiquets','renderDispoAgentBlock','exportPiquets','getPiquetActif'])load(c,planning,name);
   load(c,sync,'_rcCanMergeCachedDispo');
   return {c,wk,element,events};
 }
@@ -125,4 +125,46 @@ test('la validation existante publie la semaine et ses piquets sans changer les 
   assert.equal(h.c.DISPOS_VALIDATED[h.wk],true);assert.equal(h.c.PIQUETS_VALIDATED[h.wk],true);
   assert.equal(JSON.stringify(h.c.PIQUETS),before);
   h.c.isRespEquipe=()=>false;assert.equal(h.c.canReadAstrWeek(h.wk),true);
+});
+test('régression V65 : semaine du 28 décembre déjà validée sans ancien marqueur de piquets',()=>{
+  const h=harness('agent','20261228');h.c.DISPOS_VALIDATED[h.wk]=true;h.c.astrPlanningWeek=0;
+  const before=JSON.stringify([h.c.DISPOS,h.c.PIQUETS,h.c.DISPOS_VALIDATED,h.c.PIQUETS_VALIDATED]);
+  h.c.rAstrPlanning();const html=h.element('astr-planning-grid').innerHTML;
+  assert.match(html,/Alice Moi/);assert.match(html,/Bob Autre/);assert.match(html,/Semaine validée/);
+  assert.match(html,/Lundi 28 décembre 2026/);
+  assert.doesNotMatch(html,/seules vos disponibilités|planning complet sera visible/);
+  assert.equal(h.c.visiblePiquetsForWeek(h.wk).length,1);
+  assert.equal(h.c.canReadAstrDispo(h.wk,'alice'),true);
+  assert.equal(JSON.stringify([h.c.DISPOS,h.c.PIQUETS,h.c.DISPOS_VALIDATED,h.c.PIQUETS_VALIDATED]),before);
+  assert.deepEqual(h.events,[]);
+});
+for(const flag of [false,null])test('une invalidation explicite ne devient pas une validation historique : '+flag,()=>{
+  const h=harness('agent','20261228');h.c.DISPOS_VALIDATED[h.wk]=true;h.c.PIQUETS_VALIDATED[h.wk]=flag;
+  assert.equal(h.c.astrWeekIsPublished(h.wk),false);h.c.rAstrPlanning();
+  assert.doesNotMatch(h.element('astr-planning-grid').innerHTML,/Bob Autre/);
+});
+for(const piquets of [[],{},null])test('aucune publication historique sans feuille de piquets : '+JSON.stringify(piquets),()=>{
+  const h=harness('agent','20261228');h.c.DISPOS_VALIDATED[h.wk]=true;h.c.PIQUETS[h.wk]=piquets;
+  assert.equal(h.c.astrWeekIsPublished(h.wk),false);
+});
+test('une ancienne semaine sans validation des disponibilités reste privée',()=>{
+  const h=harness('agent','20261221');assert.equal(h.c.astrWeekIsPublished(h.wk),false);
+  h.c.DISPOS_VALIDATED[h.wk]=true;assert.equal(h.c.astrWeekIsPublished(h.wk),true);
+  delete h.c.DISPOS_VALIDATED[h.wk];assert.equal(h.c.astrWeekIsPublished(h.wk),false);
+});
+test('le 4 janvier ne devient jamais historique à la date courante',()=>{
+  const h=harness();h.c.DISPOS_VALIDATED[h.wk]=true;h.c.TODAY=new Date('2027-02-01T10:00:00+01:00');
+  h.c.astrPlanningWeek=-4;h.c.rAstrPlanning();assert.equal(h.c.astrWeekIsPublished(h.wk),false);
+  assert.doesNotMatch(h.element('astr-planning-grid').innerHTML,/Bob Autre/);
+});
+test('le badge distingue la validation des disponibilités de la publication de la semaine',()=>{
+  const h=harness();h.c.DISPOS_VALIDATED[h.wk]=true;h.c.rAstrPlanning();
+  const html=h.element('astr-planning-grid').innerHTML;
+  assert.match(html,/Disponibilités validées · piquets à valider/);assert.doesNotMatch(html,/Semaine validée/);
+});
+test('la fusion des copies locales suit aussi la compatibilité des semaines validées',()=>{
+  const h=harness('agent','20261228'),station={_planningRead:{restricted:true},disposValidated:{[h.wk]:true},piquetsValidated:{},piquets:h.c.PIQUETS};
+  assert.equal(h.c._rcCanMergeCachedDispo(station,h.wk,'bob'),true);
+  station.piquetsValidated[h.wk]=false;assert.equal(h.c._rcCanMergeCachedDispo(station,h.wk,'bob'),false);
+  assert.equal(h.c._rcCanMergeCachedDispo(station,h.wk,'alice'),true);
 });

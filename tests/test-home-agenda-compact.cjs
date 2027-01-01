@@ -50,9 +50,13 @@ function summaries(html){
   return [...html.matchAll(/<div class="acc-agenda-summary">([^<]*)<\/div>/g)].map(match=>match[1]);
 }
 test('avant validation les deux bandeaux d’accueil ne révèlent aucun piquet en préparation',()=>{
-  const html=render('2026-11-09T13:00:00','VTU-01',{PIQUETS_VALIDATED:{}});
+  const html=render('2026-11-09T13:00:00','VTU-01',{PIQUETS_VALIDATED:{20261109:false}});
   assert.doesNotMatch(html,/VTU — 1er départ|Chef d|12:00–18:00/);
   assert.match(html,/Aucun piquet/);
+});
+test('une semaine historiquement validée garde ses piquets sur l’accueil sans marqueur séparé',()=>{
+  const html=render('2026-11-09T13:00:00','VTU-01',{PIQUETS_VALIDATED:{}});
+  assert.match(html,/VTU — 1er départ/);
 });
 
 test('l’astreinte téléphonique affiche le titulaire et les deux bornes',()=>{

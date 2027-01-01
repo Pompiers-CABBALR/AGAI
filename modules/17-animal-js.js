@@ -4147,7 +4147,7 @@ async function _rcFetchAllActiveRows(scopeFilter,parallelLogin){
 
 function _rcCanMergeCachedDispo(station,wk,login){
   if(!(station&&station._planningRead&&station._planningRead.restricted===true))return true;
-  return !!(CU&&login===CU.l)||(station.disposValidated[wk]===true&&station.piquetsValidated[wk]===true);
+  return !!(CU&&login===CU.l)||astrWeekIsPublishedFromData(wk,station.disposValidated,station.piquetsValidated,station.piquets);
 }
 
 function _rcRenderViewsAfterPull(deferViewsUntilLogin){
