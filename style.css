@@ -1499,3 +1499,9 @@ button.annual-duty-row:hover,button.annual-duty-row:focus-visible{background:#ef
 @media(max-width:1699px){.annual-duty-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-width:899px){.annual-duty-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:599px){.annual-duty-grid{grid-template-columns:minmax(0,1fr)}.annual-duty-month h3{font-size:17px}.annual-duty-row{min-height:32px}.annual-duty-date,.annual-duty-team{font-size:13px}}
+
+.agai-notification-group{margin-top:10px;border:1px solid #e2e8f0;border-radius:9px;overflow:hidden}
+.agai-notification-group-toggle{width:100%;display:flex;align-items:center;gap:8px;flex-wrap:wrap;text-align:left;background:#f8fafc;color:#1e293b;border:0;padding:12px;cursor:pointer;font:inherit;font-size:13px;font-weight:700}
+.agai-notification-group-toggle:focus-visible{outline:2px solid #2563eb;outline-offset:-3px}
+.agai-notification-group-count{font-size:11px;font-weight:500;margin-left:auto;color:#475569}
+.agai-notification-group>div{padding:0 10px 10px}
