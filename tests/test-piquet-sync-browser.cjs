@@ -47,12 +47,18 @@ test('navigateur mobile isolé : conflit de piquets compréhensible et choix sau
    const profile=fs.mkdtempSync(path.join(os.tmpdir(),'agai-piquet-browser-'));let child,timer;
    try{
     const result=new Promise((resolve,reject)=>{active={resolve,reject};timer=setTimeout(()=>reject(Error('Délai navigateur dépassé')),18000);});
-    child=spawn(browser,['--headless=new','--disable-gpu','--no-first-run','--no-default-browser-check','--disable-background-networking','--disable-extensions','--no-sandbox','--user-data-dir='+profile,'--window-size='+size,'http://127.0.0.1:'+server.address().port],{windowsHide:true,stdio:'ignore'});
+    child=spawn(browser,['--headless=new','--disable-gpu','--no-first-run','--no-default-browser-check','--disable-background-networking','--disable-extensions','--no-sandbox','--user-data-dir='+profile,'--window-size='+size,'http://127.0.0.1:'+server.address().port],{windowsHide:true,detached:process.platform!=='win32',stdio:'ignore'});
     child.on('error',active.reject);const checked=await result;assert.equal(checked.ok,true,checked.error);results.push(checked);
    }finally{
-    clearTimeout(timer);if(child&&child.exitCode===null){const closed=new Promise(resolve=>child.once('close',resolve));child.kill();await closed;}
+    clearTimeout(timer);if(child&&child.exitCode===null){
+     const closed=new Promise(resolve=>child.once('close',resolve));
+     // Linux : arrêter uniquement le groupe isolé créé ci-dessus, afin que
+     // les sous-processus de Chrome ne recréent pas le profil après sa suppression.
+     if(process.platform!=='win32'&&Number.isInteger(child.pid)&&child.pid>0){try{process.kill(-child.pid,'SIGTERM');}catch(error){if(error.code!=='ESRCH')throw error;}}
+     else child.kill();await closed;
+    }
     const actual=fs.realpathSync(profile),parent=fs.realpathSync(os.tmpdir());assert.ok(actual.startsWith(parent+path.sep)&&path.basename(actual).startsWith('agai-piquet-browser-'));
-    fs.rmSync(actual,{recursive:true,force:true,maxRetries:10,retryDelay:100});
+    await fs.promises.rm(actual,{recursive:true,force:true,maxRetries:20,retryDelay:100});
    }
   }
  }finally{await new Promise(resolve=>server.close(resolve));}
