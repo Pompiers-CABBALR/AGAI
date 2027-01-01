@@ -293,7 +293,7 @@ function operationalHealthReport(){
   Object.values(personnelUse).filter(function(list){return list.length>1;}).forEach(function(list){list.forEach(function(item){add('error',item.station,item.iv,'Agent '+item.value+' engagé simultanément sur plusieurs interventions.');});});
   const pendingIds=typeof _rcPendingDirty!=='undefined'?Array.from(_rcPendingDirty):[];
   const pending=pendingIds.length,now=Date.now();
-  const deferredDetails=pendingIds.filter(function(id){return typeof _rcDeferredDirty!=='undefined'&&Number(_rcDeferredDirty[id]&&_rcDeferredDirty[id].until||0)>now;}).map(function(id){return {id:id,until:Number(_rcDeferredDirty[id].until||0),reason:String(_rcDeferredDirty[id].reason||'')};});
+  const deferredDetails=pendingIds.filter(function(id){return typeof _rcDeferredDirty!=='undefined'&&(Number(_rcDeferredDirty[id]&&_rcDeferredDirty[id].until||0)>now||typeof _rcConfigRecoveryHeld==='function'&&_rcConfigRecoveryHeld(id));}).map(function(id){return {id:id,until:Number(_rcDeferredDirty[id].until||0),reason:String(_rcDeferredDirty[id].reason||'')};});
   const pendingDetails=pendingIds.map(function(id){return {id:id,since:typeof _rcPendingSince!=='undefined'?Number(_rcPendingSince[id]||0):0,deferred:deferredDetails.some(function(item){return item.id===id;}),reason:typeof _rcDeferredDirty!=='undefined'&&_rcDeferredDirty[id]?String(_rcDeferredDirty[id].reason||''):''};}).sort(function(a,b){return (a.since||now)-(b.since||now);});
   const oldestPendingAt=pendingDetails.length?Number(pendingDetails[0].since||0):0;
   const online=(LOGIN_HISTORY||[]).filter(isLoginHistorySessionActive);

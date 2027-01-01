@@ -3255,7 +3255,7 @@ function operationalHealthReport(){
   Object.values(personnelUse).filter(function(list){return list.length>1;}).forEach(function(list){list.forEach(function(item){add('error',item.station,item.iv,'Agent '+item.value+' engagé simultanément sur plusieurs interventions.');});});
   const pendingIds=typeof _rcPendingDirty!=='undefined'?Array.from(_rcPendingDirty):[];
   const pending=pendingIds.length,now=Date.now();
-  const deferredDetails=pendingIds.filter(function(id){return typeof _rcDeferredDirty!=='undefined'&&Number(_rcDeferredDirty[id]&&_rcDeferredDirty[id].until||0)>now;}).map(function(id){return {id:id,until:Number(_rcDeferredDirty[id].until||0),reason:String(_rcDeferredDirty[id].reason||'')};});
+  const deferredDetails=pendingIds.filter(function(id){return typeof _rcDeferredDirty!=='undefined'&&(Number(_rcDeferredDirty[id]&&_rcDeferredDirty[id].until||0)>now||typeof _rcConfigRecoveryHeld==='function'&&_rcConfigRecoveryHeld(id));}).map(function(id){return {id:id,until:Number(_rcDeferredDirty[id].until||0),reason:String(_rcDeferredDirty[id].reason||'')};});
   const pendingDetails=pendingIds.map(function(id){return {id:id,since:typeof _rcPendingSince!=='undefined'?Number(_rcPendingSince[id]||0):0,deferred:deferredDetails.some(function(item){return item.id===id;}),reason:typeof _rcDeferredDirty!=='undefined'&&_rcDeferredDirty[id]?String(_rcDeferredDirty[id].reason||''):''};}).sort(function(a,b){return (a.since||now)-(b.since||now);});
   const oldestPendingAt=pendingDetails.length?Number(pendingDetails[0].since||0):0;
   const online=(LOGIN_HISTORY||[]).filter(isLoginHistorySessionActive);
@@ -22438,7 +22438,7 @@ function exportAdminMonthlyExcel(){
 //   1. L'app vérifie périodiquement si une version plus récente est en ligne.
 //   2. À l'ouverture ou au retour au premier plan, recharger seulement au repos.
 //   3. Une saisie, une opération ou une file en attente conserve le bandeau manuel.
-const APP_VERSION='V202701_0066';
+const APP_VERSION='V202701_0067';
 const _VER_CHECK_MS=2*60*1000;      // contrôle toutes les 2 minutes
 let _verNouvelle=null;              // version détectée en ligne
 let _verReloading=false;
@@ -26802,12 +26802,17 @@ function _rcOpenOutboxDb(){
 async function _rcOutboxPutRows(rows){
   const safeRows=_rcUniqueRowsById((rows||[]).filter(function(row){return row&&row.id;}));
   if(!safeRows.length)return true;
+  // Capturer avant tout await : une nouvelle saisie ne peut mélanger sa base
+  // avec le contenu d'un instantané plus ancien. Les métadonnées restent locales.
+  const queuedAt=Date.now();
+  const entries=safeRows.map(function(row){return JSON.parse(JSON.stringify({id:row.id,
+    row:_rcTransportRow(row),queuedAt:queuedAt,
+    piquetPending:typeof _rcTeamPiquetSnapshot==='function'?_rcTeamPiquetSnapshot(row):null}));});
   const db=await _rcOpenOutboxDb();if(!db)return false;
   return new Promise(function(resolve){
     let tx,store;
     try{tx=db.transaction(RC_OUTBOX_STORE,'readwrite');store=tx.objectStore(RC_OUTBOX_STORE);}catch(error){_rcResetOutboxDb(db);resolve(false);return;}
-    const queuedAt=Date.now();
-    safeRows.forEach(function(row){store.put({id:row.id,row:_rcTransportRow(row),queuedAt:queuedAt});});
+    entries.forEach(function(entry){store.put(entry);});
     tx.oncomplete=function(){resolve(true);};
     tx.onerror=function(){console.warn('[AGAI][RC] Écriture file durable impossible :',tx.error);resolve(false);};
     tx.onabort=function(){resolve(false);};
@@ -26818,7 +26823,10 @@ async function _rcOutboxGetRows(){
   return new Promise(function(resolve){
     let tx,request;
     try{tx=db.transaction(RC_OUTBOX_STORE,'readonly');request=tx.objectStore(RC_OUTBOX_STORE).getAll();}catch(error){_rcResetOutboxDb(db);resolve([]);return;}
-    request.onsuccess=function(){resolve((request.result||[]).map(function(entry){return entry&&entry.row;}).filter(Boolean));};
+    request.onsuccess=function(){
+      (request.result||[]).forEach(function(entry){if(typeof _rcTeamPiquetRestore==='function')_rcTeamPiquetRestore(entry);});
+      resolve((request.result||[]).map(function(entry){return entry&&entry.row;}).filter(Boolean));
+    };
     request.onerror=function(){console.warn('[AGAI][RC] Lecture file durable impossible :',request.error);resolve([]);};
   });
 }
@@ -26851,22 +26859,37 @@ async function _rcReconcileOutboxWithRemote(remoteRows,durableRows){
   const remoteById={};
   (remoteRows||[]).forEach(function(row){if(row&&row.id)remoteById[row.id]=row;});
   const acknowledged=[];
+  const memoryRows=typeof _buildDataObject==='function'&&typeof _rcSplitAll==='function'
+    &&(typeof _agaiLastDataSnapshot==='undefined'||_agaiLastDataSnapshot!==null)?_rcSplitAll(_buildDataObject()):[];
   (durableRows||[]).forEach(function(row){
     if(!row||!row.id)return;
     const remote=remoteById[row.id];
+    // Un ancien refus dû au mode admin peut reprendre automatiquement si sa
+    // base ciblée est connue. Le RPC vérifiera encore la semaine sous verrou.
+    if(remote&&row.type==='config'&&typeof _rcTeamPiquetPlan==='function'&&_rcTeamPiquetPlan(row)
+      &&typeof _rcUseTeamPiquetRpc==='function'&&_rcUseTeamPiquetRpc(row)
+      &&/AGAI_WRITE_FORBIDDEN|AGAI_PIQUET_STALE_REPLACEMENT/.test(String(_rcDeferredDirty[row.id]?.reason||''))){
+      _rcClearDeferred([row.id],true);
+    }
     if(row.type==='config'&&remote&&remote.type==='config'&&remote.caserne===row.caserne
       &&!remote.deleted&&!row.deleted
       &&String((row.data&&row.data.piquets&&row.data.piquets._replacementRevision)??'0')
         !==String((remote.data&&remote.data.piquets&&remote.data.piquets._replacementRevision)??'0')
-      &&_rcPendingIdInScope(row.id)){
+      &&_rcPendingIdInScope(row.id)
+      &&!(typeof _rcTeamPiquetPlan==='function'&&_rcTeamPiquetPlan(row)&&_rcUseTeamPiquetRpc(row))){
       _rcDeferFailedRow({row:row,status:400,detail:'AGAI_PIQUET_STALE_REPLACEMENT'});
     }
     if(row.deleted){
       if(remote&&remote.deleted&&remote.caserne===row.caserne&&remote.type===row.type)acknowledged.push(row.id);
       return;
     }
+    const memory=memoryRows.find(function(item){return item.id===row.id;});
+    if(memory&&_rcSyncSignature(memory)!==_rcSyncSignature(row))return;
     if(remote&&!remote.deleted&&_rcSyncSignature(remote)===_rcSyncSignature(row)){
       acknowledged.push(row.id);_rcRememberCallReceipt(row);
+      if(row.type==='config'&&typeof _rcTeamPiquetPending!=='undefined'){
+        delete _rcTeamPiquetPending[_rcTeamPiquetPendingKey(row.caserne)];_rcTeamPiquetPersist(_rcTeamPiquetPendingKey(row.caserne));
+      }
     }
   });
   if(acknowledged.length){
@@ -27075,7 +27098,8 @@ async function _rcProtectStationConfigRows(rows){
       return;
     }
     const revision=function(data){return String((data&&data.piquets&&data.piquets._replacementRevision)??'0');};
-    if(revision(row.data)!==revision(remote.data)){
+    if(revision(row.data)!==revision(remote.data)
+      &&!(typeof _rcTeamPiquetPlan==='function'&&_rcTeamPiquetPlan(row)&&_rcUseTeamPiquetRpc(row))){
       blocked.add(row.id);
       _rcDeferFailedRow({row:row,status:400,detail:'AGAI_PIQUET_STALE_REPLACEMENT'});
     }
@@ -27118,9 +27142,9 @@ function _rcClearDeferred(ids,confirmed){
 }
 function _rcDeferFailedRow(failure){
   const row=failure&&failure.row;if(!row||!row.id)return false;
-  const serverRefused=Number(failure.status||0)===400
+  const serverRefused=(Number(failure.status||0)===400||Number(failure.status||0)===409)
     &&row.type!=='iv'&&row.type!=='pilp'
-    &&/AGAI_WRITE_FORBIDDEN|AGAI_PIQUET_STALE_REPLACEMENT/.test(String(failure.detail||''));
+    &&/AGAI_WRITE_FORBIDDEN|AGAI_PIQUET_STALE_REPLACEMENT|AGAI_PIQUET_REVISION_CONFLICT|AGAI_PIQUET_ALREADY_VALIDATED|AGAI_PIQUET_ACCESS_DENIED|AGAI_PIQUET_LOCAL_CHANGE_REQUIRES_REVIEW/.test(String(failure.detail||''));
   _rcDeferredDirty[row.id]={
     until:serverRefused&&row.type==='config'?0:Date.now()+(serverRefused?24*60*60*1000:5*60*1000),
     kind:serverRefused?(row.type==='config'?'config-conflict':'server-refused'):'temporary',
@@ -27142,7 +27166,8 @@ function _rcPersistPendingDirty(){
 }
 function _rcCanWriteStationConfig(){
   if(!PERSONNEL_ONLINE_GATE)return true;
-  return !!(CU&&(CU.appRole==='superadmin'||CU.appRole==='administrateur_caserne'));
+  return !!(CU&&(CU.appRole==='superadmin'||CU.appRole==='administrateur_caserne')
+    &&typeof isAdminModeActive==='function'&&isAdminModeActive());
 }
 function _rcCanWriteFullStationConfig(){
   return _rcCanWriteStationConfig();
@@ -27158,7 +27183,10 @@ const _rcTeamPiquetPending=(function(){
   }catch(error){return {};}
 })();
 function _rcTeamPiquetPendingKey(caserne){return String(caserne||'')+'__'+String(CU&&CU.l||'');}
-function _rcTeamPiquetPersist(){
+let _rcTeamPiquetRevision=Object.values(_rcTeamPiquetPending).reduce(function(max,pending){return Math.max(max,Number(pending&&pending.version)||0);},0);
+function _rcTeamPiquetPersist(key){
+  _rcTeamPiquetRevision=Math.max(Date.now(),_rcTeamPiquetRevision+1);
+  if(key&&_rcTeamPiquetPending[key])_rcTeamPiquetPending[key].version=_rcTeamPiquetRevision;
   try{localStorage.setItem(RC_TEAM_PIQUET_PENDING_KEY,JSON.stringify(_rcTeamPiquetPending));}catch(error){}
 }
 function _rcTeamPiquetOtherSignature(data){
@@ -27176,12 +27204,52 @@ function _rcTrackTeamLeadPiquetEdits(before,after,caserne){
   const pendingKey=_rcTeamPiquetPendingKey(caserne);
   let pending=_rcTeamPiquetPending[pendingKey];
   weeks.forEach(function(week){
-    if(JSON.stringify(_rcCanonicalSyncValue(prior[week]))
-       ===JSON.stringify(_rcCanonicalSyncValue(next[week])))return;
+    if(_rcPiquetWeekSignature(prior[week])===_rcPiquetWeekSignature(next[week]))return;
     if(!pending)pending=_rcTeamPiquetPending[pendingKey]={weeks:{},otherBaseline:_rcTeamPiquetOtherSignature(before)};
-    if(!pending.weeks[week])pending.weeks[week]={expected:prior[week]===undefined?null:prior[week]};
+    if(!pending.weeks[week])pending.weeks[week]={expected:prior[week]===undefined?null:JSON.parse(JSON.stringify(prior[week]))};
   });
-  if(pending)_rcTeamPiquetPersist();
+  if(pending)_rcTeamPiquetPersist(pendingKey);
+}
+// L'ordre des créneaux n'est pas une donnée métier. L'ordre des membres et
+// toutes les autres listes restent significatifs et ne sont jamais triés.
+function _rcPiquetWeekSignature(value){
+  if(value===undefined||value===null)return 'null';
+  const canonical=_rcCanonicalSyncValue(value);
+  return JSON.stringify(Array.isArray(canonical)?canonical.map(function(p){return JSON.stringify(p);}).sort():canonical);
+}
+function _rcTeamPiquetPlan(row){
+  const pending=row&&_rcTeamPiquetPending[_rcTeamPiquetPendingKey(row.caserne)];
+  return pending&&pending.weeks&&Object.keys(pending.weeks).length
+    &&_rcTeamPiquetOtherSignature(row.data)===pending.otherBaseline?pending:null;
+}
+function _rcUseTeamPiquetRpc(row){
+  if(!PERSONNEL_ONLINE_GATE||!row||row.type!=='config')return false;
+  if(!_rcCanWriteFullStationConfig())return true;
+  const pending=_rcTeamPiquetPlan(row);
+  return !!(_rcCanWriteTeamPiquetConfig()&&pending&&Object.keys(pending.weeks).every(function(week){
+    return !(row.data.piquetsValidated&&row.data.piquetsValidated[week]===true);
+  }));
+}
+function _rcTeamPiquetSnapshot(row){
+  if(!row||row.type!=='config')return null;
+  const key=_rcTeamPiquetPendingKey(row.caserne),pending=_rcTeamPiquetPending[key];
+  return JSON.parse(JSON.stringify({key:key,pending:pending||null,revision:pending?pending.version:_rcTeamPiquetRevision}));
+}
+function _rcTeamPiquetRestore(entry){
+  const row=entry&&entry.row,saved=entry&&entry.piquetPending;
+  if(!row||row.type!=='config'||!saved||saved.key!==_rcTeamPiquetPendingKey(row.caserne)
+    ||saved.pending&&!saved.pending.weeks)return;
+  const current=_rcTeamPiquetPending[saved.key],revision=Number(saved.revision||saved.pending&&saved.pending.version)||0;
+  if(current&&revision<=(Number(current.version)||0))return;
+  if(saved.pending)_rcTeamPiquetPending[saved.key]=JSON.parse(JSON.stringify(saved.pending));
+  else delete _rcTeamPiquetPending[saved.key];
+  _rcTeamPiquetRevision=Math.max(_rcTeamPiquetRevision,revision);
+}
+async function _rcTeamPiquetSaveAttempt(row){
+  // Ne jamais remplacer une édition arrivée pendant l'envoi par son ancien
+  // instantané. Le contenu courant et sa base sont conservés ensemble en IDB.
+  const fresh=_rcSplitAll(_buildDataObject()).find(function(item){return item.id===row.id;});
+  return !!(fresh&&await _rcOutboxPutRows([fresh]));
 }
 function _rcRowWritableHere(row){
   if(!row)return false;
@@ -27348,7 +27416,15 @@ function _rcCanonicalSyncValue(value){
 }
 function _rcSyncSignature(row){
   const transport=_rcTransportRow(row);
-  return JSON.stringify(_rcCanonicalSyncValue({data:transport&&transport.data,deleted:!!(transport&&transport.deleted)}));
+  let data=transport&&transport.data;
+  if(transport&&transport.type==='config'&&data&&data.piquets){
+    data=Object.assign({},data,{piquets:Object.assign({},data.piquets)});
+    Object.keys(data.piquets).filter(function(week){return /^\d{8}$/.test(week)&&Array.isArray(data.piquets[week]);})
+      .forEach(function(week){data.piquets[week]=data.piquets[week].slice().sort(function(a,b){
+        const x=JSON.stringify(_rcCanonicalSyncValue(a)),y=JSON.stringify(_rcCanonicalSyncValue(b));return x<y?-1:x>y?1:0;
+      });});
+  }
+  return JSON.stringify(_rcCanonicalSyncValue({data:data,deleted:!!(transport&&transport.deleted)}));
 }
 function _rcSentSignatureAfterProtectedPush(row,sourceSignatures){
   // L'accusé de réception concerne la version locale envoyée, pas les champs
@@ -27371,8 +27447,11 @@ function _rcTrackChangedRecords(previousData,nextData){
   _rcSplitAll(nextData).filter(_rcRowWritableHere).forEach(function(row){
     const serialized=_rcSyncSignature(row);
     if(previousMap[row.id]!==serialized){
-      if(row.type==='config'&&!_rcCanWriteFullStationConfig()){
+      if(row.type==='config'&&(_rcCanWriteTeamPiquetConfig()||!_rcCanWriteFullStationConfig())){
         const before=previousRows.find(function(entry){return entry.id===row.id;});
+        // Une ancienne trace localStorage peut survivre à un quota après un
+        // acquittement. Une ligne propre repart toujours de sa base courante.
+        if(!_rcPendingDirty.has(row.id))delete _rcTeamPiquetPending[_rcTeamPiquetPendingKey(row.caserne)];
         _rcTrackTeamLeadPiquetEdits(before&&before.data,row.data,row.caserne);
       }
       _rcPendingDirty.add(row.id);changedRows.push(row);changed=true;
@@ -28450,46 +28529,68 @@ async function _rcSendRowsWithIsolation(rows,currentUser){
   const succeeded=[],failures=[];
   async function sendTeamLeadConfig(row){
     const pendingKey=_rcTeamPiquetPendingKey(row.caserne);
-    const pending=_rcTeamPiquetPending[pendingKey];
-    if(!pending||!pending.weeks||!Object.keys(pending.weeks).length
-      ||_rcTeamPiquetOtherSignature(row.data)!==pending.otherBaseline){
-      failures.push({row:row,status:409,detail:'AGAI_PIQUET_LOCAL_CHANGE_REQUIRES_REVIEW'});
-      return;
+    const pending=_rcTeamPiquetPlan(row);
+    const sameOwner=function(){return _rcTeamPiquetPendingKey(row.caserne)===pendingKey
+      &&CU&&CU.l===currentUser;};
+    if(!pending||!sameOwner()){
+      failures.push({row:row,status:409,detail:'AGAI_PIQUET_LOCAL_CHANGE_REQUIRES_REVIEW'});return;
     }
+    let remote;
+    try{
+      remote=(await _rcFetchRemoteRowsForPending([row])).find(function(item){return item.id===row.id;});
+      _rcConfigRecoveryValidateRemote(remote,row.id,row.caserne);
+    }catch(error){failures.push({row:row,status:0,detail:'Lecture de contrôle indisponible ; piquets conservés'});return;}
     for(const week of Object.keys(pending.weeks).sort()){
+      const state=pending.weeks[week];
       const next=row.data&&row.data.piquets&&row.data.piquets[week];
-      if(!Array.isArray(next)){
-        failures.push({row:row,status:409,detail:'AGAI_PIQUET_INVALID_WEEK'});
-        return;
+      if(!sameOwner()||!Array.isArray(next)){
+        failures.push({row:row,status:409,detail:'AGAI_PIQUET_LOCAL_CHANGE_REQUIRES_REVIEW'});return;
       }
-      let response;
-      try{
-        response=await _agaiFetchWithTimeout(RC_TEAM_PIQUET_RPC,{
-          method:'POST',headers:_sbHeaders,
-          body:JSON.stringify({p_week:week,p_expected:pending.weeks[week].expected,p_next:next})
-        },45000);
-      }catch(error){
-        failures.push({row:row,status:0,detail:String(error&&error.message||error||'Réseau indisponible')});
-        return;
+      const server=remote.data.piquets[week]===undefined?null:remote.data.piquets[week];
+      const received=_rcPiquetWeekSignature(server)===_rcPiquetWeekSignature(next);
+      if(!received){
+        // Une réponse perdue après COMMIT ne doit pas devenir un faux conflit
+        // si l'utilisateur a poursuivi sa saisie. Seule notre tentative durable
+        // ou notre base initiale permet cette reprise automatique.
+        if(_rcPiquetWeekSignature(server)!==_rcPiquetWeekSignature(state.expected)
+          &&(!Object.prototype.hasOwnProperty.call(state,'attempt')
+            ||_rcPiquetWeekSignature(server)!==_rcPiquetWeekSignature(state.attempt))){
+          failures.push({row:row,status:409,detail:'AGAI_PIQUET_REVISION_CONFLICT'});return;
+        }
+        if(remote.data.piquetsValidated&&remote.data.piquetsValidated[week]===true){
+          failures.push({row:row,status:409,detail:'AGAI_PIQUET_ALREADY_VALIDATED'});return;
+        }
+        state.expected=JSON.parse(JSON.stringify(server));
+        state.attempt=JSON.parse(JSON.stringify(next));_rcTeamPiquetPersist(pendingKey);
+        if(!await _rcTeamPiquetSaveAttempt(row)||!sameOwner()){
+          failures.push({row:row,status:0,detail:'Sauvegarde locale non confirmée ; garder AGAI ouverte'});return;
+        }
+        let response;
+        try{
+          response=await _agaiFetchWithTimeout(RC_TEAM_PIQUET_RPC,{
+            method:'POST',headers:_sbHeaders,
+            body:JSON.stringify({p_week:week,p_expected:state.expected,p_next:next})
+          },45000);
+        }catch(error){failures.push({row:row,status:0,detail:'Réseau indisponible ; piquets sauvegardés sur cet appareil'});return;}
+        if(!response.ok){
+          let detail='';try{detail=String(await response.text()||'').replace(/\s+/g,' ').slice(0,300);}catch(error){}
+          failures.push({row:row,status:response.status||0,detail:detail||'AGAI_PIQUET_SAVE_FAILED'});return;
+        }
       }
-      if(!response.ok){
-        let detail='';
-        try{detail=String(await response.text()||'').replace(/\s+/g,' ').slice(0,300);}catch(error){}
-        failures.push({row:row,status:response.status||0,detail:detail||'AGAI_PIQUET_SAVE_FAILED'});
-        return;
+      if(!sameOwner()){
+        failures.push({row:row,status:409,detail:'AGAI_PIQUET_LOCAL_CHANGE_REQUIRES_REVIEW'});return;
       }
       const now=CASERNE_DATA[row.caserne]&&CASERNE_DATA[row.caserne].piquets
         &&CASERNE_DATA[row.caserne].piquets[week];
-      if(JSON.stringify(_rcCanonicalSyncValue(now))===JSON.stringify(_rcCanonicalSyncValue(next))){
-        delete pending.weeks[week];
-      }else{
-        pending.weeks[week].expected=next;
-      }
+      if(_rcPiquetWeekSignature(now)===_rcPiquetWeekSignature(next))delete pending.weeks[week];
+      else {state.expected=JSON.parse(JSON.stringify(next));delete state.attempt;}
       if(!Object.keys(pending.weeks).length)delete _rcTeamPiquetPending[pendingKey];
-      _rcTeamPiquetPersist();
+      _rcTeamPiquetPersist(pendingKey);
+      if(!await _rcTeamPiquetSaveAttempt(row)){
+        failures.push({row:row,status:0,detail:'Envoi reçu ; confirmation locale à reprendre'});return;
+      }
     }
-    succeeded.push(row);
-    _rcRequestRealtimePull(150);
+    succeeded.push(row);_rcRequestRealtimePull(150);
   }
   async function send(group){
     if(!group.length)return;
@@ -28560,8 +28661,7 @@ async function _rcSendRowsWithIsolation(rows,currentUser){
   const atomicRows=sendable.filter(function(row){return row&&row._atomicEligible&&(row.type==='iv'||row.type==='pilp');});
   const standardRows=sendable.filter(function(row){return !atomicRows.includes(row);});
   const teamPiquetRows=standardRows.filter(function(row){
-    return row&&row.type==='config'&&PERSONNEL_ONLINE_GATE
-      &&!_rcCanWriteFullStationConfig();
+    return _rcUseTeamPiquetRpc(row);
   });
   teamPiquetRows.forEach(function(row){standardRows.splice(standardRows.indexOf(row),1);});
   // Ne jamais contourner le RPC opérationnel après la bascule Auth.
@@ -28583,7 +28683,7 @@ async function _rcSendRowsWithIsolation(rows,currentUser){
     else if(result.fallback&&!PERSONNEL_ONLINE_GATE&&!(row.data&&row.data._numberingScheme==='dual-v1'))await send([row]);
     else failures.push({row:row,status:result.status||0,detail:result.detail||''});
   }
-  for(const row of teamPiquetRows)await sendTeamLeadConfig(row);
+  for(const row of teamPiquetRows)await sendTeamLeadConfig(JSON.parse(JSON.stringify(row)));
   for(let index=0;index<standardRows.length;index+=10)await send(standardRows.slice(index,index+10));
   return {succeeded:succeeded,failures:failures};
 }
@@ -28702,8 +28802,8 @@ async function _rcPush(fullPush){
       sendResult.failures.forEach(function(failure){
         const status=Number(failure.status||0);
         const transient=status===0||status===502||status===503||status===504;
-        const forbidden=status===400&&failure.row&&failure.row.type!=='iv'&&failure.row.type!=='pilp'
-          &&/AGAI_WRITE_FORBIDDEN|AGAI_PIQUET_STALE_REPLACEMENT/.test(String(failure.detail||''));
+        const forbidden=(status===400||status===409)&&failure.row&&failure.row.type!=='iv'&&failure.row.type!=='pilp'
+          &&/AGAI_WRITE_FORBIDDEN|AGAI_PIQUET_STALE_REPLACEMENT|AGAI_PIQUET_REVISION_CONFLICT|AGAI_PIQUET_ALREADY_VALIDATED|AGAI_PIQUET_ACCESS_DENIED|AGAI_PIQUET_LOCAL_CHANGE_REQUIRES_REVIEW/.test(String(failure.detail||''));
         if((transient||forbidden)&&_rcDeferFailedRow(failure)){
           console.warn('[AGAI][RC] Action conservée après refus ou panne :',failure.row&&failure.row.type);
         }else stillBlocking.push(failure);
@@ -29380,6 +29480,9 @@ async function _rcApplyStationConfigRecovery(stage){
       keys.forEach(function(key){current[key]=projection[key]===undefined?undefined:JSON.parse(JSON.stringify(projection[key]));});
       syncCaserneContext();
       _rcPendingDirty.delete(stage.id);delete _rcDeferredDirty[stage.id];
+      if(typeof _rcTeamPiquetPending!=='undefined'){
+        delete _rcTeamPiquetPending[_rcTeamPiquetPendingKey(stage.station)];_rcTeamPiquetPersist(_rcTeamPiquetPendingKey(stage.station));
+      }
       _rcPersistDeferredDirty();_rcPersistPendingDirty();
       _writeLocalCache(_buildDataObject());
     });
@@ -29399,6 +29502,77 @@ async function _rcApplyStationConfigRecovery(stage){
     throw error;
   }finally{_rcSaving=false;}
 }
+async function _rcResumeReviewedPiquets(stage){
+  if(_rcSaving||_rcPulling)throw new Error('Synchronisation en cours ; réessayez ensuite');
+  _rcConfigRecoveryAssert(stage);
+  const pending=_rcTeamPiquetPlan(stage.memory);
+  if(!_rcCanWriteTeamPiquetConfig()||!pending)throw new Error('Reprise ciblée indisponible pour cette saisie');
+  const weeks=Object.keys(pending.weeks),signature=JSON.stringify(pending);
+  if(weeks.some(function(week){return !Array.isArray(stage.memory.data.piquets[week])
+    ||stage.remote.data.piquetsValidated&&stage.remote.data.piquetsValidated[week]===true;}))
+    throw new Error('Une semaine a été validée ; sa feuille officielle reste protégée');
+  _rcSaving=true;
+  try{
+    const backupId=await _rcSaveConfigRecoveryBackup(stage);
+    _rcConfigRecoveryAssert(stage);
+    const remote=(await _rcFetchRemoteRowsForPending([{id:stage.id}])).find(function(row){return row.id===stage.id;});
+    _rcConfigRecoveryValidateRemote(remote,stage.id,stage.station);_rcConfigRecoveryAssert(stage);
+    if(_rcSyncSignature(remote)!==stage.remoteSignature||JSON.stringify(pending)!==signature)
+      throw new Error('La feuille a changé ; recommencez la comparaison');
+    weeks.forEach(function(week){
+      pending.weeks[week]={expected:remote.data.piquets[week]===undefined?null:JSON.parse(JSON.stringify(remote.data.piquets[week]))};
+    });
+    _rcTeamPiquetPersist(_rcTeamPiquetPendingKey(stage.station));
+    if(!await _rcTeamPiquetSaveAttempt(stage.memory))throw new Error('Sauvegarde de la reprise non confirmée');
+    _rcConfigRecoveryAssert(stage);
+    _rcClearDeferred([stage.id],true);_rcLastSyncError='';_jbSetStatus('pending');
+    return {backupId:backupId,weeks:weeks.length};
+  }finally{_rcSaving=false;}
+}
+function _rcShowPiquetReview(modal,stage,state,apply,close){
+  const pending=typeof _rcTeamPiquetPlan==='function'?_rcTeamPiquetPlan(stage.memory):null;
+  if(!pending||!_rcCanWriteTeamPiquetConfig())return;
+  const weeks=Object.keys(pending.weeks).sort();
+  if(weeks.some(function(week){return stage.remote.data.piquetsValidated&&stage.remote.data.piquetsValidated[week]===true;})){
+    state.textContent='Une semaine a été validée sur un autre appareil. Vos saisies restent sauvegardées ; la feuille officielle est protégée.';return;
+  }
+  const panel=document.createElement('div');panel.style.cssText='max-height:45vh;overflow:auto;margin:10px 0;';
+  function person(login){
+    const user=typeof USERS!=='undefined'&&USERS.find(function(u){return u.l===login;});
+    return user&&typeof fullName==='function'?fullName(user):String(login||'à compléter');
+  }
+  function listing(piquets){return (piquets||[]).map(function(p){
+    return String(p.jour||'')+' '+String(p.debut||'')+'–'+String(p.fin||'')+' · '+String(p.engin||'')
+      +' · CA : '+person(p.chefAgres)+' · Conducteur : '+person(p.conducteur)
+      +(p.membres&&p.membres.length?' · Équipage : '+p.membres.map(function(m){return person(m.login)+' '+String(m.role||'')+' '+String(m.hDebut||p.debut||'')+'–'+String(m.hFin||p.fin||'');}).join(', '):'')
+      +(p.note?' · '+p.note:'');
+  }).join('\n')||'Aucun créneau';}
+  weeks.forEach(function(week){
+    const details=document.createElement('details'),summary=document.createElement('summary');
+    summary.textContent='Semaine du '+week.slice(6,8)+'/'+week.slice(4,6)+'/'+week.slice(0,4)+' — comparer les deux feuilles';
+    details.appendChild(summary);
+    for(const side of [['Mes piquets sur cet appareil',stage.memory],['Feuille actuelle du serveur',stage.remote]]){
+      const title=document.createElement('strong'),text=document.createElement('pre');
+      title.textContent=side[0];text.style.cssText='white-space:pre-wrap;font:inherit;font-size:12px;';text.textContent=listing(side[1].data.piquets[week]);
+      details.appendChild(title);details.appendChild(text);
+    }
+    panel.appendChild(details);
+  });
+  const button=document.createElement('button');button.className='btn pr';button.textContent='Conserver et envoyer mes piquets';
+  panel.appendChild(button);apply.parentNode.insertBefore(panel,apply.parentNode.firstChild);
+  state.textContent='Un autre appareil a modifié la feuille. Comparez les deux versions ci-dessous. AGAI conserve vos saisies et sauvegarde les deux feuilles avant votre choix.';
+  modal.querySelector('#agai-config-recovery-title').textContent='Comparer les piquets à synchroniser';
+  modal.querySelector('#agai-config-recovery-help').textContent='« Conserver et envoyer mes piquets » concerne uniquement les semaines comparées. Les autres semaines et les validations restent protégées. « Garder la feuille du serveur » reprend sa copie après sauvegarde de vos saisies.';
+  apply.textContent='Garder la feuille du serveur';
+  button.onclick=function(){confirmModal('Envoyer mes piquets pour '+weeks.length+' semaine(s) après comparaison ? Les autres semaines et les validations restent protégées. Les deux versions seront sauvegardées sur cet appareil.',async function(){
+    button.disabled=true;apply.disabled=true;close.disabled=true;
+    try{
+      await _rcResumeReviewedPiquets(stage);modal.remove();
+      showToast('Les deux feuilles sont sauvegardées. Envoi de vos piquets en cours.','info');_rcScheduleRetry(0);
+    }catch(error){state.textContent=error.message+'. Vos piquets sont conservés. Fermez puis rouvrez la comparaison.';}
+    finally{close.disabled=false;}
+  });};
+}
 async function agaiOpenStationConfigRecovery(){
   let modal=document.getElementById('agai-config-recovery');
   if(modal)return;
@@ -29407,7 +29581,7 @@ async function agaiOpenStationConfigRecovery(){
   modal.innerHTML='<section role="dialog" aria-modal="true" aria-labelledby="agai-config-recovery-title" style="max-width:640px;margin:5vh auto;background:white;border-radius:12px;padding:18px;">'
     +'<h3 id="agai-config-recovery-title">Reprendre la configuration du serveur</h3>'
     +'<p id="agai-config-recovery-state">Comparaison en cours…</p><p id="agai-config-recovery-diff" style="overflow-wrap:anywhere;"></p>'
-    +'<p>L’ancienne configuration sera sauvegardée et vérifiée sur cet appareil avant la reprise. Les piquets du serveur ne seront pas modifiés. Les autres saisies locales restent conservées.</p>'
+    +'<p id="agai-config-recovery-help">L’ancienne configuration sera sauvegardée et vérifiée sur cet appareil avant la reprise. Les piquets du serveur ne seront pas modifiés. Les autres saisies locales restent conservées.</p>'
     +'<div style="display:flex;flex-wrap:wrap;gap:8px;"><button class="btn pr" id="agai-config-recovery-apply" disabled>Sauvegarder puis reprendre le serveur</button>'
     +'<button class="btn" id="agai-config-recovery-history">Sauvegardes locales</button>'
     +'<button class="btn" id="agai-config-recovery-close">Fermer</button></div></section>';
@@ -29423,6 +29597,7 @@ async function agaiOpenStationConfigRecovery(){
     const changed=keys.filter(function(key){return JSON.stringify(_rcCanonicalSyncValue(stage.memory.data[key]))!==JSON.stringify(_rcCanonicalSyncValue(stage.remote.data[key]));});
     state.textContent='Configuration locale différente de celle du serveur. Vérifiez les rubriques concernées avant de choisir la copie serveur.';
     diff.textContent='Rubriques différentes : '+(changed.map(function(key){return labels[key]||key;}).join(', ')||'aucune');
+    _rcShowPiquetReview(modal,stage,state,apply,close);
     apply.disabled=false;
     apply.addEventListener('click',async function(){
       apply.disabled=true;close.disabled=true;state.textContent='Sauvegarde et vérification en cours…';
@@ -37374,7 +37549,7 @@ let AGAI_NOTIFICATION_SW=null;
 function agaiNotificationWorker(){
   if(AGAI_NOTIFICATION_SW)return AGAI_NOTIFICATION_SW;
   if(typeof navigator==='undefined'||!('serviceWorker' in navigator))return Promise.resolve(null);
-  AGAI_NOTIFICATION_SW=navigator.serviceWorker.register('agai-push-sw.js?v=V202701_0066',{scope:'/AGAI/'})
+  AGAI_NOTIFICATION_SW=navigator.serviceWorker.register('agai-push-sw.js?v=V202701_0067',{scope:'/AGAI/'})
     .catch(function(){return null;});
   return AGAI_NOTIFICATION_SW;
 }
