@@ -12,6 +12,22 @@ let astrPiquetNowTimer=null;
 // validation atomique par le responsable de l'astreinte forte côté serveur.
 const ASTR_REPLACEMENT_ENABLED=true;
 
+// La date limite ferme les saisies ; seule la validation de la semaine ET
+// des piquets publie le planning au personnel. Les responsables gardent
+// l'accès aux brouillons dans leur mode habituel.
+function astrWeekIsPublished(wk){
+  return DISPOS_VALIDATED[wk]===true&&PIQUETS_VALIDATED[wk]===true;
+}
+function canReadAstrWeek(wk){
+  return !!CU&&(isRespEquipe()||isAdminModeActive()||astrWeekIsPublished(wk));
+}
+function canReadAstrDispo(wk,login){
+  return !!CU&&(login===CU.l||canReadAstrWeek(wk));
+}
+function visiblePiquetsForWeek(wk){
+  return canReadAstrWeek(wk)?(PIQUETS[wk]||[]):[];
+}
+
 // Chaque changement d'horaires entre en vigueur au début d'une semaine.
 // Les semaines antérieures continuent d'utiliser leur propre règle.
 function astrScheduleHistory(){
@@ -358,8 +374,10 @@ function setAstrFilter(f,btn){
 }
 function rAstrPlanning(){
   if(astrPlanningNowTimer){clearTimeout(astrPlanningNowTimer);astrPlanningNowTimer=null;}
+  if(!CU){document.getElementById('astr-planning-grid').innerHTML='';return;}
   const mon=getMondayOfWeek(astrPlanningWeek);
   const wk=weekKey(mon);
+  const canReadFullWeek=canReadAstrWeek(wk);
   const availabilityContext=personnelPlanningWeekContext(wk);
   document.getElementById('astr-week-label').textContent=weekLabel(mon);
   const exportButton=document.getElementById('astr-planning-export');
@@ -377,6 +395,7 @@ function rAstrPlanning(){
   const sansEqAll=USERS.filter(u=>!getEquipeOfUser(u.l,wk));
   const filterDiv=document.getElementById('astr-planning-filter');
   if(filterDiv){
+    filterDiv.style.display=canReadFullWeek?'':'none';
     filterDiv.innerHTML=`<button class="fb${astrPlanningFilter.has('all')?' active':''}" onclick="setAstrFilter('all',this)">Toutes</button>`
       +equipeGroups.map(function(group){
         const e=group.eq;
@@ -404,6 +423,12 @@ function rAstrPlanning(){
     members.forEach(u=>allRows.push({u,eqColor:'#888',groupKey:'sans-equipe',
       groupTone:'sans-equipe',groupLabel:'Sans équipe',groupCount:members.length}));
   }
+  if(!canReadFullWeek){
+    const own=USERS.find(function(u){return u.l===CU.l;});
+    const eq=getEquipeOfUser(CU.l,wk);
+    allRows=own?[{u:own,eqColor:eq?eq.color:'#888',groupKey:'mes-disponibilites',
+      groupTone:'personnel',groupLabel:'Mes disponibilités',groupCount:1}]:[];
+  }
 
   // Validation / deadline
   const badge1=eq1?`<span style="background:#FCE7F3;color:#9D174D;border:1px solid #F9A8D4;border-radius:8px;padding:3px 8px;font-size:11px;font-weight:700;">${escHtml(eq1.nom)}</span>`:'<span style="color:var(--t2);">Non définie</span>';
@@ -414,13 +439,8 @@ function rAstrPlanning(){
   const canValid=(isRespEqForte(wk)||isRespEquipe()||hasRight('Administration'))&&!isPastWeek;
   const isSAPlanning=isSuperAdmin();
 
-  // Auto-verrouiller les semaines passées si pas encore validées
-  if(isPastWeek&&!validated){
-    DISPOS_VALIDATED[wk]=true;
-    if(CD())CD().disposValidated=DISPOS_VALIDATED;
-    saveData();
-  }
-  const effectivelyValidated=isPastWeek?true:validated;
+  // Consulter une semaine passée ne doit jamais la valider ni la publier.
+  const effectivelyValidated=validated;
 
   let validBadge='';
   if(isPastWeek){
@@ -441,9 +461,8 @@ function rAstrPlanning(){
   </div>`;
   html+=personnelPlanningLegendHTML();
 
-  if(dlPassed&&!validated&&!canValid&&!isRespEquipe()){
-    html+='<div style="padding:24px;text-align:center;font-size:13px;color:#854F0B;background:#FAEEDA;border-radius:10px;">&#x23F3; Les disponibilit\u00e9s sont en attente de validation.</div>';
-    document.getElementById('astr-planning-grid').innerHTML=html;return;
+  if(!canReadFullWeek){
+    html+='<div role="status" style="padding:12px;margin-bottom:12px;font-size:13px;color:#854F0B;background:#FAEEDA;border-radius:10px;">Le planning complet sera visible après validation de la semaine et des piquets par un responsable d’équipe. En attendant, seules vos disponibilités sont affichées.</div>';
   }
   if(!allRows.length){
     html+='<div style="padding:20px;text-align:center;font-size:13px;color:var(--t2);">Aucun agent \u00e0 afficher.</div>';
@@ -481,7 +500,7 @@ function rAstrPlanning(){
   const nbSlots=Math.floor(1440/gran);
 
   // Créneaux piquets de la semaine
-  const piquetsSemaine=PIQUETS[wk]||[];
+  const piquetsSemaine=visiblePiquetsForWeek(wk);
 
   // Un bloc par jour
   JOURS_FULL.forEach(function(jour,di){
@@ -552,9 +571,9 @@ function rAstrPlanning(){
         const palette=groupTone==='forte'?{bg:'#FCE7F3',fg:'#9D174D',line:'#DB2777'}
           :groupTone==='faible'?{bg:'#FEF3C7',fg:'#92400E',line:'#D97706'}
           :{bg:'#F1F5F9',fg:'#475569',line:'#94A3B8'};
-        const label=groupTone==='forte'?(typeof agaiDutyRankLabel==='function'?agaiDutyRankLabel(0):'Astreinte forte'):groupTone==='faible'?(typeof agaiDutyRankLabel==='function'?agaiDutyRankLabel(1):'Astreinte faible')
+        const label=groupTone==='personnel'?'Mes disponibilités':groupTone==='forte'?(typeof agaiDutyRankLabel==='function'?agaiDutyRankLabel(0):'Astreinte forte'):groupTone==='faible'?(typeof agaiDutyRankLabel==='function'?agaiDutyRankLabel(1):'Astreinte faible')
           :groupTone==='sans-equipe'?'Sans équipe':'Autre équipe';
-        const heading=groupTone==='sans-equipe'?label:label+' · '+groupLabel;
+        const heading=groupTone==='sans-equipe'||groupTone==='personnel'?label:label+' · '+groupLabel;
         html+=`<tr><th scope="row" style="position:sticky;left:0;z-index:1;min-width:130px;max-width:130px;padding:5px 8px;text-align:left;white-space:normal;overflow-wrap:anywhere;line-height:1.3;background:${palette.bg};color:${palette.fg};border-left:4px solid ${palette.line};border-top:1px solid ${palette.line};font-size:10px;">${escHtml(heading)} (${groupCount})</th>`
           +`<td colspan="${nbSlots+1}" style="background:${palette.bg};border-top:1px solid ${palette.line};"></td></tr>`;
         previousGroup=groupKey;
@@ -1662,6 +1681,7 @@ function personnelPiquetMemberAllowed(wk,login,jour,debut,fin){
   return personnelCanOperateForPeriod(user,personnelLocalDate(start),personnelLocalDate(end));
 }
 function renderDispoAgentBlock(login,wk,isResp,isAdmin,pastDeadline,astrDispoWeek,myEq,availabilityContext){
+  if(!canReadAstrDispo(wk,login))return '';
   const availability=availabilityContext||personnelPlanningWeekContext(wk);
   const u=USERS.find(x=>x.l===login)||{prenom:login,nom:''};
   const eq=getEquipeOfUser(login,wk)||(myEq&&myEq.membres&&myEq.membres.includes(login)?myEq:null);
@@ -1796,6 +1816,11 @@ function rAstrDispo(){
   const myEq=getEquipeOfUser(CU.l,wk);
   const isResp=isRespEquipe();
   const isAdmin=hasRight('Administration');
+  if(!isResp&&!isAdmin&&!isSuperAdmin()&&dispoSubMode!=='mes'){
+    dispoSubMode='mes';
+    document.querySelectorAll('#dispo-subnav .subtab-btn').forEach(function(button){button.classList.remove('active');});
+    document.getElementById('dispo-btn-mes')?.classList.add('active');
+  }
 
   // Afficher/cacher sous-onglets selon droits
   const dispoEquipeBtn=document.getElementById('dispo-btn-equipe');
@@ -2372,6 +2397,7 @@ function piquetDisplayMembers(p){
 }
 function rAstrPiquets(){
   if(astrPiquetNowTimer){clearTimeout(astrPiquetNowTimer);astrPiquetNowTimer=null;}
+  if(!CU){document.getElementById('astr-piquet-content').innerHTML='';return;}
   const mon=getMondayOfWeek(astrPiquetWeek);
   const wk=weekKey(mon);
   const periods=astrPeriodsForWeek(wk);
@@ -2382,6 +2408,14 @@ function rAstrPiquets(){
   const currentMinute=nowAbs-currentDayIdx*1440;
   const currentPeriod=periods.find(function(period){return currentMinute>=period.from&&currentMinute<period.to;});
   document.getElementById('astr-piquet-week-label').textContent=weekLabel(mon);
+  if(!canReadAstrWeek(wk)){
+    ['validerPiquets','exportPiquets','clearPiquetsSemaine'].forEach(function(fn){
+      document.querySelectorAll('[onclick="'+fn+'()"]')
+        .forEach(function(button){button.style.display='none';});
+    });
+    document.getElementById('astr-piquet-content').innerHTML='<div role="status" style="padding:20px;text-align:center;">Le planning et les piquets seront visibles après validation de la semaine par un responsable d’équipe.</div>';
+    return;
+  }
   if(!PIQUETS[wk])PIQUETS[wk]=[];
 
   const _pv=PLANNING_ROTATIONS[wk];
@@ -2956,6 +2990,7 @@ function validerPiquets(verified){
 function exportPiquets(){
   const mon=getMondayOfWeek(astrPiquetWeek);
   const wk=weekKey(mon);
+  if(!canReadAstrWeek(wk)){showToast('La semaine et les piquets ne sont pas encore validés.','warn');return;}
   const piquetsSem=PIQUETS[wk]||[];
   const rule=astrScheduleForWeek(wk);
   const MOIS_FR=['janvier','f\u00e9vrier','mars','avril','mai','juin','juillet','ao\u00fbt','septembre','octobre','novembre','d\u00e9cembre'];
@@ -3953,6 +3988,7 @@ function _enginRoleCount(nom){
 
 // ── Récupère le piquet actif pour un login donné ──
 function getPiquetActif(wk,login){
+  if(!canReadAstrWeek(wk))return null;
   const now=N();
   const year=Number(wk.slice(0,4)),month=Number(wk.slice(4,6))-1,day=Number(wk.slice(6,8));
   if(!Number.isFinite(year)||!Number.isFinite(month)||!Number.isFinite(day))return null;

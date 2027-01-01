@@ -7,6 +7,8 @@ const vm=require('node:vm');
 const root=path.join(__dirname,'..');
 const source=fs.readFileSync(path.join(root,'modules/06-ui-js-accueil-js.js'),'utf8');
 const bundle=fs.readFileSync(path.join(root,'app.js'),'utf8');
+const astrSource=fs.readFileSync(path.join(root,'modules/12-astreintes-js.js'),'utf8');
+const visibilityFunctions=astrSource.slice(astrSource.indexOf('function astrWeekIsPublished('),astrSource.indexOf('// Chaque changement'));
 function agendaFunction(text){
   const start=text.indexOf('function rAccueilAstreinte(){');
   const end=text.indexOf('// ── Toast notification',start);
@@ -20,6 +22,8 @@ function render(nowText,departure='VTU-01',overrides={}){
   const context={
     document:{getElementById:id=>id==='acc-astreinte-msg'?el:null},
     GLOBAL_ROLE:'agent',CU:{l:'agent'},N:()=>now,
+    DISPOS_VALIDATED:{20261109:true},PIQUETS_VALIDATED:{20261109:true},
+    isRespEquipe:()=>false,isAdminModeActive:()=>false,
     getMondayOfWeek:()=>new Date('2026-11-09T00:00:00'),weekKey:()=> '20261109',
     ASTR_CONFIG:{granularity:60,weekStartDay:1,weekStartHour:8},
     astrScheduleForWeek:()=>({weekStartHour:8,afternoonStart:12,eveningStart:18,nightStart:24}),
@@ -37,6 +41,7 @@ function render(nowText,departure='VTU-01',overrides={}){
   };
   Object.assign(context,overrides);
   vm.createContext(context);
+  vm.runInContext(visibilityFunctions,context);
   vm.runInContext(agendaFunction(source),context);
   context.rAccueilAstreinte();
   return el.innerHTML;
@@ -44,6 +49,11 @@ function render(nowText,departure='VTU-01',overrides={}){
 function summaries(html){
   return [...html.matchAll(/<div class="acc-agenda-summary">([^<]*)<\/div>/g)].map(match=>match[1]);
 }
+test('avant validation les deux bandeaux d’accueil ne révèlent aucun piquet en préparation',()=>{
+  const html=render('2026-11-09T13:00:00','VTU-01',{PIQUETS_VALIDATED:{}});
+  assert.doesNotMatch(html,/VTU — 1er départ|Chef d|12:00–18:00/);
+  assert.match(html,/Aucun piquet/);
+});
 
 test('l’astreinte téléphonique affiche le titulaire et les deux bornes',()=>{
   const html=render('2026-11-09T10:00:00');

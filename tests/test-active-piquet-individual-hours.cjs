@@ -17,7 +17,7 @@ for(const filename of ['modules/12-astreintes-js.js','app.js']){
   ]};
   let current=new Date('2026-11-16T20:30:00');
   const mins=value=>{const [h,m]=value.split(':').map(Number);return h*60+m;};
-  const context={PIQUETS:{20261116:[p]},N:()=>current,astrScheduleForWeek:()=>({weekStartHour:7}),
+  const context={canReadAstrWeek:()=>true,PIQUETS:{20261116:[p]},N:()=>current,astrScheduleForWeek:()=>({weekStartHour:7}),
     JOURS_FULL:['Lundi','Mardi','Mercredi','Jeudi','Vendredi','Samedi','Dimanche'],
     timeToMin:mins,piquetToAbsRangeIdx:(day,from,to)=>[day*1440+mins(from),day*1440+mins(to)+(mins(to)<=mins(from)?1440:0)]};
   vm.createContext(context);

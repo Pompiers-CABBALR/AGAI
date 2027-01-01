@@ -22,6 +22,7 @@ function functionSource(source,name){
 
 const names=['validDispoGranularity','dispoGranularityFor','getSlotsPerDay','getSlotsForDay','renderDispoAgentBlock'];
 const context={
+  canReadAstrDispo:()=>true, // Scénario de lecture administrateur.
   ASTR_CONFIG:{granularity:undefined,weekStartHour:8},
   astrScheduleForWeek:()=>({weekStartHour:8,afternoonStart:12,eveningStart:18,nightStart:24}),
   EQUIPES:[],USERS:[{l:'agent.sans.equipe',prenom:'Agent',nom:'Sans équipe'}],
