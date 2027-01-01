@@ -22438,7 +22438,7 @@ function exportAdminMonthlyExcel(){
 //   1. L'app vérifie périodiquement si une version plus récente est en ligne.
 //   2. À l'ouverture ou au retour au premier plan, recharger seulement au repos.
 //   3. Une saisie, une opération ou une file en attente conserve le bandeau manuel.
-const APP_VERSION='V202701_0067';
+const APP_VERSION='V202701_0068';
 const _VER_CHECK_MS=2*60*1000;      // contrôle toutes les 2 minutes
 let _verNouvelle=null;              // version détectée en ligne
 let _verReloading=false;
@@ -37549,7 +37549,7 @@ let AGAI_NOTIFICATION_SW=null;
 function agaiNotificationWorker(){
   if(AGAI_NOTIFICATION_SW)return AGAI_NOTIFICATION_SW;
   if(typeof navigator==='undefined'||!('serviceWorker' in navigator))return Promise.resolve(null);
-  AGAI_NOTIFICATION_SW=navigator.serviceWorker.register('agai-push-sw.js?v=V202701_0067',{scope:'/AGAI/'})
+  AGAI_NOTIFICATION_SW=navigator.serviceWorker.register('agai-push-sw.js?v=V202701_0068',{scope:'/AGAI/'})
     .catch(function(){return null;});
   return AGAI_NOTIFICATION_SW;
 }
@@ -38047,19 +38047,88 @@ function agaiNotificationsState(){
   return AGAI_NOTIFICATION_INBOX;
 }
 function agaiNotificationsCurrent(state){return !!state&&state===AGAI_NOTIFICATION_INBOX&&state.owner===CU&&state.login===CU?.l;}
+const AGAI_NOTIFICATION_READ_RETENTION_DAYS=30;
+const AGAI_NOTIFICATION_CATEGORIES=[
+  ['validation','Validation de la semaine et des piquets'],
+  ['availability','Disponibilités et demandes'],
+  ['interventions','Interventions et PILP'],
+  ['training','Formations et événements'],
+  ['other','Autres notifications']
+];
+function agaiNotificationCategory(row){
+  const type=row.event?.event_type;
+  if(['week_validation_reminder','piquet_validation_reminder'].includes(type))return 'validation';
+  if(['dispo_reminder','astreinte_change_requested','relief_requested'].includes(type))return 'availability';
+  if(['intervention_pending','pilp_pending','intervention_started','pilp_started','intervention_review','renfort_requested','pending_threshold'].includes(type))return 'interventions';
+  return ['fmpa_reminder','inter_uti_reminder','sainte_barbe_reminder','common_event_reminder'].includes(type)?'training':'other';
+}
+function agaiNotificationArchived(row,now=Date.now()){
+  const readAt=Date.parse(row.read_at);
+  return !!row.read_at&&Number.isFinite(readAt)&&readAt<now-AGAI_NOTIFICATION_READ_RETENTION_DAYS*86400000;
+}
+function agaiNotificationGroupRows(rows){
+  const groups=new Map();
+  for(const row of rows){
+    const type=row.event?.event_type,week=row.event?.details?.week_key,station=row.event?.caserne_id;
+    // Une demande, une intervention ou une semaine différente conserve son action.
+    const weekly=['week_validation_reminder','piquet_validation_reminder'].includes(type)
+      &&typeof station==='string'&&station&&agaiNotificationWeekOffset(week)!==null;
+    const key=weekly?'validation:'+station+':'+week:'event:'+row.event_id;
+    let group=groups.get(key);
+    if(!group){group={members:[],weekly:weekly};groups.set(key,group);}
+    group.members.push(row);
+  }
+  return [...groups.values()].map(function(group){
+    const sorted=group.members.slice().sort(function(a,b){return Number(!!a.read_at)-Number(!!b.read_at)
+      ||(Date.parse(b.created_at)||0)-(Date.parse(a.created_at)||0)||b.event_id-a.event_id;});
+    const row=Object.assign({},sorted[0]);
+    row._notificationIds=sorted.map(function(item){return item.event_id;});
+    row._weeklyValidation=group.weekly;
+    row.read_at=sorted.some(function(item){return !item.read_at;})?null:row.read_at;
+    return row;
+  }).sort(function(a,b){return Number(!!a.read_at)-Number(!!b.read_at)
+    ||(Date.parse(b.created_at)||0)-(Date.parse(a.created_at)||0)||b.event_id-a.event_id;});
+}
+function agaiNotificationGroupsHtml(rows,state,surface){
+  if(!state.expandedCategories)state.expandedCategories={home:new Set(),inbox:new Set()};
+  return AGAI_NOTIFICATION_CATEGORIES.map(function(category){
+    const items=rows.filter(function(row){return agaiNotificationCategory(row)===category[0];});if(!items.length)return '';
+    const unread=items.filter(function(row){return !row.read_at;}).length;
+    const expanded=state.expandedCategories[surface].has(category[0]);
+    const id='agai-notification-group-'+surface+'-'+category[0];
+    return '<section class="agai-notification-group"><button type="button" class="agai-notification-group-toggle" aria-expanded="'+expanded+'" aria-controls="'+id+'" '
+      +'onclick="agaiNotificationsToggleCategory(\''+surface+'\',\''+category[0]+'\')"><span>'+escHtml(category[1])+'</span>'
+      +'<span class="agai-notification-group-count">'+unread+' non lue'+(unread>1?'s':'')+' · '+items.length+' au total</span><span aria-hidden="true">'+(expanded?'▾':'▸')+'</span></button>'
+      +'<div id="'+id+'"'+(expanded?'':' hidden')+'>'+items.map(function(row){return agaiNotificationRowHtml(row,state);}).join('')+'</div></section>';
+  }).join('');
+}
+function agaiNotificationsToggleCategory(surface,category){
+  if(!['home','inbox'].includes(surface)||!AGAI_NOTIFICATION_CATEGORIES.some(function(item){return item[0]===category;}))return;
+  const state=agaiNotificationsState();if(!state)return;
+  if(!state.expandedCategories)state.expandedCategories={home:new Set(),inbox:new Set()};
+  const expanded=state.expandedCategories[surface];
+  if(expanded.has(category))expanded.delete(category);else expanded.add(category);
+  agaiNotificationsRender();
+  document.querySelector('[aria-controls="agai-notification-group-'+surface+'-'+category+'"]')?.focus?.();
+}
+function agaiNotificationsToggleArchive(){
+  const state=agaiNotificationsState();if(!state)return;
+  state.showArchived=!state.showArchived;agaiNotificationsRender();
+}
 function agaiNotificationRows(state){
-  return state.rows.slice().sort(function(a,b){
+  return agaiNotificationGroupRows(state.rows.filter(function(row){return state.showArchived||!agaiNotificationArchived(row);})).sort(function(a,b){
     return Number(!!a.read_at)-Number(!!b.read_at)
       ||(Date.parse(b.created_at)||0)-(Date.parse(a.created_at)||0)||b.event_id-a.event_id;
   });
 }
 function agaiNotificationRowHtml(row,state){
-  const id=row.event_id,detail=agaiNotificationDetail(row.event);
+  const id=row.event_id,detail=row._weeklyValidation
+    ?agaiNotificationRequestWeekLabel(row.event?.details?.week_key):agaiNotificationDetail(row.event);
   const station=CASERNES.find(function(item){return item.id===row.event?.caserne_id;})?.nom||'Caserne';
   const date=new Date(row.created_at);
-  const busy=state.marking.has(id)||state.marking.has('all');
+  const busy=state.marking.has('all')||(row._notificationIds||[id]).some(function(eventId){return state.marking.has(eventId);});
   return '<article class="agai-notification-item'+(!row.read_at?' agai-notification-unread':'')+'">'
-    +'<div class="agai-notification-title">'+escHtml(agaiNotificationLabel(row.event?.event_type))+'</div>'
+    +'<div class="agai-notification-title">'+escHtml(row._weeklyValidation?'Validation de la semaine et des piquets':agaiNotificationLabel(row.event?.event_type))+'</div>'
     +'<div class="agai-notification-detail">'+escHtml(station)+(detail?' · '+escHtml(detail):'')+'</div>'
     +'<div class="agai-notification-date">'+escHtml(Number.isFinite(date.getTime())?date.toLocaleString('fr-FR'):'')
     +(row.read_at?' · Lue':' · Non lue')+'</div>'
@@ -38081,7 +38150,7 @@ function agaiNotificationsRender(){
     toggle.setAttribute('data-state',state.error?'unavailable':state.loaded?'ready':'loading');
   }
   const status=state.error?'Actualisation indisponible. Réessayez dans quelques instants.'
-    :!state.loaded?'Chargement des notifications…':!rows.length?'Aucune notification reçue.':'';
+    :!state.loaded?'Chargement des notifications…':!rows.length?(state.rows.length?'Aucune notification récente.':'Aucune notification reçue.') :'';
   const home=document.getElementById('acc-notifications');
   if(home){
     const activation=agaiNotificationsActivationHtml(state);
@@ -38089,7 +38158,7 @@ function agaiNotificationsRender(){
     home.innerHTML='<div id="acc-notifications-list"'+(state.homeExpanded?'':' hidden')+'>'
       +'<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;"><strong>Notifications non lues · '+unread+'</strong>'
       +'<button type="button" class="btn sm" onclick="agaiNotificationsOpen()">Historique</button></div>'
-      +unreadRows.map(function(row){return agaiNotificationRowHtml(row,state);}).join('')
+      +agaiNotificationGroupsHtml(unreadRows,state,'home')
       +'<p class="agai-notification-status" role="status">'+escHtml(state.error||!state.loaded?status:!unread?'Aucune notification non lue.':'')+'</p>'
       +(state.error?'<button type="button" class="btn sm" onclick="agaiNotificationsInboxLoad()">Réessayer</button>':'')+'</div>'
       +activation;
@@ -38097,7 +38166,9 @@ function agaiNotificationsRender(){
   const target=document.getElementById('agai-notifications-inbox');
   if(target)target.innerHTML=(unread?'<button type="button" class="btn sm" '+(state.marking.has('all')?'disabled ':'')
     +'onclick="agaiNotificationsMarkRead()">Tout marquer comme lu</button>':'')
-    +rows.map(function(row){return agaiNotificationRowHtml(row,state);}).join('')
+    +agaiNotificationGroupsHtml(rows,state,'inbox')
+    +'<p class="agai-notification-status">Les notifications lues depuis plus de '+AGAI_NOTIFICATION_READ_RETENTION_DAYS+' jours sont archivées hors de la liste courante.</p>'
+    +(state.rows.some(function(row){return agaiNotificationArchived(row);})?'<button type="button" class="btn sm" aria-pressed="'+!!state.showArchived+'" onclick="agaiNotificationsToggleArchive()">'+(state.showArchived?'Masquer les anciennes notifications lues':'Voir les anciennes notifications lues')+'</button>':'')
     +'<p class="agai-notification-status" role="status">'+escHtml(status)+'</p>';
 }
 function agaiNotificationsToggleHome(){
@@ -38106,7 +38177,7 @@ function agaiNotificationsToggleHome(){
   document.getElementById('acc-notifications-toggle')?.focus();
 }
 function agaiNotificationsSyncDeviceBadge(state){
-  const unread=state.rows.filter(function(row){return !row.read_at;}).length;
+  const unread=agaiNotificationGroupRows(state.rows.filter(function(row){return !row.read_at;})).length;
   // L'inscription du worker est facultative et ne doit pas retenir la boîte.
   agaiNotificationWorker().then(function(registration){
     if(agaiNotificationsCurrent(state)&&registration?.active)
@@ -38144,23 +38215,30 @@ function agaiNotificationsHomeLoad(){
 async function agaiNotificationsMarkRead(eventId){
   const state=agaiNotificationsState();if(!state)return;
   if(eventId!==undefined&&(!Number.isSafeInteger(eventId)||!state.rows.some(function(row){return row.event_id===eventId;})))return;
-  const key=eventId===undefined?'all':eventId;
-  if(state.marking.has(key)||state.marking.has('all'))return;
-  const markedIds=new Set(eventId===undefined?state.rows.filter(function(row){return !row.read_at;}).map(function(row){return row.event_id;}):[eventId]);
-  state.marking.add(key);agaiNotificationsRender();
+  const group=eventId===undefined?null:agaiNotificationGroupRows(state.rows).find(function(row){return row._notificationIds.includes(eventId);});
+  const ids=eventId===undefined?state.rows.filter(function(row){return !row.read_at;}).map(function(row){return row.event_id;})
+    :(group?group._notificationIds:[]).filter(function(id){return state.rows.some(function(row){return row.event_id===id&&!row.read_at;});});
+  if(!ids.length||state.marking.has('all')||ids.some(function(id){return state.marking.has(id);}))return;
+  const keys=eventId===undefined?['all']:ids;
+  keys.forEach(function(key){state.marking.add(key);});agaiNotificationsRender();
+  let failure=null;
   try{
-    await agaiNotificationCall('mark_read',eventId===undefined?{}:{eventId:eventId});
-    if(state.loading)await state.loading;
-    if(!agaiNotificationsCurrent(state))return;
-    // L'accusé serveur suffit à retirer la ligne, même si l'actualisation échoue.
-    const readAt=new Date().toISOString();
-    state.rows=state.rows.map(function(row){
-      return !row.read_at&&markedIds.has(row.event_id)?Object.assign({},row,{read_at:readAt}):row;
-    });
-    agaiNotificationsRender();agaiNotificationsSyncDeviceBadge(state);
-    await agaiNotificationsInboxLoad();
-  }catch(error){if(agaiNotificationsCurrent(state))showToast(error.message||'Lecture non enregistrée.','warn');}
-  finally{state.marking.delete(key);if(agaiNotificationsCurrent(state))agaiNotificationsRender();}
+    const requests=eventId===undefined?[undefined]:ids;
+    for(const id of requests){
+      if(!agaiNotificationsCurrent(state))return;
+      try{
+        await agaiNotificationCall('mark_read',id===undefined?{}:{eventId:id});
+        if(state.loading)await state.loading;
+        if(!agaiNotificationsCurrent(state))return;
+        const markedIds=new Set(id===undefined?ids:[id]),readAt=new Date().toISOString();
+        // Une lecture partielle ne masque jamais un rappel dont l'accusé a échoué.
+        state.rows=state.rows.map(function(row){return !row.read_at&&markedIds.has(row.event_id)?Object.assign({},row,{read_at:readAt}):row;});
+        agaiNotificationsRender();agaiNotificationsSyncDeviceBadge(state);
+      }catch(error){failure=error;}
+    }
+    if(failure){if(agaiNotificationsCurrent(state))showToast(failure.message||'Certaines lectures restent à enregistrer.','warn');}
+    else if(agaiNotificationsCurrent(state))await agaiNotificationsInboxLoad();
+  }finally{keys.forEach(function(key){state.marking.delete(key);});if(agaiNotificationsCurrent(state))agaiNotificationsRender();}
 }
 function agaiNotificationWeekOffset(wk){
   if(typeof wk!=='string'||!/^\d{8}$/.test(wk))return null;
@@ -38180,7 +38258,7 @@ function agaiNotificationConsult(eventId){
   if(['dispo_reminder','week_validation_reminder','piquet_validation_reminder'].includes(type)
     &&row.event.caserne_id===CURRENT_CASERNE_ID&&offset!==null){
     showT('astreintes',document.getElementById('nav-astreintes'));
-    if(type==='piquet_validation_reminder'){
+    if(['week_validation_reminder','piquet_validation_reminder'].includes(type)){
       showAstrTab('piquets',document.getElementById('astr-btn-piquets'));
       astrPiquetWeek=offset;rAstrPiquets();
     }else{
