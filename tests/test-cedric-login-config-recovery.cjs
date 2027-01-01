@@ -158,13 +158,13 @@ for(const file of ['modules/17-animal-js.js','app.js']) {
   const end=source.indexOf('function _rcRowWritableHere(',start);
   assert.ok(start>=0&&end>start);
   test(file+': un agent ne recrée pas une configuration interdite par le serveur',() => {
-    for(const [role,allowed] of [['agent',false],['administrateur_caserne',true],['superadmin',true]]) {
-      const context={PERSONNEL_ONLINE_GATE:true,CU:{appRole:role}};
+    for(const [role,active,allowed] of [['agent',false,false],['administrateur_caserne',false,false],['superadmin',false,false],['administrateur_caserne',true,true],['superadmin',true,true]]) {
+      const context={PERSONNEL_ONLINE_GATE:true,CU:{appRole:role},isAdminModeActive:()=>active};
       vm.runInNewContext(source.slice(start,end)+'\nglobalThis.allowed=_rcCanWriteStationConfig();',context);
       assert.equal(context.allowed,allowed);
     }
     assert.match(source,/if\(row\.type==='config'&&!_rcCanWriteStationConfig\(\)&&!_rcCanWriteTeamPiquetConfig\(\)\)return false/);
-    assert.match(source,/_rcTeamPiquetOtherSignature\(row\.data\)!==pending\.otherBaseline/);
+    assert.match(source,/_rcTeamPiquetOtherSignature\(row\.data\)===pending\.otherBaseline/);
     assert.match(source,/RC_TEAM_PIQUET_RPC/);
     assert.match(source,/cid===CURRENT_CASERNE_ID&&_rcCanWriteStationConfig\(\)/);
     assert.match(source,/if\(_rcCanWriteStationConfig\(\)\s*&&\(\(Date\.now\(\)-_jbEditLock/);
