@@ -22391,7 +22391,7 @@ function exportAdminMonthlyExcel(){
 //   1. L'app vérifie périodiquement si une version plus récente est en ligne.
 //   2. À l'ouverture ou au retour au premier plan, recharger seulement au repos.
 //   3. Une saisie, une opération ou une file en attente conserve le bandeau manuel.
-const APP_VERSION='V202612_0062';
+const APP_VERSION='V202701_0063';
 const _VER_CHECK_MS=2*60*1000;      // contrôle toutes les 2 minutes
 let _verNouvelle=null;              // version détectée en ligne
 let _verReloading=false;
@@ -31484,8 +31484,8 @@ function formCalcDuree(pfx){
   elTotal.value=nbJours+'j × '+formMinsToHStr(minsJour)+' = '+formMinsToHStr(minsJour*nbJours);
 }
 
-function formMinsTotal(f){
-  const nbJ=formationTrainingDays(f).length;
+function formMinsTotal(f,year){
+  const nbJ=formationTrainingDays(f).filter(function(day){return year==null||day.slice(0,4)===String(year);}).length;
   const minsMatin=formSlotMins(f.hmatind,f.hmatinf);
   const minsAprem=formSlotMins(f.hapremd,f.hapremf);
   return (minsMatin+minsAprem)*nbJ;
@@ -31614,12 +31614,23 @@ async function refreshEtatMajorTrainers(){
   }
 }
 
+function formationHistoryYears(groups){
+  const currentYear=String(new Date().getFullYear());
+  return [currentYear,...Object.keys(groups).filter(function(year){return year!==currentYear;}).sort(function(a,b){return b-a;})];
+}
+
+function formationHistoryYearGroup(prefix,year,count,body){
+  const open=year===String(new Date().getFullYear());
+  return `<details class="hgrp" id="${prefix}y${year}"${open?' open':''}>
+    <summary class="hgh" style="display:list-item;">📅 ${year}<span class="bdg bgr" style="float:right;">${count}</span></summary>
+    <div class="hgb">${body}</div></details>`;
+}
+
 function rFormStagList(){
   const el=document.getElementById('formstag-list');
   if(!el)return;
   const data=formStagGetData().filter(function(f){return formationVisibleInHistory(f,false);});
   const isAdmin=isAdminModeActive();
-  if(!data.length){el.innerHTML='<div style="text-align:center;padding:16px;color:var(--t2);font-size:13px;">Aucune formation enregistrée.</div>';return;}
   const sorted=[...data].sort((a,b)=>b.ddebut.localeCompare(a.ddebut));
   const MO=['','Janvier','Février','Mars','Avril','Mai','Juin','Juillet','Août','Septembre','Octobre','Novembre','Décembre'];
   const grp={};
@@ -31629,12 +31640,11 @@ function rFormStagList(){
     if(!grp[y][m])grp[y][m]=[];
     grp[y][m].push(f);
   });
-  const ys=Object.keys(grp).sort((a,b)=>b-a);
+  const ys=formationHistoryYears(grp);
   el.innerHTML=ys.map(y=>{
-    const ms=Object.keys(grp[y]).sort((a,b)=>b-a);
+    const ms=Object.keys(grp[y]||{}).sort((a,b)=>b-a);
     const tot=ms.reduce((s,m)=>s+grp[y][m].length,0);
-    return `<div class="hgrp"><div class="hgh" onclick="tg('fstagy${y}','afstagy${y}')">📅 ${y}<span class="bdg bgr" style="margin-left:auto;">${tot}</span><span id="afstagy${y}" style="margin-left:6px;">▼</span></div>
-    <div id="fstagy${y}" class="hgb">${ms.map(m=>{
+    return formationHistoryYearGroup('fstag',y,tot,ms.length?ms.map(m=>{
       const tm=grp[y][m].length;
       return `<div class="hsub" onclick="tg('fstm${y}${m}','afstm${y}${m}')">${MO[parseInt(m)]}<span class="bdg bgr" style="margin-left:6px;">${tm}</span><span id="afstm${y}${m}" style="margin-left:auto;">▼</span></div>
       <div id="fstm${y}${m}">${grp[y][m].map(f=>{
@@ -31648,7 +31658,7 @@ function rFormStagList(){
           ${isSuperAdmin()?`<button class="btn sm danger" style="font-size:10px;padding:1px 5px;margin-left:4px;" onclick="event.stopPropagation();deleteFormEntry('stag','${f.id}')">🗑</button>`:''}
         </div>`;
       }).join('')}</div>`;
-    }).join('')}</div></div>`;
+    }).join(''):'<div style="color:var(--t2);font-size:13px;">Aucune formation enregistrée en '+y+'.</div>');
   }).join('');
 }
 
@@ -31657,7 +31667,6 @@ function rFormFormList(){
   if(!el)return;
   const data=formFormGetData().filter(function(f){return formationVisibleInHistory(f,false);});
   const isAdmin=isAdminModeActive();
-  if(!data.length){el.innerHTML='<div style="text-align:center;padding:16px;color:var(--t2);font-size:13px;">Aucune formation enregistrée.</div>';return;}
   const sorted=[...data].sort((a,b)=>b.ddebut.localeCompare(a.ddebut));
   const MO=['','Janvier','Février','Mars','Avril','Mai','Juin','Juillet','Août','Septembre','Octobre','Novembre','Décembre'];
   const grp={};
@@ -31667,12 +31676,11 @@ function rFormFormList(){
     if(!grp[y][m])grp[y][m]=[];
     grp[y][m].push(f);
   });
-  const ys=Object.keys(grp).sort((a,b)=>b-a);
+  const ys=formationHistoryYears(grp);
   el.innerHTML=ys.map(y=>{
-    const ms=Object.keys(grp[y]).sort((a,b)=>b-a);
+    const ms=Object.keys(grp[y]||{}).sort((a,b)=>b-a);
     const tot=ms.reduce((s,m)=>s+grp[y][m].length,0);
-    return `<div class="hgrp"><div class="hgh" onclick="tg('fformy${y}','afformy${y}')">📅 ${y}<span class="bdg bgr" style="margin-left:auto;">${tot}</span><span id="afformy${y}" style="margin-left:6px;">▼</span></div>
-    <div id="fformy${y}" class="hgb">${ms.map(m=>{
+    return formationHistoryYearGroup('fform',y,tot,ms.length?ms.map(m=>{
       const tm=grp[y][m].length;
       return `<div class="hsub" onclick="tg('fform${y}${m}','afform${y}${m}')">${MO[parseInt(m)]}<span class="bdg bgr" style="margin-left:6px;">${tm}</span><span id="afform${y}${m}" style="margin-left:auto;">▼</span></div>
       <div id="fform${y}${m}">${grp[y][m].map(f=>{
@@ -31686,68 +31694,58 @@ function rFormFormList(){
           ${isSuperAdmin()?`<button class="btn sm danger" style="font-size:10px;padding:1px 5px;margin-left:4px;" onclick="event.stopPropagation();deleteFormEntry('form','${f.id}')">🗑</button>`:''}
         </div>`;
       }).join('')}</div>`;
-    }).join('')}</div></div>`;
+    }).join(''):'<div style="color:var(--t2);font-size:13px;">Aucune formation enregistrée en '+y+'.</div>');
   }).join('');
 }
 
 function rFormStagRecap(){
-  const el=document.getElementById('formstag-recap');
-  if(!el)return;
-  const data=formStagGetData().filter(function(f){return formationVisibleInHistory(f,false);});
-  const byAgent={};
-  data.forEach(f=>{
-    const mins=formMinsTotal(f);
-    (f.participants||[]).forEach(l=>{
-      if(!byAgent[l])byAgent[l]={total:0,sessions:[]};
-      byAgent[l].total+=mins;
-      byAgent[l].sessions.push({titre:f.titre,ddebut:f.ddebut,dfin:f.dfin,duree:formMinsToStr(mins),ref:f.ref});
-    });
-  });
-  const agents=[...(USERS||[])].filter(function(u){return hasAdministrativeAccount()||CU&&u.l===CU.l;}).sort((a,b)=>a.nom.localeCompare(b.nom,'fr'));
-  const rows=agents.filter(u=>byAgent[u.l]).map(u=>{
-    const d=byAgent[u.l];
-    return `<div class="ivr" style="border-left-color:var(--blu);">
-      <div class="ivrl" onclick="formToggleDetail(this)" style="cursor:pointer;">
-        <div class="ivrn"><strong>${u.nom} ${u.prenom}</strong></div>
-        <div class="ivrc">${d.sessions.length} formation${d.sessions.length>1?'s':''} · Total : <strong>${formMinsToStr(d.total)}</strong></div>
-      </div>
-      <span class="bdg bb">${formMinsToStr(d.total)}</span>
-      <div class="form-detail" style="display:none;width:100%;margin-top:6px;padding-top:6px;border-top:1px solid var(--brd);">
-        ${d.sessions.map(s=>`<div style="font-size:11px;color:var(--t2);padding:2px 0;">${s.ddebut}${s.dfin!==s.ddebut?' → '+s.dfin:''} — ${s.titre}${s.ref?' ['+s.ref+']':''} (${s.duree})</div>`).join('')}
-      </div>
-    </div>`;
-  }).join('');
-  el.innerHTML=rows||'<div style="text-align:center;padding:16px;color:var(--t2);font-size:13px;">Aucun stagiaire enregistré.</div>';
+  rFormRecapByYear('stag');
 }
 
 function rFormFormRecap(){
-  const el=document.getElementById('formform-recap');
+  rFormRecapByYear('form');
+}
+
+function rFormRecapByYear(kind){
+  const isTrainer=kind==='form';
+  const el=document.getElementById(isTrainer?'formform-recap':'formstag-recap');
   if(!el)return;
-  const data=formFormGetData().filter(function(f){return formationVisibleInHistory(f,false);});
-  const byAgent={};
+  const data=(isTrainer?formFormGetData():formStagGetData()).filter(function(f){return formationVisibleInHistory(f,false);});
+  const byYear={};
   data.forEach(f=>{
-    const mins=formMinsTotal(f);
-    (f.participants||[]).forEach(l=>{
-      if(!byAgent[l])byAgent[l]={total:0,sessions:[]};
-      byAgent[l].total+=mins;
-      byAgent[l].sessions.push({titre:f.titre,ddebut:f.ddebut,dfin:f.dfin,duree:formMinsToStr(mins),ref:f.ref});
+    const years=[...new Set(formationTrainingDays(f).map(function(day){return day.slice(0,4);}))];
+    if(!years.length&&/^\d{4}-/.test(f.ddebut||''))years.push(f.ddebut.slice(0,4));
+    years.forEach(function(year){
+      if(!byYear[year])byYear[year]={count:0,agents:{}};
+      const group=byYear[year];group.count++;
+      const mins=formMinsTotal(f,year);
+      (f.participants||[]).forEach(function(login){
+        if(!group.agents[login])group.agents[login]={total:0,sessions:[]};
+        group.agents[login].total+=mins;
+        group.agents[login].sessions.push({titre:f.titre,ddebut:f.ddebut,dfin:f.dfin,duree:formMinsToStr(mins),ref:f.ref});
+      });
     });
   });
   const agents=[...(USERS||[])].filter(function(u){return hasAdministrativeAccount()||CU&&u.l===CU.l;}).sort((a,b)=>a.nom.localeCompare(b.nom,'fr'));
-  const rows=agents.filter(u=>byAgent[u.l]).map(u=>{
+  el.innerHTML=formationHistoryYears(byYear).map(function(year){
+    const group=byYear[year]||{count:0,agents:{}};
+    const byAgent=group.agents;
+    const rows=agents.filter(u=>byAgent[u.l]).map(u=>{
     const d=byAgent[u.l];
-    return `<div class="ivr" style="border-left-color:var(--grn);">
+    return `<div class="ivr" style="border-left-color:var(--${isTrainer?'grn':'blu'});">
       <div class="ivrl" onclick="formToggleDetail(this)" style="cursor:pointer;">
-        <div class="ivrn"><strong>${u.nom} ${u.prenom}</strong></div>
+        <div class="ivrn"><strong>${escHtml(u.nom)} ${escHtml(u.prenom)}</strong></div>
         <div class="ivrc">${d.sessions.length} formation${d.sessions.length>1?'s':''} · Total : <strong>${formMinsToStr(d.total)}</strong></div>
       </div>
-      <span class="bdg bg2">${formMinsToStr(d.total)}</span>
+      <span class="bdg ${isTrainer?'bg2':'bb'}">${formMinsToStr(d.total)}</span>
       <div class="form-detail" style="display:none;width:100%;margin-top:6px;padding-top:6px;border-top:1px solid var(--brd);">
-        ${d.sessions.map(s=>`<div style="font-size:11px;color:var(--t2);padding:2px 0;">${s.ddebut}${s.dfin!==s.ddebut?' → '+s.dfin:''} — ${s.titre}${s.ref?' ['+s.ref+']':''} (${s.duree})</div>`).join('')}
+        ${d.sessions.map(s=>`<div style="font-size:11px;color:var(--t2);padding:2px 0;">${escHtml(s.ddebut)}${s.dfin!==s.ddebut?' → '+escHtml(s.dfin):''} — ${escHtml(s.titre)}${s.ref?' ['+escHtml(s.ref)+']':''} (${s.duree})</div>`).join('')}
       </div>
     </div>`;
+    }).join('');
+    const empty='<div style="color:var(--t2);font-size:13px;">Aucune heure de formation enregistrée en '+year+'.</div>';
+    return formationHistoryYearGroup(isTrainer?'fformrecap':'fstagrecap',year,group.count,rows||empty);
   }).join('');
-  el.innerHTML=rows||'<div style="text-align:center;padding:16px;color:var(--t2);font-size:13px;">Aucun formateur enregistré.</div>';
 }
 
 function formToggleDetail(ivrl){
@@ -32071,7 +32069,6 @@ function rFmpaList(){
   const list=document.getElementById('fmpa-list');
   if(!list)return;
   const data=fmpaGetData().filter(function(f){return formationVisibleInHistory(f,true);});
-  if(!data.length){list.innerHTML='<div style="text-align:center;padding:20px;color:var(--t2);font-size:13px;">Aucune FMPA enregistrée.</div>';return;}
   const sorted=[...data].sort((a,b)=>b.date.localeCompare(a.date)||b.ts-a.ts);
   const isAdmin=isAdminModeActive();
   const MO=['','Janvier','Février','Mars','Avril','Mai','Juin','Juillet','Août','Septembre','Octobre','Novembre','Décembre'];
@@ -32082,12 +32079,11 @@ function rFmpaList(){
     if(!grp[y][m])grp[y][m]=[];
     grp[y][m].push(f);
   });
-  const ys=Object.keys(grp).sort((a,b)=>b-a);
+  const ys=formationHistoryYears(grp);
   list.innerHTML=ys.map(y=>{
-    const ms=Object.keys(grp[y]).sort((a,b)=>b-a);
+    const ms=Object.keys(grp[y]||{}).sort((a,b)=>b-a);
     const tot=ms.reduce((s,m)=>s+grp[y][m].length,0);
-    return `<div class="hgrp"><div class="hgh" onclick="tg('fmpay${y}','afmpay${y}')">📅 ${y}<span class="bdg bgr" style="margin-left:auto;">${tot}</span><span id="afmpay${y}" style="margin-left:6px;">▼</span></div>
-    <div id="fmpay${y}" class="hgb">${ms.map(m=>{
+    return formationHistoryYearGroup('fmpa',y,tot,ms.length?ms.map(m=>{
       const tm=grp[y][m].length;
       return `<div class="hsub" onclick="tg('fmpam${y}${m}','afmpam${y}${m}')">${MO[parseInt(m)]}<span class="bdg bgr" style="margin-left:6px;">${tm}</span><span id="afmpam${y}${m}" style="margin-left:auto;">▼</span></div>
       <div id="fmpam${y}${m}">${grp[y][m].map(f=>{
@@ -32103,7 +32099,7 @@ function rFmpaList(){
           ${isSuperAdmin()?`<button class="btn sm danger" style="font-size:10px;padding:1px 5px;" onclick="event.stopPropagation();deleteFmpa('${f.id}')">🗑</button>`:''}
         </div>`;
       }).join('')}</div>`;
-    }).join('')}</div></div>`;
+    }).join(''):'<div style="color:var(--t2);font-size:13px;">Aucune FMPA enregistrée en '+y+'.</div>');
   }).join('');
 }
 
@@ -37318,7 +37314,7 @@ let AGAI_NOTIFICATION_SW=null;
 function agaiNotificationWorker(){
   if(AGAI_NOTIFICATION_SW)return AGAI_NOTIFICATION_SW;
   if(typeof navigator==='undefined'||!('serviceWorker' in navigator))return Promise.resolve(null);
-  AGAI_NOTIFICATION_SW=navigator.serviceWorker.register('agai-push-sw.js?v=V202612_0062',{scope:'/AGAI/'})
+  AGAI_NOTIFICATION_SW=navigator.serviceWorker.register('agai-push-sw.js?v=V202701_0063',{scope:'/AGAI/'})
     .catch(function(){return null;});
   return AGAI_NOTIFICATION_SW;
 }

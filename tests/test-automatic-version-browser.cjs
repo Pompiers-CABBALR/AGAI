@@ -10,7 +10,8 @@ const file=process.env.AGAI_TEST_BUNDLE==='1'?'app.js':'modules/15-storage-js.js
 const source=fs.readFileSync(path.join(root,file),'utf8');
 const prefix=source.slice(source.indexOf("const APP_VERSION="),source.indexOf("const STORAGE_KEY="));
 const current=(prefix.match(/const APP_VERSION='([^']+)'/)||[])[1];
-const newer='V202612_9998';
+assert.match(current,/^V\d{6}_\d{4}$/);
+const newer=current.replace(/\d{4}$/,serial=>String(Number(serial)+1).padStart(4,'0'));
 
 function html(url){
  const scenario=url.searchParams.get('scenario'),arrived=url.searchParams.get('appVersion')===newer;
