@@ -14059,6 +14059,26 @@ function rAstrPlanning(){
   const todayStr=getDS(now);
   const gran=EQUIPES.reduce((mn,e)=>Math.min(mn,validDispoGranularity(e.granularity)),60);
 
+  // Rangs de départ : même ordre que piquetDepartureLabel, sans modifier
+  // le catalogue ni les affectations. Les libellés inconnus gardent X.
+  const departureRanks=new Map();
+  for(const type of ['VTU','VPI']){
+    const names=(ASTR_CONFIG.engins||[]).filter(function(name){return new RegExp('^'+type,'i').test(name);});
+    if(names.length)sortVehicleNames(names).forEach(function(name,index){departureRanks.set(name,index+1);});
+  }
+  function departureMarker(piquets,conflict){
+    const names=Array.from(new Set(piquets.map(function(p){return String(p.engin||'');})));
+    const ranks=Array.from(new Set(names.map(function(name){return departureRanks.get(name)||0;}))).sort(function(a,b){return a-b;});
+    const codes=ranks.map(function(rank){return 'X'+(rank||'')+(conflict?'!':'');});
+    const label=names.map(function(name){return departureRanks.has(name)&&typeof piquetDepartureLabel==='function'
+      ?piquetDepartureLabel(name):(name||'Piquet')+' — rang non identifié';}).join(' ; ');
+    // Deux affectations simultanées restent toutes les deux visibles. La
+    // barre conserve aussi un texte clair dans l'export PDF du planning.
+    const html='<span class="astr-departure-marker" style="font-size:'+(codes.length>1?9:10)+'px;font-weight:700;display:inline-flex;flex-direction:column;line-height:1.05;">'
+      +codes.map(function(code,index){return '<span>'+code+(index<codes.length-1?'/':'')+'</span>';}).join('')+'</span>';
+    return {html:html,label:label};
+  }
+
   // Équipes de garde
   const equipeGroups=planningEquipeGroups(wk);
   const eq1=equipeGroups.find(group=>group.tone==='forte')?.eq||null;
@@ -14289,7 +14309,7 @@ function rAstrPlanning(){
 
         // Piquet sur ce créneau ? — minutes absolues depuis lundi 00h00
         const slotAbsWeekMin=(di+slotDayOff)*1440+slotAbsMin;
-        const hasPiquet=piquetsSemaine.some(function(p){
+        const slotPiquets=piquetsSemaine.filter(function(p){
           const membres=p.membres&&p.membres.length?p.membres:[
             p.chefAgres?{login:p.chefAgres,hDebut:p.debut,hFin:p.fin}:null,
             p.conducteur?{login:p.conducteur,hDebut:p.debut,hFin:p.fin}:null,
@@ -14310,6 +14330,7 @@ function rAstrPlanning(){
             return slotAbsWeekMin>=pDebAbs&&slotAbsWeekMin<pFinAbs;
           });
         });
+        const hasPiquet=slotPiquets.length>0;
 
         if(unavailable){
           const unavailableClass=unavailable.kind==='formation'?'astr-formation':'astr-personnel-unavailable';
@@ -14317,16 +14338,17 @@ function rAstrPlanning(){
         } else if(isDispo){
           roleCounts[roleKey][s]++;
           if(hasPiquet){
-            // Disponible ET en piquet : fond vert clair + croix couleur équipe
-            html+=`<td${currentCellClass} style="padding:0;border-bottom:0.5px solid #f0f0f0;border-right:0.5px solid #e5e7eb;text-align:center;background:#DCFCE7;"><span style="font-size:11px;font-weight:700;color:${eqColor};">X</span></td>`;
+            const marker=departureMarker(slotPiquets,false);
+            html+=`<td${currentCellClass} title="${escHtml(marker.label)}" aria-label="${escHtml(marker.label)}" style="padding:0;border-bottom:0.5px solid #f0f0f0;border-right:0.5px solid #e5e7eb;text-align:center;background:#DCFCE7;color:${eqColor};">${marker.html}</td>`;
           } else {
             // Disponible : vert
             html+=`<td${currentCellClass} style="padding:0;border-bottom:0.5px solid #f0f0f0;border-right:0.5px solid #e5e7eb;background:#22C55E;"></td>`;
           }
         } else if(hasPiquet){
           const declared=DISPOS[wk]?.[login]?.[dispoKey];
-          const conflictLabel=declared===false?'Piquet sur une indisponibilité déclarée — affectation à vérifier':'Piquet sans disponibilité déclarée — affectation à vérifier';
-          html+=`<td class="astr-piquet-conflict${s===currentSlotIndex?' astr-current-slot':''}" title="${escHtml(conflictLabel)}" aria-label="${escHtml(conflictLabel)}" style="padding:0;border-bottom:0.5px solid #f0f0f0;border-right:0.5px solid #e5e7eb;text-align:center;background:${declared===false?'#FEE2E2':'#FEF3C7'};"><span style="font-size:11px;font-weight:700;color:#991B1B;">X!</span></td>`;
+          const marker=departureMarker(slotPiquets,true);
+          const conflictLabel=(declared===false?'Piquet sur une indisponibilité déclarée — affectation à vérifier':'Piquet sans disponibilité déclarée — affectation à vérifier')+' · '+marker.label;
+          html+=`<td class="astr-piquet-conflict${s===currentSlotIndex?' astr-current-slot':''}" title="${escHtml(conflictLabel)}" aria-label="${escHtml(conflictLabel)}" style="padding:0;border-bottom:0.5px solid #f0f0f0;border-right:0.5px solid #e5e7eb;text-align:center;color:#991B1B;background:${declared===false?'#FEE2E2':'#FEF3C7'};">${marker.html}</td>`;
         } else if(!lifecycleAllowed||DISPOS[wk]?.[login]?.[dispoDay+'_'+dispoIdx]===false){
           // Indisponible : rouge
           html+=`<td${currentCellClass} style="padding:0;border-bottom:0.5px solid #f0f0f0;border-right:0.5px solid #e5e7eb;background:#EF4444;"></td>`;
@@ -14415,7 +14437,8 @@ function rAstrPlanning(){
   const sansEqLeg=USERS.filter(u=>!getEquipeOfUser(u.l,wk));
   document.getElementById('astr-legende').innerHTML=
     '<div style="display:flex;align-items:center;gap:5px;font-size:11px;"><div style="width:20px;height:12px;border-radius:2px;background:#22C55E;border:1px solid #16A34A;"></div>Disponible</div>'
-    +'<div style="display:flex;align-items:center;gap:5px;font-size:11px;"><div style="width:20px;height:12px;border-radius:2px;background:#DCFCE7;border:1px solid #16A34A;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:10px;color:#166534;">X</div>Dispo + piquet</div>'
+    +'<div style="display:flex;align-items:center;gap:5px;font-size:11px;"><div style="width:20px;height:12px;border-radius:2px;background:#DCFCE7;border:1px solid #16A34A;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:10px;color:#166534;">X1</div>Dispo + piquet du 1er départ</div>'
+    +'<div style="display:flex;align-items:center;gap:5px;font-size:11px;"><div style="width:24px;height:12px;border-radius:2px;background:#DCFCE7;border:1px solid #16A34A;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:10px;color:#166534;">X2</div>Dispo + piquet du 2e départ</div>'
     +'<div style="display:flex;align-items:center;gap:5px;font-size:11px;"><div style="padding:0 3px;border-radius:2px;background:#FEE2E2;color:#991B1B;font-weight:700;">X!</div>Affectation à vérifier : indisponible ou non renseigné</div>'
     +'<div style="display:flex;align-items:center;gap:5px;font-size:11px;"><div style="width:20px;height:12px;border-radius:2px;background:#EF4444;border:1px solid #DC2626;"></div>Indisponible</div>'
     +'<div style="display:flex;align-items:center;gap:5px;font-size:11px;"><div style="width:20px;height:12px;border-radius:2px;background:#fff;border:1px solid #e5e7eb;"></div>Non renseign\u00e9</div>'
@@ -22438,7 +22461,7 @@ function exportAdminMonthlyExcel(){
 //   1. L'app vérifie périodiquement si une version plus récente est en ligne.
 //   2. À l'ouverture ou au retour au premier plan, recharger seulement au repos.
 //   3. Une saisie, une opération ou une file en attente conserve le bandeau manuel.
-const APP_VERSION='V202701_0068';
+const APP_VERSION='V202701_0069';
 const _VER_CHECK_MS=2*60*1000;      // contrôle toutes les 2 minutes
 let _verNouvelle=null;              // version détectée en ligne
 let _verReloading=false;
@@ -35822,13 +35845,19 @@ async function exportAstrPlanningPDF(){
           row.slots.forEach(function(cell,slot){
             const x=slotX+slot*slotW;
             drawBox(x,top,slotW,height,pdfColor(cell.bg,count?headerBg:white),line);
-            if(cell.text)drawLabel(cell.text,x+0.3,top,slotW-0.6,height,
-              Math.min(count?6:7,height-1),count?bold:regular,pdfColor(cell.fg,dark),true);
+            if(cell.text){
+              const marks=/^X\d*!?(?:\/X\d*!?)*$/.test(cell.text)?cell.text.split('/'):[cell.text];
+              marks.forEach(function(mark,index){
+                const markH=height/marks.length;
+                drawLabel(mark,x+0.3,top+index*markH,slotW-0.6,markH,
+                  Math.min(count?6:7,markH-1),count?bold:regular,pdfColor(cell.fg,dark),true);
+              });
+            }
           });
         }
         top+=height;
       });
-      drawLabel('Vert : disponible | Vert clair + X : piquet | X! : affectation à vérifier | Rouge : indisponible | Gris : absence | FOR : formation',
+      drawLabel('Vert : disponible | X1 : 1er départ | X2 : 2e départ | ! : affectation à vérifier | Rouge : indisponible | Gris : absence | FOR : formation',
         margin+2,pageH-margin-20,contentW-4,10,6.5,regular,muted,false);
       drawLabel('Page '+(index+1)+' / 7 - Vue affichée au moment de l\'export',
         margin+contentW*0.60,pageH-margin-10,contentW*0.40-2,9,6.5,regular,muted,true);
@@ -37549,7 +37578,7 @@ let AGAI_NOTIFICATION_SW=null;
 function agaiNotificationWorker(){
   if(AGAI_NOTIFICATION_SW)return AGAI_NOTIFICATION_SW;
   if(typeof navigator==='undefined'||!('serviceWorker' in navigator))return Promise.resolve(null);
-  AGAI_NOTIFICATION_SW=navigator.serviceWorker.register('agai-push-sw.js?v=V202701_0068',{scope:'/AGAI/'})
+  AGAI_NOTIFICATION_SW=navigator.serviceWorker.register('agai-push-sw.js?v=V202701_0069',{scope:'/AGAI/'})
     .catch(function(){return null;});
   return AGAI_NOTIFICATION_SW;
 }
