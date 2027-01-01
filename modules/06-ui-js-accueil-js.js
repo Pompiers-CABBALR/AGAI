@@ -521,7 +521,7 @@ function rAccueilAstreinte(){
   }
 
   // ── 2. PIQUETS ─────────────────────────────────────────────
-  const piquetsSemaine=PIQUETS[wk]||[];
+  const piquetsSemaine=visiblePiquetsForWeek(wk);
 
   // Helper : est-ce que l'agent est dans ce piquet, et quel est son rôle et ses heures ?
   function agentDansPiquet(p,login){
@@ -681,7 +681,7 @@ function rAccueilAstreinte(){
     weeks.forEach(function(week){
       const base=new Date(Number(week.slice(0,4)),Number(week.slice(4,6))-1,Number(week.slice(6,8)));
       const startMinute=astrScheduleForWeek(week).weekStartHour*60;
-      (PIQUETS[week]||[]).forEach(function(p){
+      visiblePiquetsForWeek(week).forEach(function(p){
         const dayIdx=JOURS_FULL.indexOf(p.jour);
         if(dayIdx<0||!p.debut||!p.fin)return;
         const from=timeToMin(p.debut),to=timeToMin(p.fin);

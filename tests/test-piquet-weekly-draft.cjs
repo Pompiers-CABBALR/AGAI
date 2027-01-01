@@ -33,6 +33,7 @@ function contextFor(users,options={}){
     {id:'faible',membres:['ca-b','conducteur-b']}
   ];
   const context={
+    canReadAstrWeek:()=>true, // Ce banc vérifie les heures d'un planning déjà publié.
     USERS:users,DISPOS:{week:dispos},PIQUETS:{week:options.existing||[]},
     PIQUETS_VALIDATED:{},PLANNING_ROTATIONS:{week:['forte','faible']},
     CURRENT_CASERNE_ID:'CIS05',astrPiquetWeek:0,
@@ -585,7 +586,7 @@ test('le piquet actif respecte la relève de nuit, y compris le lundi avant 08 h
     const sunday={jour:'Dimanche',debut:'00:00',fin:'02:00',chefAgres:'ca-b',conducteur:'marien.matthis'};
     let now=new Date(2026,9,27,1,30);
     const context={
-      N:()=>now,PIQUETS:{'20261026':[monday],'20261019':[sunday]},
+      canReadAstrWeek:()=>true,N:()=>now,PIQUETS:{'20261026':[monday],'20261019':[sunday]},
       ASTR_CONFIG:{weekStartHour:8},JOURS_FULL:days,
       astrScheduleForWeek:()=>({weekStartHour:8,afternoonStart:12,eveningStart:18,nightStart:24}),
       timeToMin:value=>Number(value.slice(0,2))*60+Number(value.slice(3)),

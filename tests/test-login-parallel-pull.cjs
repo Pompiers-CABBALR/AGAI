@@ -14,6 +14,7 @@ function reader(file, fetchRows) {
   const context = {
     RC_PULL_PAGE_SIZE: 500,
     RC_REST: 'https://example.test/records',
+    RC_READ_REST: 'https://example.test/agai_records_sync',
     _sbHeaders: {},
     PERSONNEL_SECURE_CIS05_PILOT: false,
     _rcPullScopeFilter: () => '&caserne=in.(_GLOBAL,CIS05)',

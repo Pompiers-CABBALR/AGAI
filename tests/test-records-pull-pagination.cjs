@@ -29,6 +29,7 @@ async function readWithServerCap(file, serverCap, totalRows) {
   const context = {
     RC_PULL_PAGE_SIZE: pageSize,
     RC_REST: 'https://example.invalid/records',
+    RC_READ_REST: 'https://example.invalid/agai_records_sync',
     _sbHeaders: {},
     PERSONNEL_SECURE_CIS05_PILOT: false,
     _rcPullScopeFilter: () => '&caserne=in.(_GLOBAL,CIS05)',

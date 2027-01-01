@@ -2010,6 +2010,9 @@ async function _sbMigrateFromJsonbin(){
 
 const RC_SEP = '__'; // séparateur d'id : CIS02__iv__APL_2026_000009
 const RC_REST = SB_URL + '/rest/v1/records';
+// La vue conserve les règles de lecture des fiches et ne transmet au
+// personnel que ses disponibilités et les semaines publiées.
+const RC_READ_REST = SB_URL + '/rest/v1/agai_records_sync';
 const RC_ATOMIC_RPC = SB_URL + '/rest/v1/rpc/'
   + (PERSONNEL_ONLINE_GATE?'agai_atomic_upsert_record_auth':'agai_atomic_upsert_record');
 const RC_NOTICE_CLASSIFY_RPC = SB_URL + '/rest/v1/rpc/agai_classify_completed_notice';
@@ -3318,6 +3321,7 @@ function _rcAssembleCaserne(rows,cid){
       const c = r.data||{};
       out.piquets=c.piquets||{}; out.planningRotations=c.planningRotations||{};
       out.disposValidated=c.disposValidated||{}; out.piquetsValidated=c.piquetsValidated||{};
+      out._planningRead=c._planningRead||null;
       out.astrConfig=c.astrConfig||{};
       out.astrTelData=c.astrTelData||{};
       out.astrTelParams=c.astrTelParams||{};
@@ -4105,7 +4109,7 @@ async function _rcFetchAllActiveRows(scopeFilter,parallelLogin){
     for(let page=0;page<200;page++){
       const query='?deleted=eq.false&select=id,caserne,type,data,deleted&order=id.asc&limit='+RC_PULL_PAGE_SIZE
         +fixedScope+typeFilter+(lastId?'&id=gt.'+encodeURIComponent(lastId):'');
-      const resp=await _agaiFetchWithTimeout(RC_REST+query,{headers:_sbHeaders},45000);
+      const resp=await _agaiFetchWithTimeout(RC_READ_REST+query,{headers:_sbHeaders},45000);
       if(!resp.ok){
         if(PERSONNEL_SECURE_CIS05_PILOT){
           const detail=await resp.json().catch(function(){return{};});
@@ -4139,6 +4143,11 @@ async function _rcFetchAllActiveRows(scopeFilter,parallelLogin){
   return _rcUniqueRowsById(parts[0].concat(parts[1])).sort(function(a,b){
     return a.id<b.id?-1:a.id>b.id?1:0;
   });
+}
+
+function _rcCanMergeCachedDispo(station,wk,login){
+  if(!(station&&station._planningRead&&station._planningRead.restricted===true))return true;
+  return !!(CU&&login===CU.l)||(station.disposValidated[wk]===true&&station.piquetsValidated[wk]===true);
 }
 
 function _rcRenderViewsAfterPull(deferViewsUntilLogin){
@@ -4308,6 +4317,10 @@ async function _rcPull(silent,deferViewsUntilLogin,skipPendingPush){
       Object.keys(localDispos).forEach(function(wk){
         if(!remoteDispos[wk])remoteDispos[wk]={};
         Object.keys(localDispos[wk]||{}).forEach(function(login){
+          // Une ancienne copie de lecture ne doit ni réapparaître ni être
+          // réenvoyée comme une saisie. Les lignes en attente restent dans
+          // leur file durable, sans suppression ni arbitrage automatique.
+          if(!_rcCanMergeCachedDispo(data.CASERNE_DATA[activeCid],wk,login))return;
           const localRow={wk:wk,login:login,slots:localDispos[wk][login]||{}};
           const remoteRow={wk:wk,login:login,slots:remoteDispos[wk][login]||{}};
           const resolved=_rcMergeDispoRows(localRow,remoteRow);

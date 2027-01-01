@@ -48,6 +48,7 @@ function harness(){
   for(const name of ['weekKey','validDispoGranularity','dispoGranularityFor','getSlotsPerDay','getSlotsForDay','jourLabel','slotToLabelDay','dispoDayLabel','planningEquipeGroups','canExportAstrPlanningPDF','personnelPlanningSlotRange','personnelPlanningWeekContext','personnelPlanningSlotState','personnelPlanningLegendHTML','personnelPlanningCheckContext','personnelDispoSlotAllowed','renderDispoAgentBlock','rAstrPlanning','setAllDispoFor'])load(c,planning,name);
   c.timeToMin=c.hhmmToMinutes;
   const context=()=>c.personnelPlanningWeekContext(wk);
+  for(const name of ['astrWeekIsPublished','canReadAstrWeek','canReadAstrDispo','visiblePiquetsForWeek'])load(c,planning,name);
   const state=(login,day,minute,duration=60,ctx=context())=>{const r=c.personnelPlanningSlotRange(wk,day,minute,duration);return c.personnelPlanningSlotState(login,r.start,r.end,ctx);};
   const form=(extra={})=>({id:'formation',titre:'Formation test',ddebut:'2026-10-19',dfin:'2026-10-19',hmatind:'09:00',hmatinf:'12:00',hapremd:'14:00',hapremf:'17:00',participants:['bob'],...extra});
   return {c,users,data,wk,dispos,events,element,context,state,form};
