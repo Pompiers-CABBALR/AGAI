@@ -34,6 +34,10 @@ function main() {
   if (mode !== '--check' && mode !== '--write') {
     throw new Error('Usage : node scripts/build-app-bundle.cjs --check|--write');
   }
+  if (mode === '--check' && process.env.GITHUB_ACTIONS === 'true') {
+    const { checkRepositoryRelease } = require('./check-release-version.cjs');
+    console.log(JSON.stringify(checkRepositoryRelease({ root })));
+  }
   const expected = buildBundle();
   if (mode === '--write') {
     fs.writeFileSync(bundlePath, expected, 'utf8');
