@@ -159,13 +159,19 @@ async function exportAstrPlanningPDF(){
           row.slots.forEach(function(cell,slot){
             const x=slotX+slot*slotW;
             drawBox(x,top,slotW,height,pdfColor(cell.bg,count?headerBg:white),line);
-            if(cell.text)drawLabel(cell.text,x+0.3,top,slotW-0.6,height,
-              Math.min(count?6:7,height-1),count?bold:regular,pdfColor(cell.fg,dark),true);
+            if(cell.text){
+              const marks=/^X\d*!?(?:\/X\d*!?)*$/.test(cell.text)?cell.text.split('/'):[cell.text];
+              marks.forEach(function(mark,index){
+                const markH=height/marks.length;
+                drawLabel(mark,x+0.3,top+index*markH,slotW-0.6,markH,
+                  Math.min(count?6:7,markH-1),count?bold:regular,pdfColor(cell.fg,dark),true);
+              });
+            }
           });
         }
         top+=height;
       });
-      drawLabel('Vert : disponible | Vert clair + X : piquet | X! : affectation à vérifier | Rouge : indisponible | Gris : absence | FOR : formation',
+      drawLabel('Vert : disponible | X1 : 1er départ | X2 : 2e départ | ! : affectation à vérifier | Rouge : indisponible | Gris : absence | FOR : formation',
         margin+2,pageH-margin-20,contentW-4,10,6.5,regular,muted,false);
       drawLabel('Page '+(index+1)+' / 7 - Vue affichée au moment de l\'export',
         margin+contentW*0.60,pageH-margin-10,contentW*0.40-2,9,6.5,regular,muted,true);
