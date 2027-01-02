@@ -175,7 +175,7 @@ function rAdm(){
   const sorted=sortByName((PERSONNEL_ONLINE_GATE?USERS.filter(function(user){
     return ['actif','arret'].includes(personnelStatusAt(user));
   }):USERS)
-    .filter(function(user){return (!cc||user.l!==cc.l)&&(!trainingLead||user.l!==trainingLead.user.l);}));
+    .filter(function(user){return !user._operationalExternal&&(!cc||user.l!==cc.l)&&(!trainingLead||user.l!==trainingLead.user.l);}));
   const today=PERSONNEL_ONLINE_GATE?personnelLocalDate():'';
   const upcoming=PERSONNEL_ONLINE_GATE?USERS.flatMap(function(user){
     if(!user||cc&&user.l===cc.l)return [];
@@ -370,7 +370,8 @@ function openPersonnelLifecycle(encodedLogin){
     :'<div style="font-size:12px;color:var(--t2);margin-bottom:10px;">'+(isTransfer?'Une mutation exige la validation du superadministrateur.':'La réactivation de ce dossier est réservée au superadministrateur.')+'</div>')
     +'<div style="font-size:12px;font-weight:700;margin:15px 0 5px;">Historique des décisions</div>'
     +'<div style="max-height:220px;overflow:auto;"><table style="width:100%;font-size:11px;border-collapse:collapse;"><thead><tr><th>Date d’effet</th><th>Situation</th><th>Fin</th><th>Enregistré par</th></tr></thead><tbody>'
-    +personnelLifecycleHistoryRows(user)+'</tbody></table></div>';
+    +personnelLifecycleHistoryRows(user)+'</tbody></table></div>'
+    +(typeof personnelOpenCareer==='function'?'<button type="button" class="btn sm" style="margin-top:12px;" onclick="personnelOpenCareer(\''+encodeURIComponent(login)+'\')">Dossier de carrière et mutations</button>':'');
   document.getElementById('mo').style.display='flex';
   if(editable)personnelLifecycleSyncFields();
 }

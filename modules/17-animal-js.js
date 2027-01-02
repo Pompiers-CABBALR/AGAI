@@ -917,7 +917,7 @@ function _buildDataObject(){
       return;
     }
     data.CASERNE_DATA[cid]={
-      users:(d.users||[]).filter(u=>!u._isGlobalChefCorps).map(u=>({...u})),
+      users:(d.users||[]).filter(u=>!u._isGlobalChefCorps&&!u._operationalExternal).map(u=>({...u})),
       ivs:(d.ivs||[]).map(iv=>({...iv})),
       pilpIvs:(d.pilpIvs||[]).map(iv=>({...iv})),
       equipes:(d.equipes||[]).map(e=>({...e})),
@@ -1741,6 +1741,8 @@ function agaiApplyAdminStationHeader(){
   if(CU&&CU.appRole==='administrateur_caserne'&&CURRENT_CASERNE_ID&&CURRENT_CASERNE_ID!==CU.caserneId)
     _sbHeaders['x-agai-admin-caserne']=CURRENT_CASERNE_ID;
   else delete _sbHeaders['x-agai-admin-caserne'];
+  delete _sbHeaders['x-agai-operational-caserne'];
+  if(typeof personnelOperationalContext==='function'&&personnelOperationalContext())_sbHeaders['x-agai-operational-caserne']=CURRENT_CASERNE_ID;
 }
 
 // ── Découpe l'objet global en lignes par caserne + 1 ligne _GLOBAL ──
@@ -2571,6 +2573,11 @@ async function _rcTeamPiquetSaveAttempt(row){
 }
 function _rcRowWritableHere(row){
   if(!row)return false;
+  if(row.data&&row.data._operationalExternal)return false;
+  if(row.data&&row.data._personnelReadRestricted)return false;
+  if(row.type==='user'&&row.data&&row.data._personnelTransferredOut)return false;
+  if(typeof personnelOperationalContext==='function'&&personnelOperationalContext()
+    &&!['iv','pilp','renfort','login'].includes(row.type))return false;
   // La politique serveur refuse la configuration aux agents. Ne jamais
   // recréer sur leur appareil une ligne impossible à transmettre.
   if(row.type==='config'&&!_rcCanWriteStationConfig()&&!_rcCanWriteTeamPiquetConfig())return false;
@@ -3340,7 +3347,7 @@ function _rcSplitCaserne(cid, d){
   // Users : une ligne par login
   (d.users||[]).forEach(function(u){
     if(!u || !u.l) return;
-    if(u._isGlobalChefCorps)return;
+    if(u._isGlobalChefCorps||u._operationalExternal)return;
     rows.push({ id:_rcId(cid,'user',u.l), caserne:cid, type:'user',
       data:PERSONNEL_ONLINE_GATE?_rcAccountWithoutCredential(u):u, deleted:!!u._deleted });
   });
@@ -4452,7 +4459,7 @@ async function _rcPull(silent,deferViewsUntilLogin,skipPendingPush){
     }
     // Le changement de caserne ne doit jamais effacer la copie et la file
     // locale d'une autre caserne qui n'était pas incluse dans ce pull ciblé.
-    if(CU&&CU.appRole==='administrateur_caserne')Object.keys(CASERNE_DATA||{}).forEach(function(cid){
+    if(CU&&(CU.appRole==='administrateur_caserne'||CU.appRole==='responsable_formation'))Object.keys(CASERNE_DATA||{}).forEach(function(cid){
       if(!Object.prototype.hasOwnProperty.call(data.CASERNE_DATA,cid))data.CASERNE_DATA[cid]=CASERNE_DATA[cid];
     });
     _applyDataObject(data);
@@ -4461,6 +4468,7 @@ async function _rcPull(silent,deferViewsUntilLogin,skipPendingPush){
     }
     _postLoadInit();
     if(activeCid) syncCaserneContext();
+    if(typeof personnelRefreshExternalRoster==='function')personnelRefreshExternalRoster();
     if(requestedScope===''&&GLOBAL_ROLE==='superadmin'
       &&document.getElementById('global-view')?.style.display!=='none'
       &&typeof refreshSuperAdminStationRoster==='function')refreshSuperAdminStationRoster();

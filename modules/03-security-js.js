@@ -73,6 +73,10 @@ async function _agaiAuthFetchWithTimeout(url,options,timeoutMs){
   // L'authentification auxiliaire ne touche jamais au coupe-circuit de la
   // synchronisation opérationnelle, même si la fonction Edge est indisponible.
   const controller=new AbortController();
+  if(typeof personnelContextHeaders==='function'&&((typeof SB_REST==='string'&&String(url).startsWith(SB_REST+'/'))
+    ||(typeof AUTH_LINK_ENDPOINT==='string'&&url===AUTH_LINK_ENDPOINT))){
+    options=Object.assign({},options||{},{headers:personnelContextHeaders(options&&options.headers)});
+  }
   const timer=setTimeout(function(){controller.abort();},Math.max(1000,Number(timeoutMs)||6000));
   try{return await fetch(url,Object.assign({},options||{},{signal:controller.signal}));}
   finally{clearTimeout(timer);}
@@ -603,6 +607,7 @@ async function _agaiOnlineCheckCurrent(){
   try{
     const access=await _agaiOnlineCheckSavedSession(login,caserneId);
     if(access==='denied'&&CU&&CU.l===login&&SESSION_TOKEN===token){
+      if(typeof personnelBeforeAutomaticLogout==='function'&&!personnelBeforeAutomaticLogout())return;
       doLogout();
       const error=document.getElementById('lerr');
       if(error){error.style.display='block';error.textContent='Accès suspendu ou refusé par le serveur. Contactez votre administrateur.';}
@@ -766,7 +771,7 @@ function _agaiAuthLinkLoginEligible(login){
   return AUTH_LINK_MODE==='on'||AUTH_LINK_CANARY_LOGINS.has(String(login).trim().toLowerCase());
 }
 function _agaiAuthLinkEligible(account){
-  return !!(account&&_agaiAuthLinkLoginEligible(account.l));
+  return !!(account&&!account._operationalExternal&&!account._personnelTransferredOut&&_agaiAuthLinkLoginEligible(account.l));
 }
 function _agaiAuthOperationalReady(){
   const health=window._agaiSyncHealth||{};

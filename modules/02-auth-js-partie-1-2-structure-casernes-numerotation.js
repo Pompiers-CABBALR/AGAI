@@ -24,6 +24,9 @@ function personnelIsoDate(value){
 function personnelStatusAt(user,date){
   if(!user)return'actif';
   const day=personnelIsoDate(date)||personnelLocalDate();
+  if(user._operationalExternal&&user._operationalBlocked)return'arret';
+  const arrival=personnelIsoDate(user._personnelTransferredIn&&user._personnelTransferredIn.start);
+  if(arrival&&day<arrival)return'avant_arrivee';
   const exits=(Array.isArray(user._personnelExits)?user._personnelExits:[]).concat(user._personnelExit?[user._personnelExit]:[]);
   const activeExit=exits.filter(function(exit){
     const start=personnelIsoDate(exit&&exit.start),cancelled=personnelIsoDate(exit&&exit.cancelledFrom);
@@ -62,6 +65,8 @@ function personnelCanOperateForPeriod(user,startDate,endDate){
   const start=personnelIsoDate(startDate),end=personnelIsoDate(endDate||startDate);
   if(!start||!end||end<start)return false;
   if(!user)return false;
+  const arrival=personnelIsoDate(user._personnelTransferredIn&&user._personnelTransferredIn.start);
+  if(arrival&&start<arrival||user._operationalExternal&&user._operationalBlocked)return false;
   const blockedFrom=function(record){
     const date=personnelIsoDate(record&&record.start),cancelled=personnelIsoDate(record&&record.cancelledFrom);
     return !!date&&date<=end&&(!cancelled||cancelled>start);
@@ -75,7 +80,7 @@ function personnelCanOperateForPeriod(user,startDate,endDate){
   });
 }
 function personnelIsOnActiveRoster(user,date){
-  return !['demission','licenciement','retraite','mutation'].includes(personnelStatusAt(user,date));
+  return !['demission','licenciement','retraite','mutation','avant_arrivee'].includes(personnelStatusAt(user,date));
 }
 function personnelCurrentRecord(login){
   const wanted=String(login||'').trim().toLowerCase();if(!wanted)return null;
@@ -134,7 +139,7 @@ function personnelBuildTransferRecords(user,targetCaserneId,startDate,approvedBy
   const targetKnown=typeof CASERNES!=='undefined'&&CASERNES.some(function(c){return c&&c.id===target&&c.id!=='EMAJ';});
   const targetUsers=CASERNE_DATA&&CASERNE_DATA[target]&&CASERNE_DATA[target].users;
   if(!user||!user.l||user._isSA||!source||source===target||!targetKnown||!Array.isArray(targetUsers)
-    ||targetUsers.some(function(item){return item&&item.l===user.l;})||!start
+    ||targetUsers.some(function(item){return item&&item.l===user.l&&!item._personnelTransferredOut;})||!start
     ||!String(approvedBy||'').trim()||!String(requestId||'').trim()
     ||!personnelIsOnActiveRoster(user,start)||user._personnelTransferredOut)return null;
   const historical=JSON.parse(JSON.stringify(user));
@@ -149,6 +154,9 @@ function personnelBuildTransferRecords(user,targetCaserneId,startDate,approvedBy
   delete active._personnelTransferredOut;
   delete active._personnelTransferRequest;
   delete active._isSA;
+  delete active.role;
+  active.responsableFormation=false;
+  active._personnelLocalRolesReset=true;
   active.appRole='agent';
   active.rl='Utilisateur';
   active.rights=(Array.isArray(active.rights)?active.rights:[]).filter(function(right){return right!=='Administration';});
@@ -262,7 +270,7 @@ function getCaserneAdmins(caserneId){
     if(pascal)declared.push(pascal.l);
   }
   const admins=declared.map(function(login){
-    return data.users.find(function(user){return user&&user.l===login&&!user._isSA;});
+    return data.users.find(function(user){return user&&user.l===login&&!user._isSA&&!user._personnelTransferredOut&&!user._personnelLocalRolesReset&&!user._operationalExternal;});
   }).filter(Boolean);
   data.adminLogins=admins.map(function(admin){return admin.l;});
   data.adminLogin=data.adminLogins[0]||'';
@@ -277,6 +285,7 @@ function normalizeCaserneAdminAssignments(){
     data.adminLogins=[...adminLogins];
     data.adminLogin=data.adminLogins[0]||'';
     data.users.forEach(function(user){
+      if(user._personnelTransferredOut||user._operationalExternal)return;
       user.rights=Array.isArray(user.rights)?user.rights:[];
       if(user._isSA){
         ["Prise d'appel","Interventions","Historique complet","Chef d'agrès","Tireur PILP","Administration"].forEach(function(right){if(!user.rights.includes(right))user.rights.push(right);});
@@ -289,6 +298,7 @@ function normalizeCaserneAdminAssignments(){
 
 function deriveAccountRole(account){
   if(!account)return 'agent';
+  if(account._operationalExternal)return 'agent';
   if(account.role==='superadmin'||account._isSA)return 'superadmin';
   if(account.role==='chef_corps')return 'chef_corps';
   if(Array.isArray(account.rights)&&account.rights.includes('Administration'))return 'administrateur_caserne';
@@ -309,6 +319,7 @@ function normalizeAllAccountMetadata(){
     if(cid.startsWith('_'))return;
     const data=CASERNE_DATA[cid];
     (data&&Array.isArray(data.users)?data.users:[]).forEach(function(user){
+      if(user._personnelTransferredOut||user._operationalExternal)return;
       normalizePersonnelGradeHistory(user);
       user.grade=personnelGradeForDate(user,personnelGradeTodayIso())||user.grade;
       user.caserneId=cid;
@@ -605,8 +616,9 @@ function syncCaserneContext(){
   const equipeScope=normalizeEquipesForCaserne(CURRENT_CASERNE_ID,d);
   scheduleEquipeIsolationCleanup(CURRENT_CASERNE_ID,equipeScope);
   d.astrConfig=_rcSafeAstrConfig(d);
+  if(typeof personnelInjectExternalRoster==='function')personnelInjectExternalRoster(CURRENT_CASERNE_ID,d);
   USERS=d.users;IVS=d.ivs;PILP_IVS=d.pilpIvs||[];EQUIPES=d.equipes;DISPOS=d.dispos;PIQUETS=d.piquets;ASTR_CONFIG=d.astrConfig;DISPOS_VALIDATED=d.disposValidated||{};PIQUETS_VALIDATED=d.piquetsValidated||{};
-  USERS.forEach(function(user){user.caserneId=CURRENT_CASERNE_ID;user.appRole=deriveAccountRole(user);});
+  USERS.forEach(function(user){if(user._personnelTransferredOut)return;user.caserneId=CURRENT_CASERNE_ID;user.appRole=deriveAccountRole(user);});
   // Recharger PLANNING_ROTATIONS depuis les données caserne
   PLANNING_ROTATIONS=d.planningRotations||{};
   // Injecter le superadmin dans USERS s'il est rattaché à cette caserne
@@ -1201,6 +1213,7 @@ function findActiveDuplicateIntervention(nature,address,commune,excludeId){
 }
 function mkTL(s,h,who){return {s,h,who};}
 function canReadTrainerDirectory(){
+  if(typeof personnelOperationalContext==='function'&&personnelOperationalContext())return false;
   return !!CU&&['responsable_formation','chef_corps','superadmin'].includes(CU.appRole);
 }
 function hasFormationRight(){
@@ -1210,6 +1223,7 @@ function hasFormationRight(){
 }
 function hasFormationManageRight(){
   if(!CU)return false;
+  if(typeof personnelOperationalContext==='function'&&personnelOperationalContext())return false;
   if(isAdminModeActive()||isSuperAdmin())return true;
   if(CU.rights&&CU.rights.includes('Formation'))return true;
   // Vérifier aussi dans USERS (cas où CU est une référence directe)
@@ -1220,6 +1234,8 @@ function hasFormationManageRight(){
   return false;
 }
 function hasRight(r){
+  if(typeof personnelOperationalContext==='function'&&personnelOperationalContext()
+    &&!["Prise d'appel","Interventions","Historique complet","Chef d'agrès","Tireur PILP"].includes(r))return false;
   if(r==='Administration'&&window._adminRoleDisabled)return false;
   return CU&&CU.rights.includes(r);
 }
@@ -1268,6 +1284,7 @@ function canManageUsersNow(){
 }
 function applyNavRights(){
   if(typeof agaiRefreshAdminStationPicker==='function')agaiRefreshAdminStationPicker();
+  if(typeof personnelRefreshStationPicker==='function')personnelRefreshStationPicker();
   document.getElementById('nav-appel').classList.toggle('hidden',!hasRight('Prise d\'appel'));
   document.getElementById('nav-interv').classList.toggle('hidden',!hasRight('Interventions'));
   const pilpTab=document.getElementById('subtab-btn-pilp');

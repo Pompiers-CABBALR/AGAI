@@ -2,7 +2,7 @@ import { createClient, type SupabaseClient } from 'npm:@supabase/supabase-js@2.1
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, apikey, content-type, x-device-id, x-agai-admin-caserne',
+  'Access-Control-Allow-Headers': 'authorization, apikey, content-type, x-device-id, x-agai-admin-caserne, x-agai-operational-caserne',
   'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
 }
 
@@ -145,6 +145,9 @@ Deno.serve(async (req) => {
     const claim = claimed.data
     let updated = false
     try {
+      const stableIdentity = await admin.from('agai_identity_credentials').select('auth_email_station,caserne_id').eq('login', login).maybeSingle()
+      if (stableIdentity.error || !stableIdentity.data) return json({ error: 'password_reset_unavailable' }, 503)
+      const claimEmailStation = stableIdentity.data.auth_email_station || stableIdentity.data.caserne_id
       if (await verifyLegacyPassword(password, claim.temporaryHash)) return json({ error: 'password_must_differ' }, 400)
       const hash = await hashLegacyPassword(password)
       const changed = await admin.auth.admin.updateUserById(claim.authUserId, { password })
@@ -152,7 +155,7 @@ Deno.serve(async (req) => {
       // Obtain a server-only session to revoke all the account's refresh sessions.
       // The SQL gate remains closed throughout every external Auth call.
       const client = createClient(url, anonKey, { auth: { persistSession: false, autoRefreshToken: false } })
-      const signed = await client.auth.signInWithPassword({ email: technicalEmail(login, claim.emailStation), password })
+      const signed = await client.auth.signInWithPassword({ email: technicalEmail(login, claimEmailStation), password })
       if (signed.error || !signed.data.session) return json({ error: 'password_reset_unavailable' }, 503)
       const revoked = await admin.auth.admin.signOut(signed.data.session.access_token, 'global')
       if (revoked.error) return json({ error: 'password_reset_unavailable' }, 503)
@@ -211,7 +214,7 @@ Deno.serve(async (req) => {
         expiresAt: challenge.data.expiresAt, temporaryExpiresAt: recovery.data.expiresAt })
     }
 
-    const email = technicalEmail(login, credential.caserne_id)
+    const email = technicalEmail(login, credential.auth_email_station || credential.caserne_id)
     let { data: link } = await admin.from('agai_auth_links').select('*').eq('login', login).maybeSingle()
     let authUserId = link?.auth_user_id as string | undefined
     // Le pilote ne doit jamais modifier le mot de passe ou les métadonnées d'un compte déjà lié.
@@ -453,14 +456,17 @@ Deno.serve(async (req) => {
       // An agent who has never signed in may also lose their initial password.
       // The technical identity receives an undisclosed random secret, never the provisional.
       const target = prepared.data
+      const stableIdentity = await admin.from('agai_identity_credentials').select('auth_email_station,caserne_id').eq('login', targetLogin).maybeSingle()
+      if (stableIdentity.error || !stableIdentity.data) return json({ error: 'identity_link_failed' }, 503)
+      const targetEmailStation = stableIdentity.data.auth_email_station || stableIdentity.data.caserne_id
       if (target.recoverableAuthUserId) {
         const existing = await admin.auth.admin.getUserById(target.recoverableAuthUserId)
-        if (existing.error || existing.data.user?.email !== technicalEmail(targetLogin, target.caserneId))
+        if (existing.error || existing.data.user?.email !== technicalEmail(targetLogin, targetEmailStation))
           return json({ error: 'identity_link_failed' }, 503)
         targetUserId = target.recoverableAuthUserId
       } else {
         const created = await admin.auth.admin.createUser({
-          email: technicalEmail(targetLogin, target.caserneId), password: recoverySecret() + 'aA7', email_confirm: true,
+          email: technicalEmail(targetLogin, targetEmailStation), password: recoverySecret() + 'aA7', email_confirm: true,
           app_metadata: { agai_login: targetLogin, caserne_id: target.caserneId, app_role: target.appRole,
             agai_password_recovery_created: true },
           user_metadata: { first_name: target.firstName, last_name: target.lastName },

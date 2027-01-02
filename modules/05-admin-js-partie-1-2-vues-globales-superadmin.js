@@ -661,6 +661,8 @@ function saOpenTrainingLeadManagement(){
 function refreshSuperAdminTrainingLead(){
   const target=document.getElementById('sa-training-lead-card');
   if(target)target.innerHTML=renderSuperAdminTrainingLead();
+  if(typeof personnelRefreshTrainingCard==='function')personnelRefreshTrainingCard();
+  if(typeof personnelLoadTrainingStations==='function')personnelLoadTrainingStations();
 }
 function saOpenEtatMajorTrainers(){
   if(!isSuperAdmin())return;
@@ -678,6 +680,8 @@ function renderSuperAdmin(){
   if(typeof weekendForecastSettingsLoad==='function')weekendForecastSettingsLoad();
   if(typeof agaiStationOptionsLoad==='function')agaiStationOptionsLoad();
   if(typeof agaiChiefPhoneGrantsLoad==='function')agaiChiefPhoneGrantsLoad();
+  if(typeof personnelLoadTrainingStations==='function')personnelLoadTrainingStations();
+  if(typeof personnelLoadTransfers==='function')personnelLoadTransfers();
   if(typeof agaiStationPhotoRecipientsLoad==='function')agaiStationPhotoRecipientsLoad();
   // Section gestion des comptes (admins casernes + chef de corps)
   const sa=getSuperAdminAccount();
@@ -816,6 +820,8 @@ function renderSuperAdmin(){
       ${cc?`<div style="font-size:11px;color:#64748B;font-family:monospace;margin-top:2px;">${escHtml(cc.l||'')}</div>`:''}
     </div>
     <div id="sa-training-lead-card">${renderSuperAdminTrainingLead()}</div>
+    <div id="sa-training-stations-card">${typeof personnelTrainingStationsCard==='function'?personnelTrainingStationsCard():''}</div>
+    <div id="sa-personnel-transfers-card">${typeof personnelTransfersCard==='function'?personnelTransfersCard():''}</div>
     <div id="sa-chief-phone-card">${agaiChiefPhoneGrantCard()}</div>
     <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;font-size:12px;">
       <div style="background:#fff;border-radius:8px;padding:8px;text-align:center;"><div style="font-size:22px;font-weight:700;color:${etatMajor.couleur};">${(etatMajorData.ivs||[]).filter(isInterventionComptabilisee).length}</div><div style="color:#666;">Interventions</div></div>
@@ -1775,7 +1781,7 @@ function setCaserneAdmin(caserneId,login,enabled){
   if(login&&!selected){showToast('Compte introuvable dans cette caserne.','warn');renderSuperAdmin();return;}
   const current=new Set(getCaserneAdmins(caserneId).map(function(admin){return admin.l;}));
   const shouldEnable=typeof enabled==='boolean'?enabled:!current.has(login);
-  if(selected&&shouldEnable)current.add(selected.l);
+  if(selected&&shouldEnable){delete selected._personnelLocalRolesReset;current.add(selected.l);}
   else if(login)current.delete(login);
   data.adminLogins=[...current];
   data.adminLogin=data.adminLogins[0]||'';

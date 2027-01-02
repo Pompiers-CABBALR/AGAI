@@ -52,7 +52,7 @@ test('la vue superadmin regroupe les casernes accordées sans créer de fiche de
 
 test('le changement de caserne attend une file vide et conserve les autres copies locales',()=>{
   assert.match(security,/_rcSaving\|\|_rcPulling\|\|_rcHasActivePending\(\)/);
-  assert.match(animal,/if\(CU&&CU\.appRole==='administrateur_caserne'\)Object\.keys\(CASERNE_DATA\|\|\{\}\)/);
+  assert.match(animal,/if\(CU&&\(CU\.appRole==='administrateur_caserne'\|\|CU\.appRole==='responsable_formation'\)\)Object\.keys\(CASERNE_DATA\|\|\{\}\)/);
   assert.match(animal,/data\.CASERNE_DATA\[cid\]=CASERNE_DATA\[cid\]/);
   assert.match(animal,/function agaiApplyAdminStationHeader\(\)/);
   assert.match(animal,/delete _sbHeaders\['x-agai-admin-caserne'\]/);
