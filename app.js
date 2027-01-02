@@ -21643,6 +21643,14 @@ function statsHoursRealExportCell(realMinutes,exportMinutes,background,borderLef
 function agentInIV(iv,login){
   return interventionReportParticipants(iv).some(function(member){return member&&member.login===login;});
 }
+function statsAvailabilityWeekIncluded(wk){
+  if(!/^\d{8}$/.test(String(wk||'')))return false;
+  const date=new Date(Number(wk.slice(0,4)),Number(wk.slice(4,6))-1,Number(wk.slice(6,8)));
+  if(date.getFullYear()!==Number(wk.slice(0,4))||date.getMonth()+1!==Number(wk.slice(4,6))||date.getDate()!==Number(wk.slice(6,8)))return false;
+  const current=weekKey(getMondayOfWeek(0));
+  if(wk<current)return true;
+  return wk===current&&typeof astrWeekIsPublished==='function'&&astrWeekIsPublished(wk);
+}
 function rStatsPersonnel(vue){
   const annStr=String(stAnnee);
   const prefix=stMois>0?annStr+String(stMois).padStart(2,'0'):annStr;
@@ -21809,7 +21817,7 @@ function rStatsPersonnel(vue){
 
     // Une semaine peut commencer dans l'année précédente ou suivante :
     // chaque journée est donc rattachée à sa date civile réelle.
-    const semaines=Object.keys(dispoStore);
+    const semaines=Object.keys(dispoStore).filter(statsAvailabilityWeekIncluded);
 
     function minDispoAgent(login,filtre){
       let total=0;
@@ -21883,7 +21891,7 @@ function rStatsPersonnel(vue){
     // ── Heures de piquet par agent × semaine ──
     function minPiquetAgent(login,filtre){
       let total=0;
-      const allWks=Object.keys(piquetStore);
+      const allWks=Object.keys(piquetStore).filter(statsAvailabilityWeekIncluded);
       allWks.forEach(function(wk){
         const weekPiquets=Array.isArray(piquetStore[wk])?piquetStore[wk]:[];
         weekPiquets.forEach(function(p){
@@ -22511,7 +22519,7 @@ function exportAdminMonthlyExcel(){
 //   1. L'app vérifie périodiquement si une version plus récente est en ligne.
 //   2. À l'ouverture ou au retour au premier plan, recharger seulement au repos.
 //   3. Une saisie, une opération ou une file en attente conserve le bandeau manuel.
-const APP_VERSION='V202701_0071';
+const APP_VERSION='V202701_0072';
 const _VER_CHECK_MS=2*60*1000;      // contrôle toutes les 2 minutes
 let _verNouvelle=null;              // version détectée en ligne
 let _verReloading=false;
@@ -37689,7 +37697,7 @@ let AGAI_NOTIFICATION_SW=null;
 function agaiNotificationWorker(){
   if(AGAI_NOTIFICATION_SW)return AGAI_NOTIFICATION_SW;
   if(typeof navigator==='undefined'||!('serviceWorker' in navigator))return Promise.resolve(null);
-  AGAI_NOTIFICATION_SW=navigator.serviceWorker.register('agai-push-sw.js?v=V202701_0071',{scope:'/AGAI/'})
+  AGAI_NOTIFICATION_SW=navigator.serviceWorker.register('agai-push-sw.js?v=V202701_0072',{scope:'/AGAI/'})
     .catch(function(){return null;});
   return AGAI_NOTIFICATION_SW;
 }
