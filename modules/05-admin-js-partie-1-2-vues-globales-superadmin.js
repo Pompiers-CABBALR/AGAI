@@ -633,13 +633,30 @@ function renderSuperAdminTrainingLead(){
     }
   }
   const station=lead&&CASERNES.find(function(item){return item.id===lead.caserneId;});
+  const designation=OP_CASERNES().map(function(item){
+    const users=(CASERNE_DATA[item.id]?.users||[]).filter(function(user){return user&&!user._isSA;})
+      .slice().sort(function(a,b){return (a.nom+' '+a.prenom).localeCompare(b.nom+' '+b.prenom,'fr');});
+    const selected=users.find(function(user){return user.responsableFormation===true;});
+    return '<label style="display:block;margin-top:8px;font-size:11px;">'+escHtml(item.nom)+' · rattachement opérationnel'
+      +'<select class="fi" aria-label="Responsable formation rattaché à '+escHtml(item.nom)+'" onchange="setResponsableFormation(\''+escHtml(item.id)+'\',this.value)">'
+      +'<option value="">— Aucun responsable —</option>'
+      +users.map(function(user){return '<option value="'+escHtml(user.l)+'"'+(selected&&selected.l===user.l?' selected':'')+'>'+escHtml(user.nom+' '+user.prenom)+'</option>';}).join('')
+      +'</select></label>';
+  }).join('');
   return '<div style="background:#fff;border:1px solid #DBEAFE;border-radius:10px;padding:10px;margin-bottom:10px;">'
     +'<div style="font-size:10px;font-weight:700;color:#1D4ED8;text-transform:uppercase;margin-bottom:4px;">Responsable formation · gestion État-Major</div>'
     +(lead?'<div style="font-size:13px;font-weight:600;">'+escHtml([lead.prenom,lead.nom].filter(Boolean).join(' ')||lead.login)+'</div>'
       +'<div style="font-size:11px;color:#64748B;">Rattachement opérationnel conservé : '+escHtml(station?.nom||lead.caserneId)+'</div>'
       :'<div style="font-size:11px;color:#64748B;">'+(SUPERADMIN_ALL_STATIONS_LOADED||SUPERADMIN_ACCESS_AUDIT?'Aucun responsable formation désigné.':'Vérification du responsable formation…')+'</div>')
     +(lead?'<button type="button" class="btn sm" style="margin-top:8px;margin-right:5px;" onclick="saEditEtatMajorTrainingLead()">✏️ Fonction secondaire et rôles formateur</button>':'')
-    +'<button type="button" class="btn sm" style="margin-top:8px;" onclick="saOpenEtatMajorTrainers()">📋 Liste des formateurs</button></div>';
+    +(lead?'<button type="button" class="btn sm" style="margin-top:8px;margin-right:5px;" onclick="saOpenTrainingLeadManagement()">Gérer dans l’État-Major</button>':'')
+    +'<button type="button" class="btn sm" style="margin-top:8px;" onclick="saOpenEtatMajorTrainers()">📋 Liste des formateurs</button>'
+    +'<details style="margin-top:10px;"><summary style="cursor:pointer;font-size:11px;">Désignation · gestion État-Major</summary>'+designation+'</details></div>';
+}
+function saOpenTrainingLeadManagement(){
+  if(!isSuperAdmin())return;
+  saAccederEtatMajor();showT('users',document.getElementById('nav-users'));
+  if(typeof loadEtatMajorRoleRoster==='function')loadEtatMajorRoleRoster();
 }
 function refreshSuperAdminTrainingLead(){
   const target=document.getElementById('sa-training-lead-card');
@@ -706,7 +723,6 @@ function renderSuperAdmin(){
           const d=CASERNE_DATA[c.id]||{users:[]};
           const admins=getCaserneAdmins(c.id);
           const adminLogins=new Set(admins.map(a=>a.l));
-          const responsableFormation=d.users?.find(u=>u.responsableFormation===true);
           return `<div id="sa-admin-${encodeURIComponent(c.id)}" style="background:${c.couleur}11;border-radius:10px;padding:12px;border:1px solid ${c.couleur}33;">
             <div style="font-size:11px;font-weight:700;color:${c.couleur};margin-bottom:6px;text-transform:uppercase;">&#x1F6E1;️ Admins ${c.nom}</div>
             ${admins.length?admins.map(admin=>`<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding:4px 0;border-bottom:1px solid ${c.couleur}22;">
@@ -722,14 +738,6 @@ function renderSuperAdmin(){
                <span>Autoriser les admins de cette caserne à saisir et clôturer des interventions passées. Désactivé par défaut.</span>
              </label>
              ${Array.isArray(c.retroactiveInterventionsAudit)&&c.retroactiveInterventionsAudit.length?'<div style="font-size:10px;color:#64748B;margin-top:5px;">Dernier réglage : '+escHtml(c.retroactiveInterventionsAudit[c.retroactiveInterventionsAudit.length-1].at||'')+' · '+escHtml(c.retroactiveInterventionsAudit[c.retroactiveInterventionsAudit.length-1].by||'')+'</div>':''}
-            <div style="border-top:1px solid ${c.couleur}33;margin-top:10px;padding-top:9px;">
-              <div style="font-size:10px;font-weight:700;color:#6D28D9;text-transform:uppercase;margin-bottom:5px;">🎓 Responsable formation</div>
-              <select class="fi" style="font-size:11px;padding:4px 6px;width:100%;" onchange="setResponsableFormation('${c.id}',this.value)">
-                <option value="">— Aucun responsable —</option>
-                ${[...(d.users||[])].filter(u=>!u._isSA).sort((a,b)=>(a.nom+' '+a.prenom).localeCompare(b.nom+' '+b.prenom,'fr')).map(u=>`<option value="${u.l}"${responsableFormation&&responsableFormation.l===u.l?' selected':''}>${u.nom} ${u.prenom}</option>`).join('')}
-              </select>
-              <div style="font-size:10px;color:#777;margin-top:4px;">Profil rattaché à ${c.nom}, modifiable uniquement ici.</div>
-            </div>
           </div>`;
         }).join('')}
       </div>
@@ -798,7 +806,7 @@ function renderSuperAdmin(){
   const etatMajorHtml=`<div style="background:#EFF6FF;border-radius:14px;padding:16px;border-left:4px solid ${etatMajor.couleur};border-top:1px solid #BFDBFE;border-right:1px solid #BFDBFE;border-bottom:1px solid #BFDBFE;">
     <div style="display:flex;align-items:center;gap:10px;margin-bottom:12px;flex-wrap:wrap;">
       <span style="background:${etatMajor.couleur};color:#fff;padding:4px 12px;border-radius:20px;font-size:12px;font-weight:700;">ÉTAT-MAJOR</span>
-      <span style="font-size:15px;font-weight:700;">Espace du chef de corps</span>
+      <span style="font-size:15px;font-weight:700;">Espace de l’État-Major</span>
       <button type="button" class="btn sm" style="font-size:11px;" onclick="saOpenChefCorpsManagement()">Gérer le chef de corps</button>
       <button class="btn sm" style="margin-left:auto;font-size:11px;background:${etatMajor.couleur};color:#fff;border-color:${etatMajor.couleur};" onclick="saAccederEtatMajor()">▶ Accéder à l'espace</button>
     </div>

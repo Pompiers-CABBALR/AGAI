@@ -1200,10 +1200,13 @@ function findActiveDuplicateIntervention(nature,address,commune,excludeId){
   }).sort(function(a,b){return String(a.h||'').localeCompare(String(b.h||''));})[0]||null;
 }
 function mkTL(s,h,who){return {s,h,who};}
+function canReadTrainerDirectory(){
+  return !!CU&&['responsable_formation','chef_corps','superadmin'].includes(CU.appRole);
+}
 function hasFormationRight(){
   // Le calendrier commun est dans son propre menu, ouvert à tout personnel.
   return !!CU&&(hasFormationManageRight()
-    ||['responsable_formation','superadmin'].includes(CU.appRole));
+    ||canReadTrainerDirectory());
 }
 function hasFormationManageRight(){
   if(!CU)return false;
