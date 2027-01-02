@@ -1200,6 +1200,14 @@ function statsHoursRealExportCell(realMinutes,exportMinutes,background,borderLef
 function agentInIV(iv,login){
   return interventionReportParticipants(iv).some(function(member){return member&&member.login===login;});
 }
+function statsAvailabilityWeekIncluded(wk){
+  if(!/^\d{8}$/.test(String(wk||'')))return false;
+  const date=new Date(Number(wk.slice(0,4)),Number(wk.slice(4,6))-1,Number(wk.slice(6,8)));
+  if(date.getFullYear()!==Number(wk.slice(0,4))||date.getMonth()+1!==Number(wk.slice(4,6))||date.getDate()!==Number(wk.slice(6,8)))return false;
+  const current=weekKey(getMondayOfWeek(0));
+  if(wk<current)return true;
+  return wk===current&&typeof astrWeekIsPublished==='function'&&astrWeekIsPublished(wk);
+}
 function rStatsPersonnel(vue){
   const annStr=String(stAnnee);
   const prefix=stMois>0?annStr+String(stMois).padStart(2,'0'):annStr;
@@ -1366,7 +1374,7 @@ function rStatsPersonnel(vue){
 
     // Une semaine peut commencer dans l'année précédente ou suivante :
     // chaque journée est donc rattachée à sa date civile réelle.
-    const semaines=Object.keys(dispoStore);
+    const semaines=Object.keys(dispoStore).filter(statsAvailabilityWeekIncluded);
 
     function minDispoAgent(login,filtre){
       let total=0;
@@ -1440,7 +1448,7 @@ function rStatsPersonnel(vue){
     // ── Heures de piquet par agent × semaine ──
     function minPiquetAgent(login,filtre){
       let total=0;
-      const allWks=Object.keys(piquetStore);
+      const allWks=Object.keys(piquetStore).filter(statsAvailabilityWeekIncluded);
       allWks.forEach(function(wk){
         const weekPiquets=Array.isArray(piquetStore[wk])?piquetStore[wk]:[];
         weekPiquets.forEach(function(p){
