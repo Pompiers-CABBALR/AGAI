@@ -13,9 +13,11 @@ function fmpaPlanStations(){
   return (stations||[]).filter(station=>station&&/^CIS[0-9]{2,}$/.test(station.id));
 }
 function fmpaPlanCanPlan(){
+  if(typeof personnelOperationalContext==='function'&&personnelOperationalContext())return false;
   return !!CU&&(isSuperAdmin()||CU.appRole==='responsable_formation');
 }
 function fmpaSharedCanManage(kind){
+  if(typeof personnelOperationalContext==='function'&&personnelOperationalContext())return false;
   return !!CU&&(isSuperAdmin()
     ||kind==='inter_uti'&&CU.appRole==='responsable_formation'
     ||kind==='sainte_barbe'&&CU.appRole==='chef_corps'

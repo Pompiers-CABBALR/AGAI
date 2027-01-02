@@ -10,7 +10,7 @@
 //   1. L'app vérifie périodiquement si une version plus récente est en ligne.
 //   2. À l'ouverture ou au retour au premier plan, recharger seulement au repos.
 //   3. Une saisie, une opération ou une file en attente conserve le bandeau manuel.
-const APP_VERSION='V202701_0070';
+const APP_VERSION='V202701_0071';
 const _VER_CHECK_MS=2*60*1000;      // contrôle toutes les 2 minutes
 let _verNouvelle=null;              // version détectée en ligne
 let _verReloading=false;
@@ -30,6 +30,7 @@ _renderAppVersionLabels();
 
 // Une saisie est-elle en cours ? (protection contre la perte de données)
 function _saisieEnCours(){
+  const ignoreFieldId=arguments[0];
   const mo=document.getElementById('mo');
   if(mo&&mo.style.display==='flex')return true;
   const fa=document.getElementById('fa');
@@ -39,7 +40,7 @@ function _saisieEnCours(){
     const p=document.getElementById(id);
     if(p&&p.style.display!=='none')return true;
   }
-  const ae=document.activeElement;
+  const ae=document.activeElement&&(!ignoreFieldId||document.activeElement.id!==ignoreFieldId)?document.activeElement:null;
   if(ae&&(ae.tagName==='INPUT'||ae.tagName==='TEXTAREA')&&ae.value&&ae.value.trim())return true;
   // Une étape de prise d'appel est-elle engagée ?
   if(typeof selNat!=='undefined'&&selNat)return true;
@@ -47,6 +48,7 @@ function _saisieEnCours(){
   // Une valeur reste une saisie après la perte du focus. Les contrôles cachés
   // et les filtres initialisés avec leur valeur par défaut ne la déclenchent pas.
   for(const field of document.querySelectorAll('input,textarea,select,[contenteditable="true"]')){
+    if(ignoreFieldId&&field.id===ignoreFieldId)continue;
     if(field.disabled||field.readOnly||!field.getClientRects().length)continue;
     if(field.isContentEditable)return true;
     const type=String(field.type||'').toLowerCase();
@@ -62,6 +64,7 @@ function _saisieEnCours(){
 }
 
 function _verSyncBusyOrPending(){
+  const activeStationOnly=arguments[0]===true;
   const states=[
     typeof _rcSaving!=='undefined'&&_rcSaving,typeof _rcPulling!=='undefined'&&_rcPulling,
     typeof _rcRecoveryPromise!=='undefined'&&_rcRecoveryPromise,typeof _rcQueueSelecting!=='undefined'&&_rcQueueSelecting,
@@ -96,7 +99,8 @@ function _verSyncBusyOrPending(){
     typeof AGAI_PASSWORD_RECOVERY!=='undefined'&&AGAI_PASSWORD_RECOVERY
   ];
   if(states.some(function(value){return value&&(typeof value.size==='number'?value.size>0:true);}))return true;
-  if(typeof _rcPendingDirty!=='undefined'&&_rcPendingDirty.size)return true;
+  if(typeof _rcPendingDirty!=='undefined'&&_rcPendingDirty.size
+    &&(!activeStationOnly||typeof _rcPendingIdInScope!=='function'||Array.from(_rcPendingDirty).some(_rcPendingIdInScope)))return true;
   if(typeof _rcHasLegacyPending==='function'&&_rcHasLegacyPending())return true;
   if(typeof _pqWeeklyDraft!=='undefined'&&_pqWeeklyDraft.length)return true;
   if(typeof _pqWeeklyRepriseDraft!=='undefined'&&_pqWeeklyRepriseDraft.length)return true;
