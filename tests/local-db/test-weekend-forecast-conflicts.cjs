@@ -111,7 +111,9 @@ test('stale save is a nonretryable PT409 and cannot overwrite a successful concu
 }));
 test('stale replacement and changed team return PT409 without modifying crew, request or audit',()=>isolated(async ctx=>{
   await ctx.db.exec(fix);await save(ctx);
-  const replacementDay=(await ctx.db.query("select (current_date+((6-extract(dow from current_date)::integer+7)%7))::text as day")).rows[0].day;
+  // Un dimanche strictement futur évite le samedi déjà commencé et la fiche
+  // historique du samedi 09/01/2027 conservée par setup().
+  const replacementDay=(await ctx.db.query("select (current_date+1+((7-extract(isodow from (current_date+1))::integer+7)%7))::text as day")).rows[0].day;
   await ctx.db.query("update public.records set data=jsonb_set(data,array['planningRotations',$1],'[\"E1\"]',true) where id='CIS05__config__main'",[week(replacementDay)]);
   await ctx.db.query("update public.agai_weekend_crews set service_date=$1::date,week_key=$2 where service_date=$3::date",[replacementDay,week(replacementDay),ctx.future]);
   ctx.future=replacementDay;const id=await seedRequest(ctx);

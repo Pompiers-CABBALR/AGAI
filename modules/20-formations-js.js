@@ -2,15 +2,26 @@
 // ══════════════════════════════════════════════════════
 // FORMATION
 // ══════════════════════════════════════════════════════
+function hideTrainerDirectory(){
+  const tab=document.getElementById('form-tab-repertoire');if(tab)tab.style.display='none';
+  const panel=document.getElementById('etat-major-trainers-panel');
+  if(panel){panel.style.display='none';panel.innerHTML='';}
+}
 function rFormation() {
   const repertoire=document.getElementById('form-btn-repertoire');
-  const canRead=!!(CU&&['responsable_formation','superadmin'].includes(CU.appRole));
+  const canRead=canReadTrainerDirectory();
   if(repertoire)repertoire.style.display=canRead?'':'none';
+  if(!canRead)hideTrainerDirectory();
   const canManage=hasFormationManageRight();
   ['fmpa','stagiaires','formateurs'].forEach(function(tab){
     const button=document.getElementById('form-btn-'+tab);
     if(button)button.style.display=canManage?'':'none';
   });
+  if(!canRead&&!canManage){
+    ['fmpa','stagiaires','formateurs'].forEach(function(tab){const panel=document.getElementById('form-tab-'+tab);if(panel)panel.style.display='none';});
+    document.querySelectorAll('#form-subtabs .btn').forEach(function(button){button.classList.remove('pr');});
+    return;
+  }
   // Le calendrier partagé a son propre menu ; ne laisser ici que les suivis.
   const fallback=canManage?'fmpa':'repertoire';
   const fallbackBtn=document.getElementById('form-btn-'+fallback);
@@ -27,7 +38,7 @@ function rFormation() {
 
 function showFormTab(tab, btn) {
   if(!['fmpa','stagiaires','formateurs','repertoire'].includes(tab))return;
-  if(tab==='repertoire'&&!(CU&&['responsable_formation','superadmin'].includes(CU.appRole)))return;
+  if(tab==='repertoire'&&!canReadTrainerDirectory()){hideTrainerDirectory();return;}
   if(tab!=='repertoire'&&!hasFormationManageRight())return;
   document.querySelectorAll('#form-subtabs .btn').forEach(b => b.classList.remove('pr'));
   if (btn) btn.classList.add('pr');
@@ -224,14 +235,16 @@ function rFormFormateurs(){
 async function refreshEtatMajorTrainers(){
   const panel=document.getElementById('etat-major-trainers-panel');
   if(!panel)return;
-  const allowed=CU&&['responsable_formation','superadmin'].includes(CU.appRole);
+  const allowed=canReadTrainerDirectory();
   panel.style.display=allowed?'':'none';
-  if(!allowed)return;
+  if(!allowed){hideTrainerDirectory();return;}
   panel.innerHTML='<div class="panel-title">👨‍🏫 Formateurs par caserne</div><div>Chargement…</div>';
   const login=CU.l;
   try{
     const rows=await etatMajorReadRpc('agai_training_roster');
-    if(!CU||CU.l!==login||!document.getElementById('etat-major-trainers-panel'))return;
+    if(!CU||CU.l!==login||!canReadTrainerDirectory()||document.getElementById('etat-major-trainers-panel')!==panel){
+      if(!canReadTrainerDirectory())hideTrainerDirectory();return;
+    }
     const byStation=new Map();
     (Array.isArray(rows)?rows:[]).forEach(function(person){
       if(!byStation.has(person.caserne_id))byStation.set(person.caserne_id,[]);
@@ -254,7 +267,9 @@ async function refreshEtatMajorTrainers(){
           +'</div>';
       }).join('')+'</div>';
   }catch(error){
-    if(!CU||CU.l!==login||!document.getElementById('etat-major-trainers-panel'))return;
+    if(!CU||CU.l!==login||!canReadTrainerDirectory()||document.getElementById('etat-major-trainers-panel')!==panel){
+      if(!canReadTrainerDirectory())hideTrainerDirectory();return;
+    }
     panel.innerHTML='<div class="panel-title">👨‍🏫 Formateurs par caserne</div>'
       +'<div style="color:#B45309;">Liste indisponible. Vérifiez la connexion avant de la consulter. '
       +'<button type="button" class="btn sm" onclick="refreshEtatMajorTrainers()">Réessayer</button></div>';

@@ -114,14 +114,19 @@ function astrTelSetHeure(login,y,m,day,val){
   return h;
 }
 let _astrTelInputSaveTimer=0;
+let _astrTelPendingInput=null;
 function astrTelScheduleSave(el){
   clearTimeout(_astrTelInputSaveTimer);
+  _astrTelPendingInput=el;
   _astrTelInputSaveTimer=setTimeout(function(){astrTelCommitInput(el);},650);
 }
 function astrTelCommitInput(el){
   if(!el)return;
   clearTimeout(_astrTelInputSaveTimer);
-  const h=astrTelSetHeure(el.dataset.login,astrTelAnnee,astrTelMois,parseInt(el.dataset.day,10),el.value);
+  _astrTelInputSaveTimer=0;if(_astrTelPendingInput===el)_astrTelPendingInput=null;
+  const y=el.dataset.year===undefined?astrTelAnnee:Number(el.dataset.year);
+  const m=el.dataset.month===undefined?astrTelMois:Number(el.dataset.month);
+  const h=astrTelSetHeure(el.dataset.login,y,m,parseInt(el.dataset.day,10),el.value);
   if(h===null){el.value=el.defaultValue;return;}
   el.value=h>0?astrTelFormatHeures(h):'';
   el.defaultValue=el.value;
@@ -135,8 +140,37 @@ function astrTelCommitInput(el){
   const totalEl=Array.from(document.querySelectorAll('[data-astrtel-total]')).find(function(node){
     return node.dataset.astrtelTotal===el.dataset.login;
   });
-  if(totalEl)totalEl.textContent=astrTelFormatHeures(astrTelTotalMois(el.dataset.login,astrTelAnnee,astrTelMois));
+  if(totalEl&&y===astrTelAnnee&&m===astrTelMois)totalEl.textContent=astrTelFormatHeures(astrTelTotalMois(el.dataset.login,y,m));
 }
+function astrTelFinishPendingInput(){
+  if(_astrTelPendingInput)astrTelCommitInput(_astrTelPendingInput);
+}
+function astrTelKnownYears(){
+  const years=new Set([new Date().getFullYear(),astrTelAnnee]);
+  const add=function(value){const y=Number(value);if(Number.isInteger(y)&&y>=1000&&y<=9999)years.add(y);};
+  Object.keys(astrTelGetData()).forEach(function(key){const match=key.match(/_(\d{4})_\d{1,2}$/);if(match)add(match[1]);});
+  astrTelGetDuties().forEach(function(duty){
+    (duty&&duty._hoursApplied||[]).forEach(function(part){add(part.y);});
+    for(const value of [duty&&duty.start,duty&&duty.end])if(value)add(new Date(value).getFullYear());
+  });
+  if(typeof AGAI_CHIEF_PHONE_HOURS!=='undefined'&&AGAI_CHIEF_PHONE_HOURS)
+    Object.keys(AGAI_CHIEF_PHONE_HOURS).forEach(function(key){const match=key.match(/_(\d{4})_\d{1,2}$/);if(match)add(match[1]);});
+  return Array.from(years).sort(function(a,b){return a-b;});
+}
+function astrTelRenderPeriodControls(){
+  const input=document.getElementById('astrtel-annee-input');if(input)input.value=String(astrTelAnnee);
+  const known=document.getElementById('astrtel-annees-connues');
+  if(known)known.innerHTML=astrTelKnownYears().map(function(y){return '<option value="'+y+'"></option>';}).join('');
+  const month=document.getElementById('astrtel-mois-label');if(month)month.textContent=ASTRTEL_MOIS_NOMS[astrTelMois]+' '+astrTelAnnee;
+  const year=document.getElementById('astrtel-annee-label');if(year)year.textContent=String(astrTelAnnee);
+}
+function astrTelSetAnnee(value){
+  const y=Number(value);
+  if(!Number.isInteger(y)||y<1000||y>9999){showToast('Saisissez une année sur quatre chiffres.','warn');astrTelRenderPeriodControls();return;}
+  astrTelFinishPendingInput();astrTelAnnee=y;astrTelRenderPeriodControls();
+  if(astrTelSub==='recap')astrTelRenderRecap();else astrTelRenderGrid();
+}
+function astrTelNavAnnee(dir){astrTelSetAnnee(astrTelAnnee+dir);}
 function astrTelHighlightRow(el){
   document.querySelectorAll('.astrtel-agent-row.is-active').forEach(function(row){row.classList.remove('is-active');});
   const row=el&&el.classList&&el.classList.contains('astrtel-agent-row')?el:(el&&el.closest?el.closest('.astrtel-agent-row'):null);
@@ -447,8 +481,7 @@ function rAstrTel(){
     if(el)el.innerHTML='<div style="text-align:center;padding:30px;color:var(--t2);font-size:13px;">🔒 Accès réservé au Chef de centre et à l\'Adjoint au chef de centre.</div>';
     return;
   }
-  document.getElementById('astrtel-mois-label').textContent=ASTRTEL_MOIS_NOMS[astrTelMois]+' '+astrTelAnnee;
-  document.getElementById('astrtel-annee-label').textContent=astrTelAnnee;
+  astrTelRenderPeriodControls();
   const p=astrTelGetParams();
   const qi=document.getElementById('astrtel-quota-input');
   if(qi)qi.value=p.quota||QUOTA_ASTREINTE_TEL_H;
@@ -457,6 +490,7 @@ function rAstrTel(){
 }
 
 function astrTelShowSub(sub,btn){
+  astrTelFinishPendingInput();
   astrTelSub=sub;
   ['tableau','recap'].forEach(s=>{
     const el=document.getElementById('astrtel-sub-'+s);
@@ -466,15 +500,16 @@ function astrTelShowSub(sub,btn){
   if(btn)btn.classList.add('pr');
   const nav=document.getElementById('astrtel-nav');
   if(nav)nav.style.display=sub==='tableau'?'flex':'none';
+  astrTelRenderPeriodControls();
   if(sub==='tableau')astrTelRenderGrid();
   else if(sub==='recap')astrTelRenderRecap();
 }
 
 function astrTelNavMois(dir){
-  astrTelMois+=dir;
-  if(astrTelMois>11){astrTelMois=0;astrTelAnnee++;}
-  else if(astrTelMois<0){astrTelMois=11;astrTelAnnee--;}
-  document.getElementById('astrtel-mois-label').textContent=ASTRTEL_MOIS_NOMS[astrTelMois]+' '+astrTelAnnee;
+  const date=new Date(astrTelAnnee,astrTelMois+dir,1),y=date.getFullYear();
+  if(y<1000||y>9999)return;
+  astrTelFinishPendingInput();astrTelMois=date.getMonth();astrTelAnnee=y;
+  astrTelRenderPeriodControls();
   astrTelRenderGrid();
 }
 
@@ -591,7 +626,7 @@ function astrTelRenderGrid(){
       if(canEdit){
         rows+=`<div${isFerie?' title="Jour férié"':''} data-empty-bg="${isFerie?'#F3E8FF':isWE?'#fdf0f0':'#fff'}" data-empty-border="${isFerie?'#C084FC':'var(--brd)'}" style="background:${bg};border:1px solid ${borderColor};border-radius:3px;">
           <input type="text" inputmode="numeric" pattern="[0-9:]*" maxlength="5" value="${h?astrTelFormatHeures(h):''}"
-            data-login="${u.l}" data-day="${d}" data-agent="${agents.indexOf(u)}"
+            data-login="${u.l}" data-year="${y}" data-month="${m}" data-day="${d}" data-agent="${agents.indexOf(u)}"
             oninput="astrTelScheduleSave(this)"
             onchange="astrTelCommitInput(this)"
             onblur="astrTelCommitInput(this)"
@@ -616,21 +651,20 @@ function astrTelRenderRecap(){
   if(!el)return;
   const y=astrTelAnnee;
   const quota=astrTelGetParams().quota||QUOTA_ASTREINTE_TEL_H;
-  const tauxAstrTel=getStatsTaux().astrTel;
   const agents=astrTelRosterUsers().sort((a,b)=>a.nom.localeCompare(b.nom,'fr')||a.prenom.localeCompare(b.prenom,'fr'));
   if(!agents.length){el.innerHTML='<div style="text-align:center;padding:20px;color:var(--t2);">Aucun agent.</div>';return;}
 
   // En-tête quota
   let html=`<div style="display:flex;align-items:center;gap:12px;margin-bottom:14px;padding:10px;background:var(--bg);border-radius:8px;">
     <div style="font-size:13px;">Quota annuel : <strong>${astrTelFormatHeures(quota)}</strong></div>
-    <div style="font-size:11px;color:var(--t2);">1 jour = 24:00 · ${Math.round(quota/24)} jours max · Taux pondéré : <strong>${tauxAstrTel} %</strong></div>
+    <div style="font-size:11px;color:var(--t2);">1 jour = 24:00 · ${Math.round(quota/24)} jours max</div>
   </div>`;
 
   // Tableau récap
   html+='<div style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;font-size:12px;">';
   html+='<thead><tr style="background:#f5f5f7;"><th style="padding:6px 8px;text-align:left;">Agent</th>';
   ASTRTEL_MOIS_NOMS.forEach(n=>html+=`<th style="padding:4px 6px;text-align:center;">${n.slice(0,3)}</th>`);
-  html+='<th style="padding:6px 8px;text-align:center;">Total</th><th style="padding:6px 8px;text-align:center;">Pondéré</th><th style="padding:6px 8px;text-align:center;">Restant</th><th style="padding:6px;min-width:80px;">Quota</th></tr></thead><tbody>';
+  html+='<th style="padding:6px 8px;text-align:center;">Total</th><th style="padding:6px 8px;text-align:center;">Restant</th><th style="padding:6px;min-width:80px;">Quota</th></tr></thead><tbody>';
 
   agents.forEach((u,i)=>{
     const bg=i%2===0?'#fff':'#fafafa';
@@ -638,7 +672,6 @@ function astrTelRenderRecap(){
     const restant=Math.max(0,quota-totalAn);
     const pct=Math.min(100,Math.round(totalAn/quota*100));
     const overQuota=totalAn>quota;
-    const pondere=dureeMinutesHHMM(Math.round(totalAn*60*tauxAstrTel/100));
     html+=`<tr style="background:${bg};border-bottom:1px solid var(--brd);">`;
     html+=`<td style="padding:5px 8px;white-space:nowrap;">${u.nom} ${u.prenom}</td>`;
     for(let m=0;m<12;m++){
@@ -646,7 +679,6 @@ function astrTelRenderRecap(){
       html+=`<td style="padding:4px 6px;text-align:center;color:${t>0?'var(--blu)':'var(--t3)'};">${t>0?astrTelFormatHeures(t):'-'}</td>`;
     }
     html+=`<td style="padding:5px 8px;text-align:center;font-weight:700;color:${overQuota?'#E24B4A':'var(--t)'};">${astrTelFormatHeures(totalAn)}</td>`;
-    html+=`<td style="padding:5px 8px;text-align:center;font-weight:700;color:var(--blu);">${pondere}</td>`;
     html+=`<td style="padding:5px 8px;text-align:center;color:var(--t2);">${astrTelFormatHeures(restant)}</td>`;
     html+=`<td style="padding:5px 8px;"><div style="background:#eee;border-radius:4px;height:8px;overflow:hidden;"><div style="width:${pct}%;background:${overQuota?'#E24B4A':'var(--blu)'};height:100%;border-radius:4px;transition:width .3s;"></div></div><div style="font-size:9px;text-align:center;color:var(--t2);margin-top:1px;">${pct}%</div></td>`;
     html+='</tr>';

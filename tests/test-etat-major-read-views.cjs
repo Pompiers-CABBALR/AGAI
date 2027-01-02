@@ -14,7 +14,7 @@ test('la liste des formateurs est séparée des rapports et masquée sans rôle 
   assert.doesNotMatch(formateurs,/id="etat-major-trainers-panel"/);
   assert.match(html.slice(html.indexOf('id="form-tab-repertoire"')),/id="etat-major-trainers-panel"/);
   const source=fs.readFileSync('modules/20-formations-js.js','utf8');
-  assert.match(source,/tab==='repertoire'&&\!\(CU&&\['responsable_formation','superadmin'\]/);
+  assert.match(source,/tab==='repertoire'&&!canReadTrainerDirectory\(\)/);
   assert.match(html,/id="acc-etat-major-formation" hidden/);
   assert.match(html,/Voir la liste des formateurs de toutes les casernes/);
 });
@@ -84,17 +84,20 @@ for(const file of ['modules/20-formations-js.js','app.js']){
       etatMajorReadRpc:async()=>{calls++;return [{caserne_id:'CIS02',nom:'<script>',prenom:'Agent',grade:'Caporal',fonctions:['FMPA']},
         {caserne_id:'EMAJ',nom:'Formateur',prenom:'Exemple',grade:'Lieutenant',fonction:'Responsable formation',caserne_exercice:'CIS05',fonctions:['Secourisme']}];},
       CASERNES:stations,OP_CASERNES:()=>stations,sortedCasernesForDisplay:items=>items,escHtml:escape};
+    const rights=fs.readFileSync('modules/02-auth-js-partie-1-2-structure-casernes-numerotation.js','utf8');
+    vm.runInNewContext(rights.slice(rights.indexOf('function canReadTrainerDirectory(){'),rights.indexOf('function hasFormationRight(){')),ctx);
+    vm.runInNewContext(source.slice(source.indexOf('function hideTrainerDirectory(){'),source.indexOf('function rFormation()')),ctx);
     vm.runInNewContext(source.slice(start,end),ctx);
     await ctx.refreshEtatMajorTrainers();
     assert.equal(panel.style.display,'none');
     assert.equal(calls,0);
     ctx.CU={l:'chef',appRole:'chef_corps'};
     await ctx.refreshEtatMajorTrainers();
-    assert.equal(panel.style.display,'none');
-    assert.equal(calls,0);
+    assert.equal(panel.style.display,'');
+    assert.equal(calls,1);
     ctx.CU={l:'formateur',appRole:'responsable_formation'};
     await ctx.refreshEtatMajorTrainers();
-    assert.equal(calls,1);
+    assert.equal(calls,2);
     assert.match(panel.innerHTML,/UT Divion/);
     assert.match(panel.innerHTML,/État-Major/);
     assert.match(panel.innerHTML,/Rattachement opérationnel actuel : UT Lapugnoy/);

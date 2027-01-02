@@ -1359,10 +1359,13 @@ function findActiveDuplicateIntervention(nature,address,commune,excludeId){
   }).sort(function(a,b){return String(a.h||'').localeCompare(String(b.h||''));})[0]||null;
 }
 function mkTL(s,h,who){return {s,h,who};}
+function canReadTrainerDirectory(){
+  return !!CU&&['responsable_formation','chef_corps','superadmin'].includes(CU.appRole);
+}
 function hasFormationRight(){
   // Le calendrier commun est dans son propre menu, ouvert à tout personnel.
   return !!CU&&(hasFormationManageRight()
-    ||['responsable_formation','superadmin'].includes(CU.appRole));
+    ||canReadTrainerDirectory());
 }
 function hasFormationManageRight(){
   if(!CU)return false;
@@ -3595,13 +3598,30 @@ function renderSuperAdminTrainingLead(){
     }
   }
   const station=lead&&CASERNES.find(function(item){return item.id===lead.caserneId;});
+  const designation=OP_CASERNES().map(function(item){
+    const users=(CASERNE_DATA[item.id]?.users||[]).filter(function(user){return user&&!user._isSA;})
+      .slice().sort(function(a,b){return (a.nom+' '+a.prenom).localeCompare(b.nom+' '+b.prenom,'fr');});
+    const selected=users.find(function(user){return user.responsableFormation===true;});
+    return '<label style="display:block;margin-top:8px;font-size:11px;">'+escHtml(item.nom)+' · rattachement opérationnel'
+      +'<select class="fi" aria-label="Responsable formation rattaché à '+escHtml(item.nom)+'" onchange="setResponsableFormation(\''+escHtml(item.id)+'\',this.value)">'
+      +'<option value="">— Aucun responsable —</option>'
+      +users.map(function(user){return '<option value="'+escHtml(user.l)+'"'+(selected&&selected.l===user.l?' selected':'')+'>'+escHtml(user.nom+' '+user.prenom)+'</option>';}).join('')
+      +'</select></label>';
+  }).join('');
   return '<div style="background:#fff;border:1px solid #DBEAFE;border-radius:10px;padding:10px;margin-bottom:10px;">'
     +'<div style="font-size:10px;font-weight:700;color:#1D4ED8;text-transform:uppercase;margin-bottom:4px;">Responsable formation · gestion État-Major</div>'
     +(lead?'<div style="font-size:13px;font-weight:600;">'+escHtml([lead.prenom,lead.nom].filter(Boolean).join(' ')||lead.login)+'</div>'
       +'<div style="font-size:11px;color:#64748B;">Rattachement opérationnel conservé : '+escHtml(station?.nom||lead.caserneId)+'</div>'
       :'<div style="font-size:11px;color:#64748B;">'+(SUPERADMIN_ALL_STATIONS_LOADED||SUPERADMIN_ACCESS_AUDIT?'Aucun responsable formation désigné.':'Vérification du responsable formation…')+'</div>')
     +(lead?'<button type="button" class="btn sm" style="margin-top:8px;margin-right:5px;" onclick="saEditEtatMajorTrainingLead()">✏️ Fonction secondaire et rôles formateur</button>':'')
-    +'<button type="button" class="btn sm" style="margin-top:8px;" onclick="saOpenEtatMajorTrainers()">📋 Liste des formateurs</button></div>';
+    +(lead?'<button type="button" class="btn sm" style="margin-top:8px;margin-right:5px;" onclick="saOpenTrainingLeadManagement()">Gérer dans l’État-Major</button>':'')
+    +'<button type="button" class="btn sm" style="margin-top:8px;" onclick="saOpenEtatMajorTrainers()">📋 Liste des formateurs</button>'
+    +'<details style="margin-top:10px;"><summary style="cursor:pointer;font-size:11px;">Désignation · gestion État-Major</summary>'+designation+'</details></div>';
+}
+function saOpenTrainingLeadManagement(){
+  if(!isSuperAdmin())return;
+  saAccederEtatMajor();showT('users',document.getElementById('nav-users'));
+  if(typeof loadEtatMajorRoleRoster==='function')loadEtatMajorRoleRoster();
 }
 function refreshSuperAdminTrainingLead(){
   const target=document.getElementById('sa-training-lead-card');
@@ -3668,7 +3688,6 @@ function renderSuperAdmin(){
           const d=CASERNE_DATA[c.id]||{users:[]};
           const admins=getCaserneAdmins(c.id);
           const adminLogins=new Set(admins.map(a=>a.l));
-          const responsableFormation=d.users?.find(u=>u.responsableFormation===true);
           return `<div id="sa-admin-${encodeURIComponent(c.id)}" style="background:${c.couleur}11;border-radius:10px;padding:12px;border:1px solid ${c.couleur}33;">
             <div style="font-size:11px;font-weight:700;color:${c.couleur};margin-bottom:6px;text-transform:uppercase;">&#x1F6E1;️ Admins ${c.nom}</div>
             ${admins.length?admins.map(admin=>`<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding:4px 0;border-bottom:1px solid ${c.couleur}22;">
@@ -3684,14 +3703,6 @@ function renderSuperAdmin(){
                <span>Autoriser les admins de cette caserne à saisir et clôturer des interventions passées. Désactivé par défaut.</span>
              </label>
              ${Array.isArray(c.retroactiveInterventionsAudit)&&c.retroactiveInterventionsAudit.length?'<div style="font-size:10px;color:#64748B;margin-top:5px;">Dernier réglage : '+escHtml(c.retroactiveInterventionsAudit[c.retroactiveInterventionsAudit.length-1].at||'')+' · '+escHtml(c.retroactiveInterventionsAudit[c.retroactiveInterventionsAudit.length-1].by||'')+'</div>':''}
-            <div style="border-top:1px solid ${c.couleur}33;margin-top:10px;padding-top:9px;">
-              <div style="font-size:10px;font-weight:700;color:#6D28D9;text-transform:uppercase;margin-bottom:5px;">🎓 Responsable formation</div>
-              <select class="fi" style="font-size:11px;padding:4px 6px;width:100%;" onchange="setResponsableFormation('${c.id}',this.value)">
-                <option value="">— Aucun responsable —</option>
-                ${[...(d.users||[])].filter(u=>!u._isSA).sort((a,b)=>(a.nom+' '+a.prenom).localeCompare(b.nom+' '+b.prenom,'fr')).map(u=>`<option value="${u.l}"${responsableFormation&&responsableFormation.l===u.l?' selected':''}>${u.nom} ${u.prenom}</option>`).join('')}
-              </select>
-              <div style="font-size:10px;color:#777;margin-top:4px;">Profil rattaché à ${c.nom}, modifiable uniquement ici.</div>
-            </div>
           </div>`;
         }).join('')}
       </div>
@@ -3760,7 +3771,7 @@ function renderSuperAdmin(){
   const etatMajorHtml=`<div style="background:#EFF6FF;border-radius:14px;padding:16px;border-left:4px solid ${etatMajor.couleur};border-top:1px solid #BFDBFE;border-right:1px solid #BFDBFE;border-bottom:1px solid #BFDBFE;">
     <div style="display:flex;align-items:center;gap:10px;margin-bottom:12px;flex-wrap:wrap;">
       <span style="background:${etatMajor.couleur};color:#fff;padding:4px 12px;border-radius:20px;font-size:12px;font-weight:700;">ÉTAT-MAJOR</span>
-      <span style="font-size:15px;font-weight:700;">Espace du chef de corps</span>
+      <span style="font-size:15px;font-weight:700;">Espace de l’État-Major</span>
       <button type="button" class="btn sm" style="font-size:11px;" onclick="saOpenChefCorpsManagement()">Gérer le chef de corps</button>
       <button class="btn sm" style="margin-left:auto;font-size:11px;background:${etatMajor.couleur};color:#fff;border-color:${etatMajor.couleur};" onclick="saAccederEtatMajor()">▶ Accéder à l'espace</button>
     </div>
@@ -13149,7 +13160,7 @@ function renderEtatMajorTrainingLeadRow(entry,rights){
   return '<tr style="background:#F5F3FF;">'
     +'<td>—</td><td><strong>'+escHtml(user.nom||'')+'</strong> <span class="admin-person-badge">Responsable formation · État-Major</span></td>'
     +'<td>'+escHtml(user.prenom||'')+'</td><td>'+escHtml(user.grade||'—')+'</td>'
-    +'<td>Responsable formation</td><td>'+escHtml(user.fonction2||'—')+'</td>'
+    +'<td>Responsable formation'+(station?'<div style="font-size:10px;color:var(--t2);">Activité : '+escHtml(station.nom)+'</div>':'')+'</td><td>'+escHtml(user.fonction2||'—')+'</td>'
     +'<td>'+escHtml(user.l||'')+'</td><td>—</td>'+readonly
     +'<td>'+escHtml((user.fonctionsFormateur||[]).join(', ')||'—')+'</td>'
     +'<td>'+manage+'</td></tr>';
@@ -13171,10 +13182,19 @@ function rAdm(){
   const RIGHTS_SHORT=['Prise d\'appel','Interventions','Historique complet','Chef d\'agrès','Tireur PILP','Administration','Formation'];
   // USERS contient déjà le superadmin via syncCaserneContext
   const cc=CURRENT_CASERNE_ID==='EMAJ'?getChefCorpsAccount():null;
+  const trainingLead=CURRENT_CASERNE_ID==='EMAJ'?etatMajorTrainingLead():null;
+  const linkedLead=CURRENT_CASERNE_ID!=='EMAJ'?USERS.find(function(user){return user&&(user.responsableFormation===true||user.appRole==='responsable_formation');}):null;
+  const linkedBox=document.getElementById('admin-emaj-operational-link');
+  if(linkedBox){
+    linkedBox.hidden=!linkedLead;
+    linkedBox.innerHTML=linkedLead?'<div style="margin:8px 0;padding:10px;border:1px solid #DDD6FE;border-radius:8px;background:#F5F3FF;font-size:12px;">'
+      +escHtml(fullName(linkedLead))+' · Responsable formation géré dans l’État-Major. Son activité opérationnelle reste rattachée à cette caserne.'
+      +(isSuperAdmin()?'<button type="button" class="btn sm" style="margin-left:8px;" onclick="saOpenTrainingLeadManagement()">Gérer dans l’État-Major</button>':'')+'</div>':'';
+  }
   const sorted=sortByName((PERSONNEL_ONLINE_GATE?USERS.filter(function(user){
     return ['actif','arret'].includes(personnelStatusAt(user));
   }):USERS)
-    .filter(function(user){return !cc||user.l!==cc.l;}));
+    .filter(function(user){return (!cc||user.l!==cc.l)&&(!trainingLead||user.l!==trainingLead.user.l);}));
   const today=PERSONNEL_ONLINE_GATE?personnelLocalDate():'';
   const upcoming=PERSONNEL_ONLINE_GATE?USERS.flatMap(function(user){
     if(!user||cc&&user.l===cc.l)return [];
@@ -13230,7 +13250,7 @@ function rAdm(){
     // Le superadmin peut modifier sa propre ligne ; les autres ne peuvent pas toucher au SA
     const saEditable=isSA&&isSuperAdmin()&&u.l===CU.l;
     const roLbl=isSA?'<span class="admin-person-badge" style="font-size:10px;background:#FEF2F2;color:#C0392B;padding:2px 7px;border-radius:8px;font-weight:600;">Super Admin</span>':'';
-    const rfLbl=u.responsableFormation===true?'<span class="admin-person-badge" style="font-size:9px;background:#F3E8FF;color:#6D28D9;padding:2px 6px;border-radius:8px;font-weight:700;">Responsable formation</span>':'';
+    const rfLbl=u.responsableFormation===true?'<span class="admin-person-badge" style="font-size:9px;background:#F3E8FF;color:#6D28D9;padding:2px 6px;border-radius:8px;font-weight:700;">Responsable formation · État-Major</span>':'';
     const statusLbl=PERSONNEL_ONLINE_GATE&&personnelStatus!=='actif'?'<span class="admin-person-badge" style="font-size:9px;background:#FEF3C7;color:#92400E;padding:2px 6px;border-radius:8px;font-weight:700;">'+escHtml(PERSONNEL_STATUS_LABELS[personnelStatus]||personnelStatus)+'</span>':'';
     const future=upcomingByLogin.get(u.l);
     const futureLbl=future?'<span class="admin-person-badge admin-person-future-badge">'+escHtml(PERSONNEL_STATUS_LABELS[future.status])+' dès le '+shortDate(future.start)+'</span>':'';
@@ -13239,12 +13259,12 @@ function rAdm(){
     const prenomCell=(isSA&&!saEditable)?`<td style="font-size:12px;">${u.prenom}</td>`:`<td><input type="text" value="${u.prenom}" data-login="${u.l}" data-field="prenom" onchange="updateUser(this.dataset.login,this.dataset.field,this.value)" style="width:70px;padding:3px 6px;border:1px solid var(--brd);border-radius:5px;font-size:12px;"/></td>`;
     const gradeCell=(isSA&&!saEditable)?`<td style="font-size:12px;color:var(--t2);">${u.grade||''}</td>`:`<td><div style="display:flex;align-items:center;gap:3px;"><select data-login="${u.l}" onchange="requestPersonnelGradeChange(this)" style="width:110px;padding:3px 5px;border:1px solid var(--brd);border-radius:5px;font-size:11px;">${GRADES.map(g=>`<option${g===u.grade?' selected':''}>${g}</option>`).join('')}</select><button type="button" onclick="showPersonnelGradeHistory('${u.l}')" title="Historique des grades" style="padding:3px 5px;border:1px solid var(--brd);background:#fff;border-radius:5px;cursor:pointer;">📅</button></div></td>`;
     const fonctionCell=u.responsableFormation===true
-      ?'<td style="font-size:12px;color:var(--t2);">Responsable formation</td>'
+      ?'<td style="font-size:12px;color:var(--t2);">'+escHtml(u.fonction||'—')+'</td>'
       :(isSA&&!saEditable)?`<td style="font-size:12px;color:var(--t2);">${u.fonction||''}</td>`:`<td><select data-login="${u.l}" data-field="fonction" onchange="updateUser(this.dataset.login,this.dataset.field,this.value)" style="width:160px;padding:3px 5px;border:1px solid var(--brd);border-radius:5px;font-size:11px;">${FONCTIONS.map(f=>`<option${f===(u.fonction||'Équipier')?' selected':''}>${f}</option>`).join('')}</select></td>`;
     // Fonction secondaire (pour Chef de centre et Adjoint au chef de centre)
     const showFonct2=u.fonction==='Chef de centre'||u.fonction==='Adjoint au chef de centre'||u.responsableFormation===true;
     const fonct2Opts=["Chef d'agrès tout engin","Chef d'agrès 1 équipe","Chef d'équipe","Équipier"];
-    const fonct2Cell=showFonct2?(isSA&&!saEditable||u.responsableFormation===true&&!isSuperAdmin())?`<td style="font-size:12px;color:var(--t2);">${u.fonction2||'—'}</td>`:`<td><select onchange="updateUser('${u.l}','fonction2',this.value)" style="width:160px;padding:3px 5px;border:1px solid var(--brd);border-radius:5px;font-size:11px;"><option value="">— Aucune —</option>${fonct2Opts.map(f=>`<option${f===(u.fonction2||'')?' selected':''}>${f}</option>`).join('')}</select></td>`:`<td style="color:var(--t2);font-size:11px;text-align:center;">—</td>`;
+    const fonct2Cell=showFonct2?(isSA&&!saEditable||u.responsableFormation===true)?`<td style="font-size:12px;color:var(--t2);">${escHtml(u.fonction2||'—')}</td>`:`<td><select onchange="updateUser('${u.l}','fonction2',this.value)" style="width:160px;padding:3px 5px;border:1px solid var(--brd);border-radius:5px;font-size:11px;"><option value="">— Aucune —</option>${fonct2Opts.map(f=>`<option${f===(u.fonction2||'')?' selected':''}>${f}</option>`).join('')}</select></td>`:`<td style="color:var(--t2);font-size:11px;text-align:center;">—</td>`;
     const pwdCell=(isSA&&!saEditable)?'<td style="color:var(--t2);font-size:11px;">—</td>':`<td style="white-space:nowrap;">
       <button style="background:var(--bg);color:var(--t2);border:1px solid var(--brd);border-radius:5px;padding:3px 8px;font-size:11px;cursor:pointer;" onclick="showResetPwd(${escHtml(JSON.stringify(u.l))})">&#x1F511; ${u.l===CU.l?'Mon mot de passe':'Provisoire 24 h'}</button>
       ${u.l!==CU.l?`<button type="button" class="btn sm" onclick="agaiPinResetOther('${u.l}')" title="Réinitialiser le code personnel à six chiffres">Code 6 chiffres</button>`:''}
@@ -13277,13 +13297,14 @@ function rAdm(){
         <input type="checkbox" value="${ff.replace(/"/g,'&quot;')}" ${ffList.includes(ff)?'checked':''} onchange="updateFormateurFn('${u.l}',this.value,this.checked)" style="width:12px;height:12px;flex-shrink:0;accent-color:var(--grn);">
         <span>${ff==='ACCPRO'?'ACC PRO':ff}</span></label>${index<grp.items.length-1?'<span class="admin-trainer-separator">;</span>':''}`).join('')}</div>
     </div>`).join('');
-    const formateurCell=`<td style="padding:4px 6px;"><div class="admin-trainer-functions">${colsHtml}</div></td>`;
+    const formateurCell=u.responsableFormation===true
+      ?'<td style="padding:4px 6px;font-size:11px;">'+escHtml(ffList.join(', ')||'—')+'<div style="font-size:10px;color:var(--t2);">Gestion dans l’État-Major</div></td>'
+      :`<td style="padding:4px 6px;"><div class="admin-trainer-functions">${colsHtml}</div></td>`;
     return `<tr>${matriculeCell}${nomCell}${prenomCell}${gradeCell}${fonctionCell}${fonct2Cell}<td style="font-family:monospace;font-size:11px;color:var(--t2);">${u.l}</td>${pwdCell}${rightsCell}${formateurCell}${delCell}</tr>`;
   }).join('');
   // Compte global : visible dans l'État-major, sans créer une seconde fiche utilisateur.
-  if(cc){
-    const trainingLead=etatMajorTrainingLead();
-    tbody.innerHTML=renderChefCorpsPersonnelRow(cc,RIGHTS_SHORT,isSuperAdmin())
+  if(CURRENT_CASERNE_ID==='EMAJ'){
+    tbody.innerHTML=(cc?renderChefCorpsPersonnelRow(cc,RIGHTS_SHORT,isSuperAdmin()):'')
       +(trainingLead?renderEtatMajorTrainingLeadRow(trainingLead,RIGHTS_SHORT):'')+tbody.innerHTML;
   }
   const outsideBox=document.getElementById('admin-personnel-outside');
@@ -22461,7 +22482,7 @@ function exportAdminMonthlyExcel(){
 //   1. L'app vérifie périodiquement si une version plus récente est en ligne.
 //   2. À l'ouverture ou au retour au premier plan, recharger seulement au repos.
 //   3. Une saisie, une opération ou une file en attente conserve le bandeau manuel.
-const APP_VERSION='V202701_0069';
+const APP_VERSION='V202701_0070';
 const _VER_CHECK_MS=2*60*1000;      // contrôle toutes les 2 minutes
 let _verNouvelle=null;              // version détectée en ligne
 let _verReloading=false;
@@ -31613,15 +31634,26 @@ function deleteFmpa(id){
 // ══════════════════════════════════════════════════════
 // FORMATION
 // ══════════════════════════════════════════════════════
+function hideTrainerDirectory(){
+  const tab=document.getElementById('form-tab-repertoire');if(tab)tab.style.display='none';
+  const panel=document.getElementById('etat-major-trainers-panel');
+  if(panel){panel.style.display='none';panel.innerHTML='';}
+}
 function rFormation() {
   const repertoire=document.getElementById('form-btn-repertoire');
-  const canRead=!!(CU&&['responsable_formation','superadmin'].includes(CU.appRole));
+  const canRead=canReadTrainerDirectory();
   if(repertoire)repertoire.style.display=canRead?'':'none';
+  if(!canRead)hideTrainerDirectory();
   const canManage=hasFormationManageRight();
   ['fmpa','stagiaires','formateurs'].forEach(function(tab){
     const button=document.getElementById('form-btn-'+tab);
     if(button)button.style.display=canManage?'':'none';
   });
+  if(!canRead&&!canManage){
+    ['fmpa','stagiaires','formateurs'].forEach(function(tab){const panel=document.getElementById('form-tab-'+tab);if(panel)panel.style.display='none';});
+    document.querySelectorAll('#form-subtabs .btn').forEach(function(button){button.classList.remove('pr');});
+    return;
+  }
   // Le calendrier partagé a son propre menu ; ne laisser ici que les suivis.
   const fallback=canManage?'fmpa':'repertoire';
   const fallbackBtn=document.getElementById('form-btn-'+fallback);
@@ -31638,7 +31670,7 @@ function rFormation() {
 
 function showFormTab(tab, btn) {
   if(!['fmpa','stagiaires','formateurs','repertoire'].includes(tab))return;
-  if(tab==='repertoire'&&!(CU&&['responsable_formation','superadmin'].includes(CU.appRole)))return;
+  if(tab==='repertoire'&&!canReadTrainerDirectory()){hideTrainerDirectory();return;}
   if(tab!=='repertoire'&&!hasFormationManageRight())return;
   document.querySelectorAll('#form-subtabs .btn').forEach(b => b.classList.remove('pr'));
   if (btn) btn.classList.add('pr');
@@ -31835,14 +31867,16 @@ function rFormFormateurs(){
 async function refreshEtatMajorTrainers(){
   const panel=document.getElementById('etat-major-trainers-panel');
   if(!panel)return;
-  const allowed=CU&&['responsable_formation','superadmin'].includes(CU.appRole);
+  const allowed=canReadTrainerDirectory();
   panel.style.display=allowed?'':'none';
-  if(!allowed)return;
+  if(!allowed){hideTrainerDirectory();return;}
   panel.innerHTML='<div class="panel-title">👨‍🏫 Formateurs par caserne</div><div>Chargement…</div>';
   const login=CU.l;
   try{
     const rows=await etatMajorReadRpc('agai_training_roster');
-    if(!CU||CU.l!==login||!document.getElementById('etat-major-trainers-panel'))return;
+    if(!CU||CU.l!==login||!canReadTrainerDirectory()||document.getElementById('etat-major-trainers-panel')!==panel){
+      if(!canReadTrainerDirectory())hideTrainerDirectory();return;
+    }
     const byStation=new Map();
     (Array.isArray(rows)?rows:[]).forEach(function(person){
       if(!byStation.has(person.caserne_id))byStation.set(person.caserne_id,[]);
@@ -31865,7 +31899,9 @@ async function refreshEtatMajorTrainers(){
           +'</div>';
       }).join('')+'</div>';
   }catch(error){
-    if(!CU||CU.l!==login||!document.getElementById('etat-major-trainers-panel'))return;
+    if(!CU||CU.l!==login||!canReadTrainerDirectory()||document.getElementById('etat-major-trainers-panel')!==panel){
+      if(!canReadTrainerDirectory())hideTrainerDirectory();return;
+    }
     panel.innerHTML='<div class="panel-title">👨‍🏫 Formateurs par caserne</div>'
       +'<div style="color:#B45309;">Liste indisponible. Vérifiez la connexion avant de la consulter. '
       +'<button type="button" class="btn sm" onclick="refreshEtatMajorTrainers()">Réessayer</button></div>';
@@ -32710,14 +32746,19 @@ function astrTelSetHeure(login,y,m,day,val){
   return h;
 }
 let _astrTelInputSaveTimer=0;
+let _astrTelPendingInput=null;
 function astrTelScheduleSave(el){
   clearTimeout(_astrTelInputSaveTimer);
+  _astrTelPendingInput=el;
   _astrTelInputSaveTimer=setTimeout(function(){astrTelCommitInput(el);},650);
 }
 function astrTelCommitInput(el){
   if(!el)return;
   clearTimeout(_astrTelInputSaveTimer);
-  const h=astrTelSetHeure(el.dataset.login,astrTelAnnee,astrTelMois,parseInt(el.dataset.day,10),el.value);
+  _astrTelInputSaveTimer=0;if(_astrTelPendingInput===el)_astrTelPendingInput=null;
+  const y=el.dataset.year===undefined?astrTelAnnee:Number(el.dataset.year);
+  const m=el.dataset.month===undefined?astrTelMois:Number(el.dataset.month);
+  const h=astrTelSetHeure(el.dataset.login,y,m,parseInt(el.dataset.day,10),el.value);
   if(h===null){el.value=el.defaultValue;return;}
   el.value=h>0?astrTelFormatHeures(h):'';
   el.defaultValue=el.value;
@@ -32731,8 +32772,37 @@ function astrTelCommitInput(el){
   const totalEl=Array.from(document.querySelectorAll('[data-astrtel-total]')).find(function(node){
     return node.dataset.astrtelTotal===el.dataset.login;
   });
-  if(totalEl)totalEl.textContent=astrTelFormatHeures(astrTelTotalMois(el.dataset.login,astrTelAnnee,astrTelMois));
+  if(totalEl&&y===astrTelAnnee&&m===astrTelMois)totalEl.textContent=astrTelFormatHeures(astrTelTotalMois(el.dataset.login,y,m));
 }
+function astrTelFinishPendingInput(){
+  if(_astrTelPendingInput)astrTelCommitInput(_astrTelPendingInput);
+}
+function astrTelKnownYears(){
+  const years=new Set([new Date().getFullYear(),astrTelAnnee]);
+  const add=function(value){const y=Number(value);if(Number.isInteger(y)&&y>=1000&&y<=9999)years.add(y);};
+  Object.keys(astrTelGetData()).forEach(function(key){const match=key.match(/_(\d{4})_\d{1,2}$/);if(match)add(match[1]);});
+  astrTelGetDuties().forEach(function(duty){
+    (duty&&duty._hoursApplied||[]).forEach(function(part){add(part.y);});
+    for(const value of [duty&&duty.start,duty&&duty.end])if(value)add(new Date(value).getFullYear());
+  });
+  if(typeof AGAI_CHIEF_PHONE_HOURS!=='undefined'&&AGAI_CHIEF_PHONE_HOURS)
+    Object.keys(AGAI_CHIEF_PHONE_HOURS).forEach(function(key){const match=key.match(/_(\d{4})_\d{1,2}$/);if(match)add(match[1]);});
+  return Array.from(years).sort(function(a,b){return a-b;});
+}
+function astrTelRenderPeriodControls(){
+  const input=document.getElementById('astrtel-annee-input');if(input)input.value=String(astrTelAnnee);
+  const known=document.getElementById('astrtel-annees-connues');
+  if(known)known.innerHTML=astrTelKnownYears().map(function(y){return '<option value="'+y+'"></option>';}).join('');
+  const month=document.getElementById('astrtel-mois-label');if(month)month.textContent=ASTRTEL_MOIS_NOMS[astrTelMois]+' '+astrTelAnnee;
+  const year=document.getElementById('astrtel-annee-label');if(year)year.textContent=String(astrTelAnnee);
+}
+function astrTelSetAnnee(value){
+  const y=Number(value);
+  if(!Number.isInteger(y)||y<1000||y>9999){showToast('Saisissez une année sur quatre chiffres.','warn');astrTelRenderPeriodControls();return;}
+  astrTelFinishPendingInput();astrTelAnnee=y;astrTelRenderPeriodControls();
+  if(astrTelSub==='recap')astrTelRenderRecap();else astrTelRenderGrid();
+}
+function astrTelNavAnnee(dir){astrTelSetAnnee(astrTelAnnee+dir);}
 function astrTelHighlightRow(el){
   document.querySelectorAll('.astrtel-agent-row.is-active').forEach(function(row){row.classList.remove('is-active');});
   const row=el&&el.classList&&el.classList.contains('astrtel-agent-row')?el:(el&&el.closest?el.closest('.astrtel-agent-row'):null);
@@ -33043,8 +33113,7 @@ function rAstrTel(){
     if(el)el.innerHTML='<div style="text-align:center;padding:30px;color:var(--t2);font-size:13px;">🔒 Accès réservé au Chef de centre et à l\'Adjoint au chef de centre.</div>';
     return;
   }
-  document.getElementById('astrtel-mois-label').textContent=ASTRTEL_MOIS_NOMS[astrTelMois]+' '+astrTelAnnee;
-  document.getElementById('astrtel-annee-label').textContent=astrTelAnnee;
+  astrTelRenderPeriodControls();
   const p=astrTelGetParams();
   const qi=document.getElementById('astrtel-quota-input');
   if(qi)qi.value=p.quota||QUOTA_ASTREINTE_TEL_H;
@@ -33053,6 +33122,7 @@ function rAstrTel(){
 }
 
 function astrTelShowSub(sub,btn){
+  astrTelFinishPendingInput();
   astrTelSub=sub;
   ['tableau','recap'].forEach(s=>{
     const el=document.getElementById('astrtel-sub-'+s);
@@ -33062,15 +33132,16 @@ function astrTelShowSub(sub,btn){
   if(btn)btn.classList.add('pr');
   const nav=document.getElementById('astrtel-nav');
   if(nav)nav.style.display=sub==='tableau'?'flex':'none';
+  astrTelRenderPeriodControls();
   if(sub==='tableau')astrTelRenderGrid();
   else if(sub==='recap')astrTelRenderRecap();
 }
 
 function astrTelNavMois(dir){
-  astrTelMois+=dir;
-  if(astrTelMois>11){astrTelMois=0;astrTelAnnee++;}
-  else if(astrTelMois<0){astrTelMois=11;astrTelAnnee--;}
-  document.getElementById('astrtel-mois-label').textContent=ASTRTEL_MOIS_NOMS[astrTelMois]+' '+astrTelAnnee;
+  const date=new Date(astrTelAnnee,astrTelMois+dir,1),y=date.getFullYear();
+  if(y<1000||y>9999)return;
+  astrTelFinishPendingInput();astrTelMois=date.getMonth();astrTelAnnee=y;
+  astrTelRenderPeriodControls();
   astrTelRenderGrid();
 }
 
@@ -33187,7 +33258,7 @@ function astrTelRenderGrid(){
       if(canEdit){
         rows+=`<div${isFerie?' title="Jour férié"':''} data-empty-bg="${isFerie?'#F3E8FF':isWE?'#fdf0f0':'#fff'}" data-empty-border="${isFerie?'#C084FC':'var(--brd)'}" style="background:${bg};border:1px solid ${borderColor};border-radius:3px;">
           <input type="text" inputmode="numeric" pattern="[0-9:]*" maxlength="5" value="${h?astrTelFormatHeures(h):''}"
-            data-login="${u.l}" data-day="${d}" data-agent="${agents.indexOf(u)}"
+            data-login="${u.l}" data-year="${y}" data-month="${m}" data-day="${d}" data-agent="${agents.indexOf(u)}"
             oninput="astrTelScheduleSave(this)"
             onchange="astrTelCommitInput(this)"
             onblur="astrTelCommitInput(this)"
@@ -33212,21 +33283,20 @@ function astrTelRenderRecap(){
   if(!el)return;
   const y=astrTelAnnee;
   const quota=astrTelGetParams().quota||QUOTA_ASTREINTE_TEL_H;
-  const tauxAstrTel=getStatsTaux().astrTel;
   const agents=astrTelRosterUsers().sort((a,b)=>a.nom.localeCompare(b.nom,'fr')||a.prenom.localeCompare(b.prenom,'fr'));
   if(!agents.length){el.innerHTML='<div style="text-align:center;padding:20px;color:var(--t2);">Aucun agent.</div>';return;}
 
   // En-tête quota
   let html=`<div style="display:flex;align-items:center;gap:12px;margin-bottom:14px;padding:10px;background:var(--bg);border-radius:8px;">
     <div style="font-size:13px;">Quota annuel : <strong>${astrTelFormatHeures(quota)}</strong></div>
-    <div style="font-size:11px;color:var(--t2);">1 jour = 24:00 · ${Math.round(quota/24)} jours max · Taux pondéré : <strong>${tauxAstrTel} %</strong></div>
+    <div style="font-size:11px;color:var(--t2);">1 jour = 24:00 · ${Math.round(quota/24)} jours max</div>
   </div>`;
 
   // Tableau récap
   html+='<div style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;font-size:12px;">';
   html+='<thead><tr style="background:#f5f5f7;"><th style="padding:6px 8px;text-align:left;">Agent</th>';
   ASTRTEL_MOIS_NOMS.forEach(n=>html+=`<th style="padding:4px 6px;text-align:center;">${n.slice(0,3)}</th>`);
-  html+='<th style="padding:6px 8px;text-align:center;">Total</th><th style="padding:6px 8px;text-align:center;">Pondéré</th><th style="padding:6px 8px;text-align:center;">Restant</th><th style="padding:6px;min-width:80px;">Quota</th></tr></thead><tbody>';
+  html+='<th style="padding:6px 8px;text-align:center;">Total</th><th style="padding:6px 8px;text-align:center;">Restant</th><th style="padding:6px;min-width:80px;">Quota</th></tr></thead><tbody>';
 
   agents.forEach((u,i)=>{
     const bg=i%2===0?'#fff':'#fafafa';
@@ -33234,7 +33304,6 @@ function astrTelRenderRecap(){
     const restant=Math.max(0,quota-totalAn);
     const pct=Math.min(100,Math.round(totalAn/quota*100));
     const overQuota=totalAn>quota;
-    const pondere=dureeMinutesHHMM(Math.round(totalAn*60*tauxAstrTel/100));
     html+=`<tr style="background:${bg};border-bottom:1px solid var(--brd);">`;
     html+=`<td style="padding:5px 8px;white-space:nowrap;">${u.nom} ${u.prenom}</td>`;
     for(let m=0;m<12;m++){
@@ -33242,7 +33311,6 @@ function astrTelRenderRecap(){
       html+=`<td style="padding:4px 6px;text-align:center;color:${t>0?'var(--blu)':'var(--t3)'};">${t>0?astrTelFormatHeures(t):'-'}</td>`;
     }
     html+=`<td style="padding:5px 8px;text-align:center;font-weight:700;color:${overQuota?'#E24B4A':'var(--t)'};">${astrTelFormatHeures(totalAn)}</td>`;
-    html+=`<td style="padding:5px 8px;text-align:center;font-weight:700;color:var(--blu);">${pondere}</td>`;
     html+=`<td style="padding:5px 8px;text-align:center;color:var(--t2);">${astrTelFormatHeures(restant)}</td>`;
     html+=`<td style="padding:5px 8px;"><div style="background:#eee;border-radius:4px;height:8px;overflow:hidden;"><div style="width:${pct}%;background:${overQuota?'#E24B4A':'var(--blu)'};height:100%;border-radius:4px;transition:width .3s;"></div></div><div style="font-size:9px;text-align:center;color:var(--t2);margin-top:1px;">${pct}%</div></td>`;
     html+='</tr>';
@@ -37578,7 +37646,7 @@ let AGAI_NOTIFICATION_SW=null;
 function agaiNotificationWorker(){
   if(AGAI_NOTIFICATION_SW)return AGAI_NOTIFICATION_SW;
   if(typeof navigator==='undefined'||!('serviceWorker' in navigator))return Promise.resolve(null);
-  AGAI_NOTIFICATION_SW=navigator.serviceWorker.register('agai-push-sw.js?v=V202701_0069',{scope:'/AGAI/'})
+  AGAI_NOTIFICATION_SW=navigator.serviceWorker.register('agai-push-sw.js?v=V202701_0070',{scope:'/AGAI/'})
     .catch(function(){return null;});
   return AGAI_NOTIFICATION_SW;
 }
